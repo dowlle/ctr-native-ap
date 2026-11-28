@@ -72,7 +72,15 @@ static int run(const Json &slot, const Json &states)
         }
     }
     assert(ap_content_plan_bind("tracker-room", 0, 1, locations.data(), locations.size()));
-    int errors = 0;
+    int errors = 0, globals = 0; (void)globals;
+    /* Shared checks (global Wumpa, Itemsanity, Hit Character) are the ones the
+     * tracker holds back from a closed pad's dot. */
+    for (const auto &check : plan.at("checks")) {
+        const int64_t code = check.at("location");
+        const bool global = check.at("owner") == "global";
+        assert(!!ap_content_plan_check_global(code) == global);
+        globals += global;
+    }
     for (const auto &entry : by_node) {
         const auto &name = entry.first;
         const bool garage = name.rfind("garage:", 0) == 0;

@@ -73,6 +73,9 @@ int AP_ContentCodeChecked(int64_t code) { return code==checked_code; }
 int AP_LocationLogicState(long long code) { return code%3; }
 int AP_ContentPadOpen(const ctr_content_pad *pad) { return pad == &pads[1]; }
 int AP_BossGarageOpen(int boss) { return boss == 0; }
+int AP_OxideGarageOpen(void) { return 0; }
+static int64_t global_a, global_b;
+int ap_content_plan_check_global(int64_t code) { return code && (code == global_a || code == global_b); }
 int AP_BossGateAdvert(int boss, char *out, int cap) {
     if (boss == 4)
         return snprintf(out, (size_t)cap, "FINAL CHALLENGE\rNEEDS 4 RELICS\rNEEDS 2 GEMS");
@@ -232,6 +235,25 @@ static void partial_and_pickup_tests(void) {
     AP_TrackerCheckCount total = AP_TrackerNodeChecks(&n);
     assert(AP_TrackerCheckNodeState(total, 0) == AP_TRACKER_NODE_IN);
     assert(AP_TrackerCheckNodeState(total, 1) == AP_TRACKER_NODE_PARTIAL);
+    /* Shared (global) checks count only while the pad is open. Pad 7 is closed
+     * here; 103 and 112 are the in-logic locations. */
+    global_a = 103; global_b = 112;
+    total = AP_TrackerNodeChecks(&n);
+    expect(&total, 3, 1, 0, 2, 0);
+    assert(AP_TrackerCheckNodeState(total, 0) == AP_TRACKER_NODE_OUT);
+    global_b = 0; /* an own-track check in logic through a cup keeps a closed pad green */
+    total = AP_TrackerNodeChecks(&n);
+    expect(&total, 4, 1, 1, 2, 0);
+    assert(AP_TrackerCheckNodeState(total, 0) == AP_TRACKER_NODE_IN);
+    global_a = 0;
+    /* Same global checks on an open pad: green. */
+    global_a = 103; global_b = 112;
+    n.physical = 100; n.kind = 2; /* cup pad 100 is open and carries one code, 103 */
+    total = AP_TrackerNodeChecks(&n);
+    expect(&total, 1, 0, 1, 0, 0);
+    assert(AP_TrackerCheckNodeState(total, 0) == AP_TRACKER_NODE_IN);
+    n.physical = 7; n.kind = 0;
+    global_a = global_b = 0;
 
     strcpy(pads[1].room_title, "YELLOW GEM CUP");
     pads[1].cup = 1;

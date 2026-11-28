@@ -965,8 +965,13 @@ static AP_TrackerCheckCount AP_TrackerNodeChecks(const AP_TrackerNode *n)
 	           AP_CONTENT_GARAGE_CUP_PAD + (ap_tracker.hub ? ap_tracker.hub - 1 : 4) : n->physical;
 	int count;
 	const int64_t *codes = ap_content_plan_tracker_locations(node, &count);
+	const ctr_content_pad *pad = n->kind == 3 ? NULL : ap_content_plan_pad(n->physical);
+	/* A node with no pad record keeps today's count. */
+	int open = n->kind == 3 ? (ap_tracker.hub ? AP_BossGarageOpen(ap_tracker.hub - 1) : AP_OxideGarageOpen())
+	                        : !pad || AP_ContentPadOpen(pad);
 	for (int i = 0; i < count; ++i)
-		AP_TrackerCheckAdd(&total, codes[i], source);
+		if (AP_TrackerNodeCountsLocation(open, ap_content_plan_check_global(codes[i])))
+			AP_TrackerCheckAdd(&total, codes[i], source);
 	return total;
 }
 

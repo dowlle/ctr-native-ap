@@ -33,6 +33,15 @@ static inline int AP_TrackerCheckNodeState(AP_TrackerCheckCount checks, int part
     return checks.unknown ? AP_TRACKER_NODE_UNKNOWN : AP_TRACKER_NODE_OUT;
 }
 
+/* A shared check (global Wumpa, weapon use, hit character) is routed to every
+ * pad that can earn it, so on a closed pad it would colour the dot for a race
+ * the player cannot enter. It counts toward a node only while that node is
+ * open. A check a track owns counts either way: a cup can reach it. */
+static inline int AP_TrackerNodeCountsLocation(int node_open, int shared_global)
+{
+    return node_open || !shared_global;
+}
+
 static inline void AP_TrackerCheckAdd(AP_TrackerCheckCount *row, int64_t code,
                                     AP_TrackerCheckSource source)
 {
