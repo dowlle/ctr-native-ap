@@ -73,6 +73,7 @@ int AP_ContentCodeChecked(int64_t code) { return code==checked_code; }
 int AP_LocationLogicState(long long code) { return code%3; }
 int AP_ContentPadOpen(const ctr_content_pad *pad) { return pad == &pads[1]; }
 int AP_BossGarageOpen(int boss) { return boss == 0; }
+int AP_OxideGarageOpen(void) { return 0; }
 int AP_BossGateAdvert(int boss, char *out, int cap) {
     if (boss == 4)
         return snprintf(out, (size_t)cap, "FINAL CHALLENGE\rNEEDS 4 RELICS\rNEEDS 2 GEMS");
@@ -232,6 +233,26 @@ static void partial_and_pickup_tests(void) {
     AP_TrackerCheckCount total = AP_TrackerNodeChecks(&n);
     assert(AP_TrackerCheckNodeState(total, 0) == AP_TRACKER_NODE_IN);
     assert(AP_TrackerCheckNodeState(total, 1) == AP_TRACKER_NODE_PARTIAL);
+    /* A closed pad is never green. Pad 7 is closed: 103 and 112 are in logic
+     * (a shared check, or an own-track check reached through a cup), 106 is
+     * done, 108 and 111 are out. */
+    assert(!AP_TrackerNodeOpen(&n));
+    assert(AP_TrackerNodeState(AP_TrackerNodeOpen(&n), total, 0) == AP_TRACKER_NODE_OUT);
+    assert(AP_TrackerNodeState(AP_TrackerNodeOpen(&n), total, 1) == AP_TRACKER_NODE_OUT);
+    /* Every check collected: DONE. No checks: EMPTY. */
+    { AP_TrackerCheckCount all = {.total = 5, .done = 5}, none = {0}, unk = {.total = 2, .unknown = 2};
+      assert(AP_TrackerNodeState(0, all, 0) == AP_TRACKER_NODE_DONE);
+      assert(AP_TrackerNodeState(0, none, 0) == AP_TRACKER_NODE_EMPTY);
+      assert(AP_TrackerNodeState(0, unk, 0) == AP_TRACKER_NODE_OUT);
+      assert(AP_TrackerNodeState(1, unk, 0) == AP_TRACKER_NODE_UNKNOWN); }
+    /* An open node keeps its colour. Cup pad 100 is open and carries one leg
+     * track check (103) in logic, so the cup dot is green. */
+    n.physical = 100; n.kind = 2;
+    assert(AP_TrackerNodeOpen(&n));
+    total = AP_TrackerNodeChecks(&n);
+    expect(&total, 1, 0, 1, 0, 0);
+    assert(AP_TrackerNodeState(AP_TrackerNodeOpen(&n), total, 0) == AP_TRACKER_NODE_IN);
+    n.physical = 7; n.kind = 0;
 
     strcpy(pads[1].room_title, "YELLOW GEM CUP");
     pads[1].cup = 1;

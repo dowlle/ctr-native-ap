@@ -33,6 +33,18 @@ static inline int AP_TrackerCheckNodeState(AP_TrackerCheckCount checks, int part
     return checks.unknown ? AP_TRACKER_NODE_UNKNOWN : AP_TRACKER_NODE_OUT;
 }
 
+/* A closed pad's dot is never green: shared checks (hit character, weapon use,
+ * global Wumpa) and checks reachable through a cup are routed to it too, but it
+ * stays red until its own requirement is met. Those checks show on the dot of
+ * the pad or cup that can actually reach them. An open node keeps the colouring
+ * above. */
+static inline int AP_TrackerNodeState(int node_open, AP_TrackerCheckCount checks, int partial)
+{
+    if (node_open) return AP_TrackerCheckNodeState(checks, partial);
+    if (!checks.total) return AP_TRACKER_NODE_EMPTY;
+    return checks.done == checks.total ? AP_TRACKER_NODE_DONE : AP_TRACKER_NODE_OUT;
+}
+
 static inline void AP_TrackerCheckAdd(AP_TrackerCheckCount *row, int64_t code,
                                     AP_TrackerCheckSource source)
 {
