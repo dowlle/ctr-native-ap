@@ -965,14 +965,17 @@ static AP_TrackerCheckCount AP_TrackerNodeChecks(const AP_TrackerNode *n)
 	           AP_CONTENT_GARAGE_CUP_PAD + (ap_tracker.hub ? ap_tracker.hub - 1 : 4) : n->physical;
 	int count;
 	const int64_t *codes = ap_content_plan_tracker_locations(node, &count);
-	const ctr_content_pad *pad = n->kind == 3 ? NULL : ap_content_plan_pad(n->physical);
-	/* A node with no pad record keeps today's count. */
-	int open = n->kind == 3 ? (ap_tracker.hub ? AP_BossGarageOpen(ap_tracker.hub - 1) : AP_OxideGarageOpen())
-	                        : !pad || AP_ContentPadOpen(pad);
 	for (int i = 0; i < count; ++i)
-		if (AP_TrackerNodeCountsLocation(open, ap_content_plan_check_global(codes[i])))
-			AP_TrackerCheckAdd(&total, codes[i], source);
+		AP_TrackerCheckAdd(&total, codes[i], source);
 	return total;
+}
+
+/* A node with no pad record counts as open, so it keeps today's colour. */
+static int AP_TrackerNodeOpen(const AP_TrackerNode *n)
+{
+	if (n->kind == 3) return ap_tracker.hub ? AP_BossGarageOpen(ap_tracker.hub - 1) : AP_OxideGarageOpen();
+	const ctr_content_pad *pad = ap_content_plan_pad(n->physical);
+	return !pad || AP_ContentPadOpen(pad);
 }
 
 static int AP_TrackerPendingInLogic(int64_t code)
@@ -1297,7 +1300,7 @@ static void AP_TrackerDraw(void)
 	AP_TrackerBlit(h->pixels,h->width,h->height,ap_tracker.map_x,ap_tracker.map_y,ap_tracker.map_w,ap_tracker.map_h,TRACKER_WHITE);
 	for(i=0;i<ap_tracker.count;i++) {
 		AP_TrackerNode *n=&ap_tracker.nodes[i]; int edge=n->cx<640?n->cx+n->cw:n->cx;
-		int state = AP_TrackerCheckNodeState(AP_TrackerNodeChecks(n), g_config.trackerPartialColour);
+		int state = AP_TrackerNodeState(AP_TrackerNodeOpen(n), AP_TrackerNodeChecks(n), g_config.trackerPartialColour);
 		uint32_t color = AP_TrackerCheckColour(state);
 		if (!ap_content_plan_active()) {
 			int look=n->physical>=0?AP_PadLook(n->physical,n->destination):AP_PAD_LOOK_NONE;

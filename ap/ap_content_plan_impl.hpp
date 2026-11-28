@@ -77,7 +77,6 @@ struct State {
     ctr_content_capability capability{};
     std::map<int64_t, int> boosts, starts;
     std::set<int64_t> checks;
-    std::set<int64_t> global_checks; // owner "global": Wumpa, Itemsanity and Hit Character
     std::map<int, std::vector<int64_t>> tracker_locations;
     std::map<std::string, ctr_content_sanity> sanity;
     std::map<int, std::array<std::set<int64_t>, 3>> sanity_pads;
@@ -3139,7 +3138,6 @@ static void validate(const J &p, State &out) {
             bare.erase("stats");
         }
         need(out.checks.insert(id).second && expected_checks.count(id) && bare == expected_checks.at(id), "check identity or route ownership mismatch");
-        if (bare.at("owner") == "global") out.global_checks.insert(id);
         std::set<int> nodes;
         for (const auto &route : bare.at("routes"))
             nodes.insert(tracker_nodes.at(route.at("own_pad_id").get<std::string>()));
@@ -4028,9 +4026,6 @@ extern "C" int ap_content_plan_check_boost(int64_t location) {
     if (!ap_content_plan_active()) return 0;
     const auto it = content_plan::state.boosts.find(location);
     return it == content_plan::state.boosts.end() ? 0 : it->second;
-}
-extern "C" int ap_content_plan_check_global(int64_t location) {
-    return ap_content_plan_active() && content_plan::state.global_checks.count(location) != 0;
 }
 extern "C" int ap_content_plan_check_requires_stats(int64_t location) {
     return ap_content_plan_active() && content_plan::state.stat_checks.count(location) != 0;
