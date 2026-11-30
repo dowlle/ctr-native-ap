@@ -14,6 +14,11 @@
 class APHostedJournal
 {
 public:
+	void setCardDirectory(const char *directory)
+	{
+		clearBinding();
+		cardDirectory_ = std::filesystem::u8path(directory);
+	}
 	void bind(const std::string &seed, const std::string &slot, int team, int player)
 	{
 		clearBinding();
@@ -28,7 +33,7 @@ public:
 		NativeSha256_Update(&hash, reinterpret_cast<const unsigned char *>(identity.data()), identity.size());
 		NativeSha256_Final(&hash, digest);
 		NativeSha256_ToHex(digest, hex);
-		dir_ = std::filesystem::path("memcards") / "slot0" / "ap-pending-checks" / hex;
+		dir_ = cardDirectory_ / "ap-pending-checks" / hex;
 	}
 
 	void clearBinding() { dir_.clear(); }
@@ -78,6 +83,7 @@ public:
 	}
 
 private:
+	std::filesystem::path cardDirectory_ = std::filesystem::path("memcards") / "slot0";
 	std::filesystem::path dir_;
 };
 

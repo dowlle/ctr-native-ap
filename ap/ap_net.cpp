@@ -122,6 +122,11 @@ static APClient            *g_ap = nullptr;
 static std::set<int64_t>     g_locs_chk;
 static std::set<int64_t>     g_locs_miss;
 static APHostedJournal       g_hosted_journal;
+extern "C" void ap_net_set_save_card_directory(const char *directory)
+{
+	if (directory && *directory)
+		g_hosted_journal.setCardDirectory(directory);
+}
 // Keep the game's existing immediate checked-state feedback while retaining
 // the transport's authoritative set for pruning the persisted queue.
 static std::set<int64_t>     g_sent_unconfirmed;

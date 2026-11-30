@@ -179,10 +179,12 @@ static void test_confirmed_before_drop(void)
 
 static void test_persisted_check()
 {
+	ap_net_set_save_card_directory("custom-card");
 	auto *m = start("restart");
 	m->emit_slot_connected(g_fixture);
 	ap_net_send_location(g_code_a);
 	expect(ap_net_location_checked(g_code_a) != 0, "outbound check is visible immediately");
+	expect(std::filesystem::exists("custom-card/ap-pending-checks"), "journal follows selected card directory");
 	ap_net_shutdown();
 	g_held_checks = APHeldChecks{}; // New process has no retained memory.
 

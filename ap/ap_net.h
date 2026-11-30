@@ -15,6 +15,7 @@ extern "C" {
 
 // Construct the client. uri is "ws://host:port". Returns 0 on success.
 int  ap_net_init(const char *uuid, const char *game, const char *uri);
+void ap_net_set_save_card_directory(const char *directory);
 
 // Set the slot (player) name + password; the actual Connect is sent on RoomInfo.
 void ap_net_connect_slot(const char *slot, const char *password);
