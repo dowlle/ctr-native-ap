@@ -3,7 +3,9 @@
 
 #include <errno.h>
 #ifndef _WIN32
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #define AP_LAP_UPLOAD_KEY_FILE "lap-upload-key.txt"
@@ -13,24 +15,67 @@ static bool NativeLapUpload_ValidKey(const char *key)
 	return strspn(key, "0123456789abcdef") == 64 && key[64] == '\0';
 }
 
-static bool NativeLapUpload_WriteKey(const char *key)
+static FILE *NativeLapUpload_OpenKey(void)
 {
-	char path[80];
+#ifdef _WIN32
+	return NativeFs_OpenRead(AP_LAP_UPLOAD_KEY_FILE);
+#else
+	int fd = open(AP_LAP_UPLOAD_KEY_FILE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	struct stat info;
+	if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
+	    info.st_nlink != 1 || (info.st_mode & 0077))
+	{
+		close(fd);
+		errno = EACCES;
+		return NULL;
+	}
+	FILE *file = fdopen(fd, "rb");
+	if (!file)
+	{
+		close(fd);
+		errno = EACCES;
+	}
+	return file;
+#endif
+}
+
+static FILE *NativeLapUpload_CreateTemp(char path[80])
+{
+#ifdef _WIN32
 	FILE *file = NULL;
 	const unsigned long long stamp = (unsigned long long)SDL_GetTicksNS();
 	for (int attempt = 0; !file && attempt < 8; attempt++)
 	{
-		snprintf(path, sizeof path, "%s.%llx-%d.tmp", AP_LAP_UPLOAD_KEY_FILE, stamp, attempt);
+		snprintf(path, 80, "%s.%llx-%d.tmp", AP_LAP_UPLOAD_KEY_FILE, stamp, attempt);
 		file = NativeFs_CreateExclusive(path);
 	}
+	return file;
+#else
+	strcpy(path, AP_LAP_UPLOAD_KEY_FILE ".XXXXXX");
+	// mkstemp creates the file exclusively with mode 0600 before any bytes
+	// are written. A different user cannot acquire a reader during creation.
+	int fd = mkstemp(path);
+	if (fd < 0)
+		return NULL;
+	FILE *file = fchmod(fd, S_IRUSR | S_IWUSR) == 0 ? fdopen(fd, "wb") : NULL;
+	if (!file)
+	{
+		close(fd);
+		NativeFs_Delete(path);
+	}
+	return file;
+#endif
+}
+
+static bool NativeLapUpload_WriteKey(const char *key)
+{
+	char path[80];
+	FILE *file = NativeLapUpload_CreateTemp(path);
 	if (!file)
 		return false;
-#ifndef _WIN32
-	const bool privateFile = fchmod(fileno(file), S_IRUSR | S_IWUSR) == 0;
-#else
-	const bool privateFile = true; // Inherits the game directory's access controls.
-#endif
-	const bool saved = privateFile && fwrite(key, 1, 64, file) == 64 &&
+	const bool saved = fwrite(key, 1, 64, file) == 64 &&
 		fputc('\n', file) != EOF && NativeFs_FlushToDisk(file);
 	const bool closed = fclose(file) == 0;
 	if (!saved || !closed || !NativeFs_Replace(path, AP_LAP_UPLOAD_KEY_FILE))
@@ -49,7 +94,7 @@ enum NativeLapUploadKeyStatus NativeLapUpload_Key(const char *candidate, char ou
 		return NATIVE_LAP_KEY_ERROR;
 
 	enum NativeLapUploadKeyStatus result = NATIVE_LAP_KEY_ERROR;
-	FILE *file = NativeFs_OpenRead(AP_LAP_UPLOAD_KEY_FILE);
+	FILE *file = NativeLapUpload_OpenKey();
 	if (file)
 	{
 		char bytes[66];

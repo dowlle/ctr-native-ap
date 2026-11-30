@@ -149,7 +149,8 @@ void AP_LapUpload_Pick(void)
 	}
 	static const SDL_DialogFileFilter filters[] = {{"AI lap recordings", "navlap"}};
 	std::error_code error;
-	state.pickerDirectory = std::filesystem::absolute("ap-navpaths", error).u8string();
+	const auto directory = std::filesystem::absolute("ap-navpaths", error);
+	state.pickerDirectory = (directory / "").make_preferred().u8string();
 	SDL_ShowOpenFileDialog(Picked, nullptr, SDL_GetKeyboardFocus(), filters, 1,
 		error ? nullptr : state.pickerDirectory.c_str(), true);
 }

@@ -6,11 +6,6 @@
 
 struct sData sdata_static;
 
-static unsigned long long SDL_GetTicksNS(void)
-{
-	return 42; // Only used to name temporary files.
-}
-
 #define NativeFs_FlushDirectory FixtureFlushDirectory
 #include "../platform/native_fs_utf8.c"
 #undef NativeFs_FlushDirectory
@@ -50,12 +45,17 @@ int main(void)
 	NativeFs_UnlockFile(lock);
 	assert(NativeLapUpload_Key(NULL, saved) == NATIVE_LAP_KEY_READY && strcmp(saved, first) == 0);
 
+	assert(chmod("lap-upload-key.txt", 0644) == 0);
+	assert(NativeLapUpload_Key(other, saved) == NATIVE_LAP_KEY_ERROR && !saved[0]);
+	assert(chmod("lap-upload-key.txt", 0600) == 0);
 	FILE *invalid = fopen("lap-upload-key.txt", "w");
 	assert(invalid && fputs("corrupt\n", invalid) > 0 && fclose(invalid) == 0);
+	assert(NativeLapUpload_Key(other, saved) == NATIVE_LAP_KEY_ERROR && !saved[0]);
+	assert(unlink("lap-upload-key.txt") == 0 && symlink("config.ini", "lap-upload-key.txt") == 0);
 	assert(NativeLapUpload_Key(other, saved) == NATIVE_LAP_KEY_ERROR && !saved[0]);
 
 	assert(unlink("config.ini") == 0 && unlink("lap-upload-key.lock") == 0 && unlink("lap-upload-key.txt") == 0);
 	assert(chdir("/") == 0 && rmdir(directory) == 0);
-	puts("7 lap upload key storage cases passed");
+	puts("9 lap upload key storage cases passed");
 	return 0;
 }
