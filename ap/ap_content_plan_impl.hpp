@@ -39,13 +39,18 @@ static bool fill_enabled() {
     const char *value = std::getenv("CTR_TRACK_FILL");
     return value && std::strcmp(value, "1") == 0;
 }
-struct FillIndexEntry { const char *sha, *path, *fill_sha; unsigned int laps; };
-static const FillIndexEntry *bundled_fill(const char *lev_sha, unsigned int laps) {
+struct FillIndexEntry {
+    const char *sha, *path, *fill_sha;
+    unsigned int laps;
+    const char *vrm = nullptr;
+};
+static const FillIndexEntry *bundled_fill(const char *lev_sha, const char *vrm_sha, unsigned int laps) {
     static constexpr FillIndexEntry index[] = {
 #include "ap_track_fill_index.inc"
     };
     for (const auto &row : index)
-        if (laps == row.laps && std::strcmp(lev_sha, row.sha) == 0) return &row;
+        if (laps == row.laps && std::strcmp(lev_sha, row.sha) == 0 &&
+            (!row.vrm || (vrm_sha && std::strcmp(vrm_sha, row.vrm) == 0))) return &row;
     return nullptr;
 }
 struct State {
@@ -249,18 +254,23 @@ static bool authored_fill_source(const std::string &value) {
     return true;
 }
 
-static void fill_record(const J &fill, const J &lev, int laps, const int (&targets)[3],
+static void fill_record(const J &fill, const J &lev, const J &vrm, int laps, const int (&targets)[3],
                         std::vector<ctr_content_fill_crate> &out, std::vector<ctr_content_fill_weapon> &weapons_out,
                         ctr_content_package &package) {
     const bool authored = fill.is_object() && fill.contains("donors") && fill.at("donors") == J::array();
-    if (authored)
-        fields(fill, {"schema", "lev_sha256", "generator", "donors", "families",
-                      "counts", "relic_targets", "fill_sha256", "source"});
-    else
-        fields(fill, {"schema", "lev_sha256", "generator", "donors", "families",
-                      "counts", "relic_targets", "fill_sha256"});
+    const bool pinned_vrm = fill.contains("vrm_sha256");
+    J shape = fill;
+    if (authored) shape.erase("source");
+    if (pinned_vrm) shape.erase("vrm_sha256");
+    fields(shape, {"schema", "lev_sha256", "generator", "donors", "families",
+                   "counts", "relic_targets", "fill_sha256"});
     number(fill.at("schema"), 1, 1);
     need(fill.at("lev_sha256") == lev, "track fill LEV hash differs from the package pin");
+    if (pinned_vrm) {
+        const auto &pin = fill.at("vrm_sha256");
+        need(pin.is_string() && lower_hex(pin.get<std::string>(), 64) && pin == vrm,
+             "track fill VRM hash differs from the package pin");
+    }
     const auto &generator = fill.at("generator");
     fields(generator, {"name", "version"});
     need(generator.at("name") == "ctr-track-fill", "unsupported track fill generator");
@@ -303,6 +313,7 @@ static void fill_record(const J &fill, const J &lev, int laps, const int (&targe
     package.fill_letter_count = letters.empty() ? 0 : 3;
     number(counts.at("letters"), package.fill_letter_count, package.fill_letter_count);
     if (!letters.empty()) {
+        need(pinned_vrm, "filled letters require a pinned LEV and VRM pair");
         fields(letters, {"C", "T", "R"});
         const char *glyphs[] = {"C", "T", "R"};
         std::set<std::array<int16_t, 3>> positions;
@@ -536,7 +547,8 @@ static void package_record(const J &pkg, ctr_content_package &target,
     pin_pair(pkg["files"], hashes, target.lev_bytes, target.vrm_bytes, "package must pin exactly the LEV then the VRM");
     const J &files = pkg["files"];
     if (has_fill) {
-        fill_record(pkg.at("fill"), files[0].at("sha256"), target.laps, target.relic_targets, crates, weapons, target);
+        fill_record(pkg.at("fill"), files[0].at("sha256"), files[1].at("sha256"),
+                    target.laps, target.relic_targets, crates, weapons, target);
         need(crates.empty() || (relic && (target.capabilities & AP_CONTENT_CAP_TIME_TRIAL) && !relic_files),
              "track fill requires Relic Race on the main LEV and VRM pair");
         // The package keeps the measured count; weapon crates fill only a
@@ -2152,7 +2164,7 @@ static void validate(const J &p, State &out) {
             if (placed) {
                 const char *key = canonical_track_key(record.content_id);
                 need(named && (mode_bits & (1u << AP_CONTENT_MODE_CTR)) && (caps & AP_CONTENT_CAP_ARCADE) &&
-                     (record.fill_letter_count ? (!dest.letter_glyphs[0] || track.at("letters") == "CTR") :
+                     (record.fill_letter_count ? !dest.letter_glyphs[0] :
                       ((!dest.letter_glyphs[0] || track.at("letters") == "CNK") &&
                        AP_PlacedLetters_Find(key, record.lev_sha256, record.vrm_sha256))),
                      "invalid placed letter revision");
@@ -4002,14 +4014,15 @@ extern "C" int ap_content_plan_present(void) {
     return content_plan::state.parsed && (ctr_cfg.schema_version == 18 || ctr_cfg.schema_version == 19)
         && !ctr_cfg.seed_rejected;
 }
-extern "C" int ap_content_track_fill_available(const char *lev_sha, unsigned int laps) {
-    return lev_sha && content_plan::fill_enabled() && content_plan::bundled_fill(lev_sha, laps);
+extern "C" int ap_content_track_fill_available(const char *lev_sha, const char *vrm_sha, unsigned int laps) {
+    return lev_sha && content_plan::fill_enabled() && content_plan::bundled_fill(lev_sha, vrm_sha, laps);
 }
-extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, unsigned int laps,
+extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, const char *vrm_sha,
+                                            unsigned int laps,
                                             ctr_content_fill_crate *crates, int *targets) {
     using namespace content_plan;
     if (!assets || !lev_sha || !crates || !targets || !fill_enabled()) return 0;
-    const auto *entry = bundled_fill(lev_sha, laps);
+    const auto *entry = bundled_fill(lev_sha, vrm_sha, laps);
     if (!entry) return 0;
     try {
         std::ifstream input(std::string(assets) + "/track_fill/" + entry->path, std::ios::binary | std::ios::ate);
@@ -4028,7 +4041,7 @@ extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev
         std::vector<ctr_content_fill_crate> parsed;
         std::vector<ctr_content_fill_weapon> weapons; // seeds only, not offline
         ctr_content_package package{};
-        fill_record(fill, lev_sha, entry->laps, ticks, parsed, weapons, package);
+        fill_record(fill, lev_sha, vrm_sha ? J(vrm_sha) : J(), entry->laps, ticks, parsed, weapons, package);
         std::copy(parsed.begin(), parsed.end(), crates);
         std::copy(ticks, ticks + 3, targets);
         return (int)parsed.size();
