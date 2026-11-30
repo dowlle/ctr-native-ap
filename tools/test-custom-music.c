@@ -287,6 +287,9 @@ int main(int argc, char **argv)
 	// The fallback pick for a custom race without verified music (A6-47): a
 	// deterministic retail race level per key, stable for one room and track.
 	CHECK(CTR_CUSTOM_MUSIC_FALLBACK_TRACKS == 18);
+	CHECK(CustomMusic_FallbackPick(0, "coco-park-2025") == COCO_PARK);
+	CHECK(CustomMusic_FallbackPick(0x123456789abcdef0ULL, "coco-park-2025/1.0.0") == COCO_PARK);
+	CHECK(CustomMusic_FallbackPick(7, "coco-park-2025/1.1.0") == COCO_PARK);
 	for (i = 0; i < 64; i++)
 	{
 		char key[16];

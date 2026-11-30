@@ -21,6 +21,7 @@
 // default music.
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -33,10 +34,12 @@ extern "C" {
 // SPU transfer ceiling the engine checks in Bank_AssignSpuAddrs (bytes). This
 // code exists only in the authoring build, which has the 1 MiB SPU memory.
 #include <platform/native_spu_memory.h>
+#include <namespace_Level.h>
 #define CTR_SCA_SPU_LIMIT CTR_SPU_WIDE_CEILING
 
 // The retail race level whose music a custom track without its own verified
-// .sca plays, picked deterministically: FNV-1a over the seed's bytes and the
+// .sca plays. Coco Park 2025 uses the Coco Park theme. Otherwise the level
+// is picked deterministically: FNV-1a over the seed's bytes and the
 // track key, modulo the 18 retail race tracks (the same 32-bit FNV-1a as
 // native_replay_scheduler.c). A seed race passes the room identity as seed and
 // the content-plan track key; an offline race passes 0 and the package pin.
@@ -48,8 +51,12 @@ extern "C" {
 #define CTR_CUSTOM_MUSIC_FALLBACK_TRACKS 18
 static inline int CustomMusic_FallbackPick(uint64_t seed, const char *key)
 {
+	static const char cocoParkKey[] = "coco-park-2025";
 	uint32_t h = 2166136261u;
 	int i;
+	if (key && !strncmp(key, cocoParkKey, sizeof cocoParkKey - 1) &&
+	    (key[sizeof cocoParkKey - 1] == '\0' || key[sizeof cocoParkKey - 1] == '/'))
+		return COCO_PARK;
 	for (i = 0; i < 8; i++)
 	{
 		h ^= (unsigned char)(seed >> (8 * i));
