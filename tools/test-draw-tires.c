@@ -319,6 +319,115 @@ static void TestSignedCoordinateBoundaries(void)
 	}
 }
 
+static void TestWideSplitPlane(void)
+{
+	CTR_TEST_SECTION("a split plane outside signed-16-bit range still mirrors and clips at the correct Y");
+	struct Instance inst = {0};
+	struct InstDrawPerPlayer idpp = {0};
+	struct PushBuffer pb = {0};
+	struct Icon sprite = {0};
+	struct Icon *sprites[17] = {&sprite};
+	inst.matrix.m[0][0] = inst.matrix.m[1][1] = inst.matrix.m[2][2] = 4096;
+	idpp.m3x3.m[0][0] = idpp.m3x3.m[1][1] = idpp.m3x3.m[2][2] = 4096;
+	pb.matrix_ViewProj.m[0][0] = pb.matrix_ViewProj.m[1][1] = pb.matrix_ViewProj.m[2][2] = 4096;
+	pb.distanceToScreen_PREV = 256;
+	inst.matrix.t[2] = 250;
+
+	for (int sign = -1; sign <= 1; sign += 2)
+	{
+		pb.pos.y = -sign * 8193;
+		int planeY = sign * 32772;
+		for (int side = -1; side <= 1; side += 2)
+		{
+			inst.matrix.t[1] = side * 2;
+			struct DrawTiresScratch solid = {0};
+			solid.wheelSprites = sprites;
+			solid.otRangeNormal = 16;
+			solid.otRangeSecondary = 32;
+			DrawTiresSolid_SetupGteState(&solid, &inst, &idpp, &pb);
+			DrawTiresSolid_BuildWheelAxes(&solid);
+			DrawTiresSolid_SetupProjectionState(&pb);
+			struct DrawTiresSolidProjectedWheel selected = DrawTiresSolid_SelectProjectedWheel(&solid, 0);
+			CTR_TEST_CHECK_EQ(solid.splitCameraY, planeY, "solid keeps the full camera-relative plane");
+			CTR_TEST_CHECK_EQ(solid.wheelCenters[0].y, planeY + side * 8, "solid wheel center stays on its side of the plane");
+			CTR_TEST_CHECK_EQ(selected.selectedOT, side < 0 ? 32 : 16, "solid selects the correct ordering-table range");
+
+			u32 ot = 0;
+			POLY_FT4 packets[5] = {0};
+			struct PrimMem primMem = {.cursor = packets, .guardEnd = packets + 5};
+			struct DrawTiresScratch reflection = {0};
+			reflection.wheelSprites = sprites;
+			reflection.otRangeSecondary = (int)(uintptr_t)&ot;
+			DrawTiresReflection_SetupGteState(&reflection, &inst, &idpp, &pb);
+			DrawTiresReflection_BuildWheelAxes(&reflection);
+			DrawTiresReflection_SetupProjectionState(&pb);
+			int primCount = 0;
+			DrawTiresReflection_ProjectWheelQuads(&reflection, &primMem, &primCount);
+			CTR_TEST_CHECK_EQ(reflection.splitCameraY, planeY, "reflection keeps the full camera-relative plane");
+			CTR_TEST_CHECK_EQ(reflection.wheelCenters[0].y, planeY - side * 8, "reflection mirrors at full width");
+			CTR_TEST_CHECK_EQ(primCount, side > 0 ? 4 : 0, "only wheels on the visible side emit a reflection");
+		}
+	}
+}
+
+static void TestNearQuadCornerOrder(void)
+{
+	CTR_TEST_SECTION("both near tyre packets match the ordered legacy RTPT/RTPS corners");
+	struct PushBuffer pb = {0};
+	pb.rect.w = 512;
+	pb.rect.h = 216;
+	pb.distanceToScreen_PREV = 256;
+	pb.matrix_ViewProj.m[0][0] = pb.matrix_ViewProj.m[1][1] = pb.matrix_ViewProj.m[2][2] = 4096;
+	struct Icon sprite = {0};
+	struct Icon *sprites[17] = {&sprite};
+
+	for (int reflected = 0; reflected <= 1; reflected++)
+	{
+		int centerY = reflected ? -32 : 32;
+		DrawTiresSolid_SetupProjectionState(&pb);
+		MTC2(CTR_PackS16Pair(-12, centerY - 24), 0);
+		MTC2(1000, 1);
+		MTC2(CTR_PackS16Pair(68, centerY - 24), 2);
+		MTC2(1000, 3);
+		MTC2(CTR_PackS16Pair(-12, centerY + 24), 4);
+		MTC2(1000, 5);
+		gte_rtpt_b();
+		u32 a = MFC2(12), b = MFC2(13), c = MFC2(14);
+		MTC2(CTR_PackS16Pair(68, centerY + 24), 0);
+		MTC2(1000, 1);
+		gte_rtps_b();
+		u32 d = MFC2(14);
+		CTR_TEST_CHECK(a != b && a != c && a != d && b != c && b != d && c != d, "legacy projection has four distinct vertices");
+
+		u32 ot = 0;
+		POLY_FT4 packets[5] = {0};
+		struct PrimMem primMem = {.cursor = packets, .guardEnd = packets + 5};
+		struct DrawTiresScratch scratch = {0};
+		scratch.wheelSprites = sprites;
+		scratch.otRangeNormal = scratch.otRangeSecondary = (int)(uintptr_t)&ot;
+		for (int wheel = 0; wheel < 4; wheel++)
+		{
+			scratch.wheelCenters[wheel] = (Vec3){.x = 28, .y = centerY, .z = 1000};
+			scratch.tireAxisA[wheel].x = 40;
+			scratch.tireAxisB[wheel].y = 24;
+		}
+		int primCount = 0;
+		if (reflected)
+		{
+			DrawTiresReflection_ProjectWheelQuads(&scratch, &primMem, &primCount);
+		}
+		else
+		{
+			DrawTiresSolid_ProjectWheelQuads(&scratch, &primMem, &primCount);
+		}
+		CTR_TEST_CHECK_EQ(primCount, 4, "near tyre emits all four packets");
+		CTR_TEST_CHECK_EQ(CTR_PackS16Pair(packets[0].x0, packets[0].y0), reflected ? d : c, "rear wheel packet corner 0 matches legacy");
+		CTR_TEST_CHECK_EQ(CTR_PackS16Pair(packets[0].x1, packets[0].y1), reflected ? b : a, "rear wheel packet corner 1 matches legacy");
+		CTR_TEST_CHECK_EQ(CTR_PackS16Pair(packets[0].x2, packets[0].y2), reflected ? c : d, "rear wheel packet corner 2 matches legacy");
+		CTR_TEST_CHECK_EQ(CTR_PackS16Pair(packets[0].x3, packets[0].y3), reflected ? a : b, "rear wheel packet corner 3 matches legacy");
+	}
+}
+
 static void TestWideProjectionCompatibility(void)
 {
 	CTR_TEST_SECTION("wide projection preserves RTPS results inside the signed-16-bit range");
@@ -359,6 +468,8 @@ int main(void)
 	TestMatrixLoads();
 	TestIssue57Scene();
 	TestSignedCoordinateBoundaries();
+	TestWideSplitPlane();
+	TestNearQuadCornerOrder();
 	TestWideProjectionCompatibility();
 	CTR_TEST_SECTION("wheel geometry stays bounded across 7230 distance/angle combinations per pass");
 	CTR_TEST_CHECK(AxesAndProjectionStayBounded(0), "solid wheel axes and unfiltered projections stay bounded");

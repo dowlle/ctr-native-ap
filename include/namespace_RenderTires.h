@@ -40,8 +40,7 @@ struct DrawTiresScratch
 	union DrawTiresScratchWord wheelSize;
 	s16 vertSplit;
 	s16 pad4e;
-	s16 splitCameraY;
-	s16 pad52;
+	s32 splitCameraY;
 	s32 lodThreshold;
 	struct DrawTiresWheelLocal wheelLocal[4];
 	struct DrawTiresPackedVec3 viewNormalVectors[4];
