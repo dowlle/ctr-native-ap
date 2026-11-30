@@ -33,16 +33,23 @@ struct Data data;
 static struct GameTracker gt;
 int OtherFX_Play(u32 a, int b) { return 0; }
 int LOAD_IsOpen_AdvHub(void) { return 1; }
+void AP_LogLine(const char *s) {}
 '''
 
 shop = r'''
+#include "ap/ap_wumpa_shop_menu.h"
+#include "ap/ap_trap_display_logic.h"
 #define AP_WSHOP_VISIBLE 9
-static struct { int open, buying, hub, cursor, top, msgFrames; } ap_wshop;
-static struct { int slots; } ctr_wumpa_shop = {3};
-static int buys;
+static struct { int open, buying, hub, cursor, top, msgFrames, hintsPending; char msg[48]; } ap_wshop;
+static struct { int slots, hints; } ctr_wumpa_shop = {3, 1};
+static struct { int shop_trap_items; } ctr_cfg;
+static struct MenuRow ap_wshop_green_rows[] = AP_WSHOP_GREEN_ROWS_INIT;
+static int buys, hints, connected = 1, scouts_ready;
 int AP_WumpaShopRowShown(void) { return 1; }
 int AP_WumpaShopHubOfLevel(int level) { return 0; }
-void AP_WShopClose(void) { ap_wshop.open = 0; }
+int ap_net_is_connected(void) { return connected; }
+int ap_net_scouts_ready(void) { return scouts_ready; }
+void AP_WShopHint(int hub) { assert(hub == 0); hints++; }
 int ap_net_wumpa_pending(void) { return 1; }
 int ap_net_wumpa_bought(int slot) { return 0; }
 void AP_WShopSay(const char *s) {}
@@ -51,6 +58,8 @@ void AP_WShopBuy(void) { buys++; }
 void AP_WShopDraw(void) {}
 void DecalFont_ResetLineBox(int slot) { assert(slot == TEXT_SLOT_SHOP); }
 '''
+shop += function('ap/ap_wumpa_shop_ui.c', 'int AP_WumpaShopGreenMenuRow(')
+shop += function('ap/ap_wumpa_shop_ui.c', 'static void AP_WShopClose(void)')
 shop += function('ap/ap_wumpa_shop_ui.c', 'int AP_WumpaShopMenuFrame(void)')
 shop += r'''
 static void shop_tests(void) {
@@ -70,6 +79,24 @@ static void shop_tests(void) {
     }
     ap_wshop.open = 1; sdata->buttonTapPerPlayer[0] = BTN_SQUARE;
     assert(AP_WumpaShopMenuFrame() && ap_wshop.open);
+
+    data.menuGreenLoadSave.rows = ap_wshop_green_rows;
+    sdata->buttonTapPerPlayer[0] = 0;
+    ctr_cfg.shop_trap_items = AP_SHOP_TRAPS_MISSPELLED;
+    assert(AP_WumpaShopGreenMenuRow(&data.menuGreenLoadSave, AP_WSHOP_GREEN_SHOP) == AP_WSHOP_GREEN_HANDLED);
+    assert(AP_WumpaShopMenuFrame() && hints == 0);
+    connected = 0;
+    scouts_ready = 1;
+    assert(AP_WumpaShopMenuFrame() && hints == 0);
+    connected = 1;
+    assert(AP_WumpaShopMenuFrame() && hints == 1);
+    assert(AP_WumpaShopMenuFrame() && hints == 1);
+
+    ctr_cfg.shop_trap_items = AP_SHOP_TRAPS_OFF;
+    scouts_ready = 0;
+    assert(AP_WumpaShopGreenMenuRow(&data.menuGreenLoadSave, AP_WSHOP_GREEN_SHOP) == AP_WSHOP_GREEN_HANDLED);
+    assert(hints == 2 && !ap_wshop.hintsPending);
+    assert(AP_WumpaShopMenuFrame() && hints == 2);
 }
 '''
 
@@ -110,7 +137,6 @@ void AP_TrackerBuildNodes(int resetFocus) {
     }
 }
 void AP_TrackerDraw(void) {}
-void AP_LogLine(const char *s) {}
 void AP_TrackerActivitiesBuild(void) {
     ap_tracker.acts.count=1; ap_tracker.acts.reason[0]=AP_PADACT_OPEN;
 }

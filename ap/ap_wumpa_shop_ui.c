@@ -39,6 +39,7 @@ static struct
 	int msgFrames;
 	char msg[48];
 	long long buying;     // code of the purchase in flight, -1 none
+	int hintsPending;
 	int hinted[AP_WUMPA_SHOP_HUBS];
 	char hintedSeed[108]; // the room, seed and slot the hinted flags belong to
 } ap_wshop = {.buying = -1};
@@ -106,16 +107,11 @@ static void AP_WShopHint(int hub)
 		int known, keep;
 		if (ap_net_location_checked(code) || ap_net_wumpa_bought(code))
 			continue;
-		// Filters need real scout flags. Try again next open if any are unknown.
+		// Use real scout flags. Never hint an unclassified shelf in disguise mode.
 		// The lookup is its own statement: C leaves argument order unspecified.
 		known = ap_net_scout_known(code, NULL, NULL, &flags);
-		if (ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF)
-		{
-			if (!known)
-				return;
-			if (flags & AP_ITEM_FLAG_TRAP)
-				continue;
-		}
+		if (ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF && (!known || (flags & AP_ITEM_FLAG_TRAP)))
+			continue;
 		keep = AP_HintFilter_Progression(ctr_cfg.shop_hints_progression_only, known, flags);
 		if (keep == AP_HINT_LATER)
 			return;
@@ -146,7 +142,9 @@ int AP_WumpaShopGreenMenuRow(struct RectMenu *menu, int row)
 	ap_wshop.msg[0] = '\0';
 	ap_wshop.msgFrames = 0;
 	AP_LogLine("[AP WUMPA SHOP] page opened\n");
-	AP_WShopHint(hub);
+	ap_wshop.hintsPending = ctr_wumpa_shop.hints && ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF;
+	if (ctr_cfg.shop_trap_items == AP_SHOP_TRAPS_OFF)
+		AP_WShopHint(hub);
 	return AP_WSHOP_GREEN_HANDLED;
 }
 
@@ -239,6 +237,7 @@ static void AP_WShopClose(void)
 {
 	ap_wshop.open = 0;
 	ap_wshop.buying = -1;
+	ap_wshop.hintsPending = 0;
 }
 
 // A4-58: a level load closes the page with the rest of the hub save box
@@ -416,6 +415,14 @@ int AP_WumpaShopMenuFrame(void)
 	{
 		AP_WShopClose();
 		return 0;
+	}
+
+	// Wait for the complete scout response so opening early cannot leak a trap
+	// hint or require a second visit to hint the other shelves.
+	if (ap_wshop.hintsPending && ap_net_is_connected() && ap_net_scouts_ready())
+	{
+		ap_wshop.hintsPending = 0;
+		AP_WShopHint(ap_wshop.hub);
 	}
 
 	// A purchase in flight settles when the room answers.

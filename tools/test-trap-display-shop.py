@@ -226,8 +226,9 @@ int main(void)
     sold_hint = 35028603;
     bought_hint = 35028604;
     AP_WShopHint(0);
-    assert(hint_count == 0 && !ap_wshop.hinted[0]);
+    assert(hint_count == 1 && hinted[0] == 35028602);
     unknown_hint = 0;
+    ap_wshop.hinted[0] = 0;
     AP_WShopHint(0);
     assert(hint_count == 2 && hinted[0] == useful_hint && hinted[1] == 35028602);
     ap_wshop.hinted[0] = 0;
