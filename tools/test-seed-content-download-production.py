@@ -32,8 +32,9 @@ Cases, each checked against the file system afterwards:
      swapped onto its fresh name before the link, and a failed fsync. None writes outside
      tracks, through a link, or over or away another program's file, none
      reports success with other bytes, and no temporary name is left,
- 12. a track withdrawal prevents the first request with no registry index;
-     a withdrawal received after the LEV prevents the VRM request.
+ 12. a track withdrawal prevents the first request with no registry index,
+     a withdrawal during connection setup prevents sending the GET, and one
+     received after the LEV prevents the VRM request.
 """
 from pathlib import Path
 import subprocess
@@ -170,9 +171,17 @@ std::map<std::string, std::vector<unsigned char>> served;
 std::vector<std::string> requested;
 std::mutex served_mutex;
 bool withdraw_after_lev = false;
+bool withdraw_during_connect = false;
 bool https_get_host(const std::string &, const std::string &path, size_t max_bytes,
-                    std::vector<unsigned char> &body, std::string &error, HttpOutcome &)
+                    std::vector<unsigned char> &body, std::string &error, HttpOutcome &,
+                    const TrackDownloadPermission *permission)
 {
+	if (withdraw_during_connect && !refresh_consent(true))
+	{
+		error = "fixture consent refresh failed";
+		return false;
+	}
+	if (!track_request_allowed(permission, error)) return false;
 	std::lock_guard<std::mutex> lock(served_mutex);
 	requested.push_back(path);
 	auto it = served.find(path);
@@ -275,6 +284,13 @@ int main()
 	expect(!ap_custom_track_download_start_pinned(tracks.c_str(), pkg.c_str(), api, "1.0.2", ls.c_str(), lb, vs.c_str(), vb) &&
 	       requests() == 0 && !exists(pkg), "withdrawn track starts no request despite the author's and Saphi's grants");
 	expect(refresh_consent(false), "load the earlier grant");
+	withdraw_during_connect = true;
+	expect(ap_custom_track_download_start_pinned(tracks.c_str(), pkg.c_str(), api, "1.0.2", ls.c_str(), lb, vs.c_str(), vb),
+	       "a connection can start with the grant present");
+	expect(finish(detail) == AP_CT_DOWNLOAD_FAILED && requests() == 0 && !exists(pkg) &&
+	       detail.find("has not allowed") != std::string::npos, "withdrawal during connection setup prevents sending the GET");
+	withdraw_during_connect = false;
+	expect(refresh_consent(false), "restore the grant before testing a mid-install withdrawal");
 	withdraw_after_lev = true;
 	expect(ap_custom_track_download_start_pinned(tracks.c_str(), pkg.c_str(), api, "1.0.2", ls.c_str(), lb, vs.c_str(), vb),
 	       "a transfer can start with the grant present");

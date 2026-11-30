@@ -84,6 +84,13 @@ struct TrackDownloadPermission
 	}
 };
 
+bool track_request_allowed(const TrackDownloadPermission *permission, std::string &error)
+{
+	if (!permission || permission->allowed()) return true;
+	error = ap_track_permission_text();
+	return false;
+}
+
 bool host_allowed(const std::string &host)
 {
 	return host == kSaphiHost || host == kRegistryHost;
@@ -289,11 +296,7 @@ bool transfer_with_retries(const std::string &host, const std::string &path, Fet
 			wait(hold);
 		}
 		// Consent can refresh while an earlier file or the rate-limit gate is pending.
-		if (permission && !permission->allowed())
-		{
-			error = ap_track_permission_text();
-			return false;
-		}
+		if (!track_request_allowed(permission, error)) return false;
 		unsigned request;
 		{
 			std::lock_guard<std::mutex> lock(request_mutex);
@@ -433,7 +436,8 @@ std::wstring widen_ascii(const std::string &text)
 }
 
 bool https_get_host(const std::string &host, const std::string &path, size_t max_bytes,
-	                std::vector<unsigned char> &body, std::string &error, HttpOutcome &outcome)
+	                std::vector<unsigned char> &body, std::string &error, HttpOutcome &outcome,
+	                const TrackDownloadPermission *permission)
 {
 	if (!host_allowed(host))
 	{
@@ -481,7 +485,8 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 	                                                    nullptr, WINHTTP_NO_REFERER,
 	                                                    WINHTTP_DEFAULT_ACCEPT_TYPES,
 	                                                    WINHTTP_FLAG_SECURE) : nullptr;
-	bool ok = request && WinHttpSendRequest(request, L"Accept-Encoding: identity\r\n", -1,
+	bool ok = request && track_request_allowed(permission, error) &&
+	          WinHttpSendRequest(request, L"Accept-Encoding: identity\r\n", -1,
 	                                        WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
 	          WinHttpReceiveResponse(request, nullptr);
 	DWORD status = 0;
@@ -649,7 +654,8 @@ bool load_ca_store(asio::ssl::context &context)
 #endif
 
 bool https_get_host(const std::string &host, const std::string &path, size_t max_bytes,
-	                std::vector<unsigned char> &body, std::string &error, HttpOutcome &outcome)
+	                std::vector<unsigned char> &body, std::string &error, HttpOutcome &outcome,
+	                const TrackDownloadPermission *permission)
 {
 	if (!host_allowed(host))
 	{
@@ -689,6 +695,7 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 		const std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" +
 		                            ap_client_user_agent_header() +
 		                            "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
+		if (!track_request_allowed(permission, error)) return false;
 #ifdef CTR_CUSTOM_PACKAGES
 		saphi_await(io, asio::async_write(stream, asio::buffer(request), asio::use_future), deadline);
 #else
@@ -738,7 +745,7 @@ bool https_get_retrying(const std::string &host, const std::string &path, size_t
 	return transfer_with_retries(host, path,
 		[&](HttpOutcome &outcome, std::string &failure) {
 			body.clear();
-			return https_get_host(host, path, max_bytes, body, failure, outcome);
+			return https_get_host(host, path, max_bytes, body, failure, outcome, permission);
 		},
 		[](int seconds) { std::this_thread::sleep_for(std::chrono::seconds(seconds)); }, error, nullptr, permission);
 }

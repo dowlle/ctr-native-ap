@@ -95,8 +95,10 @@ std::map<std::string, std::vector<unsigned char>> served;
 std::vector<std::string> requested;
 std::mutex served_mutex;
 bool https_get_host(const std::string &, const std::string &path, size_t max_bytes,
-                    std::vector<unsigned char> &body, std::string &error, HttpOutcome &)
+                    std::vector<unsigned char> &body, std::string &error, HttpOutcome &,
+                    const TrackDownloadPermission *permission)
 {
+	if (!track_request_allowed(permission, error)) return false;
 	std::lock_guard<std::mutex> lock(served_mutex);
 	requested.push_back(path);
 	auto it = served.find(path);
