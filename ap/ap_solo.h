@@ -238,6 +238,7 @@ int AP_Solo_PickTake(char *out, int size);
 const char *AP_Solo_Password(void);
 int AP_Solo_SetPassword(const char *password);
 int AP_Solo_SessionStart(const char *roomId);
+int AP_Solo_SessionStartPlayer(const char *roomId, const char *player);
 int AP_Solo_SessionState(void);
 const char *AP_Solo_SessionError(void);
 const char *AP_Solo_SessionRoom(void);

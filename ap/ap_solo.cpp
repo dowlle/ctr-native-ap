@@ -447,6 +447,7 @@ struct Session
 	Child child;
 	int state = AP_SOLO_SESSION_NONE;
 	std::string roomId;
+	std::string player;
 	std::string seed;
 	std::string error;
 	int port = 0;
@@ -455,6 +456,7 @@ struct Session
 	int runningRetries = 0;
 	uint64_t retryAt = 0;      // a respawn waiting for an old server to exit
 	std::string pendingRoom;   // the next room, once this session has stopped
+	std::string pendingPlayer;
 	bool reconnecting = false; // our own AP_Net_Reconnect call
 } g_session;
 
@@ -875,6 +877,8 @@ bool SessionSpawn()
 {
 	std::vector<std::string> args = {"serve", "--room", g_session.roomId, "--game-pid",
 	                                 std::to_string(AP_SOLO_GETPID())};
+	if (!g_session.player.empty())
+		args.insert(args.end(), {"--player", g_session.player});
 	if (!g_sessionPassword.empty())
 	{
 		args.push_back("--password");
@@ -911,9 +915,9 @@ void TickSession()
 		APSoloEvent ev = AP_SoloParseLine(line);
 		if (ev.kind == AP_SOLO_EV_READY && s.state == AP_SOLO_SESSION_STARTING)
 		{
-			if (ev.roomId != s.roomId)
+			if (ev.roomId != s.roomId || (!s.player.empty() && ev.slot != s.player))
 			{
-				SessionFail("The solo runtime opened a different room.");
+				SessionFail("The solo runtime opened a different room or player.");
 				return;
 			}
 			if (!AP_SoloPortAllowed(ev.port))
@@ -925,7 +929,15 @@ void TickSession()
 			s.port = ev.port;
 			char uri[64];
 			std::snprintf(uri, sizeof uri, "ws://127.0.0.1:%d", ev.port);
-			const std::string journal = SoloPath("rooms/" + s.roomId + "/checks.journal");
+			const int players = AP_SoloJsonInt(ev.body, "player_count", 1);
+			const int slot = AP_SoloJsonInt(ev.body, "slot_id", 1);
+			if (players < 1 || players > 4 || slot < 1 || (players > 1 && !ev.body.contains("slot_id")))
+			{
+				SessionFail("The solo runtime returned invalid player information.");
+				return;
+			}
+			const std::string file = players == 1 ? "checks.journal" : "checks-" + std::to_string(slot) + ".journal";
+			const std::string journal = SoloPath("rooms/" + s.roomId + "/" + file);
 			// The journal's seed is also the seed ap_net expects in RoomInfo
 			// before it sends the slot and password.
 			ap_net_set_check_journal(journal.c_str(), s.seed.c_str());
@@ -3238,22 +3250,30 @@ extern "C" int AP_Solo_SetPassword(const char *password)
 
 extern "C" int AP_Solo_SessionStart(const char *roomId)
 {
-	if (!roomId || !AP_SoloRoomIdValid(roomId) || !AP_Solo_RuntimePresent())
+	return AP_Solo_SessionStartPlayer(roomId, "");
+}
+
+extern "C" int AP_Solo_SessionStartPlayer(const char *roomId, const char *player)
+{
+	if (!roomId || !AP_SoloRoomIdValid(roomId) || !player || !AP_Solo_RuntimePresent())
 		return 0;
 	if (AP_Solo_SessionActive())
 	{
-		if (g_session.roomId == roomId && g_session.state != AP_SOLO_SESSION_STOPPING)
+		if (g_session.roomId == roomId && g_session.player == player && g_session.state != AP_SOLO_SESSION_STOPPING)
 			return 1; // already running for this room: one server per room
 		// Switch rooms without blocking the frame: stop this one, start the
 		// next from AP_Solo_Tick once the old server has exited.
 		std::string next = roomId;
+		std::string nextPlayer = player;
 		AP_Solo_SessionStop();
 		g_session.pendingRoom = next;
+		g_session.pendingPlayer = nextPlayer;
 		return 1;
 	}
 	g_session.child.release();
 	g_session = Session();
 	g_session.roomId = roomId;
+	g_session.player = player;
 	if (SoloRootIsLink())
 	{
 		g_session.error = "The solo folder is a link. Make it a normal folder inside the client folder.";
@@ -3336,8 +3356,9 @@ extern "C" void AP_Solo_Tick(void)
 	if (!g_session.pendingRoom.empty() && !AP_Solo_SessionActive())
 	{
 		std::string next = g_session.pendingRoom;
+		std::string player = g_session.pendingPlayer;
 		g_session.pendingRoom.clear();
-		AP_Solo_SessionStart(next.c_str());
+		AP_Solo_SessionStartPlayer(next.c_str(), player.c_str());
 	}
 }
 
