@@ -60,6 +60,7 @@ int  ap_net_dial_blocked(void);
 // journalled checks the server still misses on each slot-connect to `seed`.
 // NULL path stops journalling.
 void ap_net_set_check_journal(const char *path, const char *seed);
+void ap_net_leave_save(void);
 
 // ── Reward-glow / pad-state support (scouted on slot-connect) ──
 // 1 (and fills any non-null out params) if a scout result is known for

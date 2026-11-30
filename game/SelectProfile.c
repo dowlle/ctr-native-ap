@@ -2,6 +2,74 @@
 
 #ifdef CTR_AP
 #include "../ap/ap_charswap.h"
+#include "../ap/ap_save_room.h"
+#include "../ap/ap_solo.h"
+#include "../ap/ap_net.h"
+#include "../ap/ap_hub_name_entry.h"
+#include <text_box.h>
+#include <platform/native_memcard.h>
+enum RoomGate {
+	ROOM_GATE_IDLE, ROOM_GATE_NONE, ROOM_GATE_REPLACE, ROOM_GATE_CONNECTING,
+	ROOM_GATE_CHANGED, ROOM_GATE_FAILED, ROOM_GATE_STORAGE, ROOM_GATE_EDIT,
+	ROOM_GATE_DELETE, ROOM_GATE_REMOVE_SEED
+};
+static enum RoomGate s_roomGate;
+static APSaveRoom s_pickedRoom;
+static int s_roomRow, s_newAdventure, s_boundRow = -1, s_activeRoomRow = -1;
+static int s_firstSaveRow = -1, s_pendingWriteRow = -1, s_pendingDelete, s_deleteFromLoad;
+static APSaveRoom s_pendingBinding;
+static char s_roomSeed[256], s_roomFingerprint[17];
+
+int SelectProfile_ActiveRoomRow(void) { return s_activeRoomRow; }
+
+void SelectProfile_RoomProfileLabel(int row, char *out, int capacity)
+{
+	static struct AdvProgress profiles[4];
+	static int lastFrame, cached;
+	static enum NativeMemcardResult result;
+	if (!out || capacity <= 0 || row < 0 || row >= 4) return;
+	if (!cached || (unsigned)(sdata->frameCounter - lastFrame) >= 30)
+	{
+		lastFrame = sdata->frameCounter;
+		cached = 1;
+		result = NativeMemcard_ReadSaveData("bu00:BASCUS-94426-SLOTS", (unsigned char *)profiles,
+			sizeof profiles, 0x100 + OFFSETOF(struct MemcardProfile, advProgress));
+	}
+	if (result == NATIVE_MEMCARD_NOT_FOUND || (result == NATIVE_MEMCARD_OK && profiles[row].characterID < 0))
+		snprintf(out, capacity, "Empty");
+	else if (result != NATIVE_MEMCARD_OK)
+		snprintf(out, capacity, "Unavailable");
+	else
+	{
+		unsigned char previous[sizeof sdata->gGT->currAdvProfile];
+		memcpy(previous, &sdata->gGT->currAdvProfile, sizeof previous);
+		GAMEPROG_AdvPercent(&profiles[row]);
+		snprintf(out, capacity, "%.*s %d%%", (int)sizeof profiles[row].name, profiles[row].name,
+			sdata->gGT->currAdvProfile.completionPercent);
+		memcpy(&sdata->gGT->currAdvProfile, previous, sizeof previous);
+	}
+}
+
+static void SelectProfile_LeaveRoom(void)
+{
+	AP_Net_LeaveSave();
+	s_activeRoomRow = -1;
+}
+
+static void SelectProfile_OpenAdventureRows(int isNew, int row)
+{
+	s_newAdventure = isNew;
+	s_boundRow = row;
+	s_roomGate = ROOM_GATE_IDLE;
+	sdata->ptrDesiredMenu = &data.menuFourAdvProfiles;
+	SelectProfile_ToggleMode(0x10);
+	if (row >= 0) data.menuFourAdvProfiles.rowSelected = row;
+}
+
+void SelectProfile_OpenBound(int row)
+{
+	SelectProfile_OpenAdventureRows(0, row);
+}
 // A profile belongs to the memory card, not necessarily the connected slot.
 // Apply the same authoritative racer as a new Adventure before loading its
 // models. The per-frame seat may already have consumed this server revision.
@@ -713,11 +781,224 @@ static void SelectProfile_SaveAdvProfile(int slot)
 	sdata->unk_8008d73C_relatedToRowHighlighted = slot;
 	SelectProfile_CopyGameProgressToCard();
 	memcard->advProgress[slot] = sdata->advProgress;
+#ifdef CTR_AP
+	if (sdata->memcardSlot == 0 && s_activeRoomRow >= 0)
+	{
+		s_pendingDelete = 0;
+		if (AP_SaveRoom_Read(s_activeRoomRow, &s_pendingBinding))
+		{
+			s_pendingWriteRow = slot;
+			AP_SaveRoom_Fingerprint(&memcard->advProgress[slot], sizeof sdata->advProgress, s_pendingBinding.fingerprint);
+		}
+	}
+#endif
 	MEMCARD_SetIcon(0);
 	RefreshCard_StartMemcardAction(3);
 	*(s16 *)&sdata->unk_memcardRelated_8008d928[0] = 1;
 	*SelectProfile_AllProfiles_ActionActive() = 1;
 }
+
+#ifdef CTR_AP
+/* RefreshCard calls this only for the actual native card write, before it
+   reports the result to the menu. A failed card write leaves bindings alone. */
+void SelectProfile_RoomCardWritten(int ok)
+{
+	int row = s_pendingWriteRow;
+	s_pendingWriteRow = -1;
+	if (row < 0 || !ok) return;
+	APSaveRoom empty = {0};
+	if (!AP_SaveRoom_Write(row, s_pendingDelete ? &empty : &s_pendingBinding))
+	{
+		s_roomGate = ROOM_GATE_STORAGE;
+		return;
+	}
+	if (!s_pendingDelete)
+		s_activeRoomRow = row;
+	else
+	{
+		if (row == s_activeRoomRow) SelectProfile_LeaveRoom();
+		if (s_pendingBinding.kind == AP_SAVE_ROOM_SOLO && AP_SaveRoom_CountSolo(s_pendingBinding.roomId) == 0)
+			s_roomGate = ROOM_GATE_REMOVE_SEED;
+	}
+}
+
+static void SelectProfile_DeleteRoomRow(void)
+{
+	if (!AP_SaveRoom_Read(s_roomRow, &s_pendingBinding))
+	{
+		s_roomGate = ROOM_GATE_STORAGE;
+		return;
+	}
+	s_pendingDelete = 1;
+	s_pendingWriteRow = s_roomRow;
+	s_roomGate = ROOM_GATE_IDLE;
+	GAMEPROG_NewProfile_InsideAdv(&SelectProfile_MemcardProfile()->advProgress[s_roomRow]);
+	MEMCARD_SetIcon(0);
+	RefreshCard_StartMemcardAction(3);
+	*(s16 *)&sdata->unk_memcardRelated_8008d928[0] = 1;
+	*SelectProfile_AllProfiles_ActionActive() = 1;
+}
+
+static void SelectProfile_BeginRoom(int row)
+{
+	s_roomRow = row;
+	s_roomSeed[0] = 0;
+	SelectProfile_LeaveRoom();
+	if (!AP_SaveRoom_Read(row, &s_pickedRoom))
+	{
+		s_roomGate = ROOM_GATE_STORAGE;
+		return;
+	}
+	const struct AdvProgress *profile = &SelectProfile_MemcardProfile()->advProgress[row];
+	AP_SaveRoom_Fingerprint(profile, sizeof *profile, s_roomFingerprint);
+	switch (s_pickedRoom.kind)
+	{
+	case AP_SAVE_ROOM_NONE:
+		s_roomGate = ROOM_GATE_NONE;
+		return;
+	case AP_SAVE_ROOM_SOLO:
+		if (!AP_Solo_SessionStartPlayer(s_pickedRoom.roomId, s_pickedRoom.player))
+		{
+			s_roomGate = ROOM_GATE_FAILED;
+			return;
+		}
+		break;
+	case AP_SAVE_ROOM_HOSTED:
+		AP_Net_Reconnect(s_pickedRoom.server, s_pickedRoom.player, s_pickedRoom.password);
+		break;
+	}
+	s_roomGate = ROOM_GATE_CONNECTING;
+}
+
+static void SelectProfile_ApplyRoom(struct RectMenu *menu)
+{
+	if (s_pickedRoom.kind != AP_SAVE_ROOM_NONE)
+	{
+		snprintf(s_pickedRoom.seed, sizeof s_pickedRoom.seed, "%s", s_roomSeed);
+		if (!s_newAdventure)
+			snprintf(s_pickedRoom.fingerprint, sizeof s_pickedRoom.fingerprint, "%s", s_roomFingerprint);
+		if (!AP_SaveRoom_Write(s_roomRow, &s_pickedRoom))
+		{
+			SelectProfile_LeaveRoom();
+			s_roomGate = ROOM_GATE_STORAGE;
+			return;
+		}
+	}
+	s_roomGate = ROOM_GATE_IDLE;
+	s_activeRoomRow = s_roomRow;
+	menu->rowSelected = s_roomRow;
+	sdata->unk_8008d73C_relatedToRowHighlighted = s_roomRow;
+	if (s_newAdventure)
+	{
+		s_newAdventure = 0;
+		SelectProfile_InitAndDestroy();
+		RefreshCard_StopMemcardAction();
+		MM_Title_KillThread();
+		GAMEPROG_NewProfile_InsideAdv(&sdata->advProgress);
+		sdata->advProfileIndex = s_roomRow;
+		s_firstSaveRow = s_roomRow;
+		sdata->mainMenuState = MAIN_MENU_ADVENTURE;
+		MainRaceTrack_RequestLoad((s16)AP_HubNameEntry_NewAdventureLevel());
+		return;
+	}
+	SelectProfile_LoadAdvProfile(s_roomRow);
+	*SelectProfile_AllProfiles_ActionActive() = 1;
+	*SelectProfile_AllProfiles_ActionDone() = 1;
+	sdata->boolError = 1;
+}
+
+/* Poll the same per-room sync barrier used for door history. That barrier
+   includes the first inventory replay, empty item queue, and storage reply. */
+static int SelectProfile_RoomFrame(struct RectMenu *menu)
+{
+	if (s_roomGate == ROOM_GATE_IDLE) return 0;
+	unsigned tap = sdata->buttonTapPerPlayer[0];
+	int confirm = (tap & BTN_CROSS_one) != 0;
+	const char *prompt = "", *options = "Circle: Back";
+	char message[256];
+	if (tap & (BTN_CIRCLE | BTN_TRIANGLE))
+	{
+		if (s_roomGate == ROOM_GATE_CONNECTING || s_roomGate == ROOM_GATE_CHANGED ||
+		    s_roomGate == ROOM_GATE_FAILED) SelectProfile_LeaveRoom();
+		s_roomGate = ROOM_GATE_IDLE;
+		RECTMENU_ClearInput();
+		return 1;
+	}
+	switch (s_roomGate)
+	{
+	case ROOM_GATE_DELETE:
+		prompt = "Delete this Adventure save?";
+		options = "Cross: Delete save   Circle: Keep";
+		if (confirm) SelectProfile_DeleteRoomRow();
+		break;
+	case ROOM_GATE_REMOVE_SEED:
+		prompt = "Last linked save deleted. Delete the local seed and server progress too?";
+		options = "Cross: Delete files   Circle: Keep files";
+		if (confirm)
+			s_roomGate = AP_Solo_RoomDelete(s_pendingBinding.roomId) ? ROOM_GATE_IDLE : ROOM_GATE_STORAGE;
+		break;
+	case ROOM_GATE_REPLACE:
+		prompt = "Start a new Adventure in this occupied save?";
+		options = "Cross: Continue   Circle: Back";
+		if (confirm) SelectProfile_BeginRoom(s_roomRow);
+		break;
+	case ROOM_GATE_EDIT:
+		SelectProfile_BeginRoom(s_roomRow);
+		return 1;
+	case ROOM_GATE_NONE:
+		prompt = "This save has no room.";
+		options = "Cross: Set up   Square: Play offline   Circle: Back";
+		if (confirm)
+		{
+			s_roomGate = ROOM_GATE_EDIT;
+			MM_ConfigOpenSaveRoom(s_roomRow, menu);
+		}
+		else if (tap & BTN_SQUARE_one) SelectProfile_ApplyRoom(menu);
+		break;
+	case ROOM_GATE_CONNECTING:
+		prompt = "Connecting...";
+		if ((s_pickedRoom.kind == AP_SAVE_ROOM_SOLO && AP_Solo_SessionState() == AP_SOLO_SESSION_FAILED) ||
+		    ap_net_status() == AP_NET_STATUS_ERROR || ap_net_status() == AP_NET_STATUS_RETRY_STOPPED ||
+		    ap_net_status() == AP_NET_STATUS_UNREACHABLE) s_roomGate = ROOM_GATE_FAILED;
+		else if (ap_net_doors_ready() && ap_net_seed_name(s_roomSeed, sizeof s_roomSeed))
+		{
+			if ((s_pickedRoom.seed[0] && strcmp(s_pickedRoom.seed, s_roomSeed)) ||
+			    (!s_newAdventure && s_pickedRoom.fingerprint[0] && strcmp(s_pickedRoom.fingerprint, s_roomFingerprint)))
+				s_roomGate = ROOM_GATE_CHANGED;
+			else SelectProfile_ApplyRoom(menu);
+		}
+		break;
+	case ROOM_GATE_CHANGED:
+		prompt = strcmp(s_pickedRoom.seed, s_roomSeed) && s_pickedRoom.seed[0]
+		             ? "The room seed changed. Use this save here?"
+		             : "This save changed outside the game. Load it here?";
+		options = "Cross: Load   Circle: Back";
+		if (confirm) SelectProfile_ApplyRoom(menu);
+		break;
+	case ROOM_GATE_FAILED:
+		if (s_pickedRoom.kind == AP_SAVE_ROOM_SOLO)
+			snprintf(message, sizeof message, "%s", AP_Solo_SessionError());
+		else
+			snprintf(message, sizeof message, "Can't reach %s", AP_SaveRoom_ShowAddress() ? s_pickedRoom.server : "server");
+		prompt = message[0] ? message : "Could not open this room.";
+		options = "Cross: Retry   Square: Edit   Circle: Back";
+		if (confirm) SelectProfile_BeginRoom(s_roomRow);
+		else if (tap & BTN_SQUARE_one)
+		{
+			s_roomGate = ROOM_GATE_EDIT;
+			MM_ConfigOpenSaveRoom(s_roomRow, menu);
+		}
+		break;
+	case ROOM_GATE_STORAGE:
+		prompt = "Could not read or save these room settings.";
+		break;
+	case ROOM_GATE_IDLE: break;
+	}
+	DecalFont_DrawMultiLine((char *)prompt, 0x100, 0x50, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | ORANGE);
+	DecalFont_DrawMultiLine((char *)options, 0x100, 0x85, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | WHITE);
+	return 1;
+}
+#endif
 
 static void SelectProfile_StartGhostSave(struct RectMenu *menu)
 {
@@ -915,7 +1196,18 @@ static void SelectProfile_DrawAdvRows(struct RectMenu *menu, int color)
 
 	for (i = 0; i < 4; i++)
 	{
-		SelectProfile_DrawAdvProfile(&memcard->advProgress[i], ((i & 1) * 0xea) + 0x1a, ((i >> 1) * 0x43) + 0x3c, i == menu->rowSelected, i, menu->drawStyle);
+		int x = ((i & 1) * 0xea) + 0x1a, y = ((i >> 1) * 0x43) + 0x3c;
+		SelectProfile_DrawAdvProfile(&memcard->advProgress[i], x, y, i == menu->rowSelected, i, menu->drawStyle);
+#ifdef CTR_AP
+		if (sdata->memcardSlot == 0)
+		{
+			char label[256];
+			AP_SaveRoom_Describe(i, label, sizeof label);
+			DecalFont_DrawLineBox(label, x + 5, y + 0x36, 0xd2, FONT_SMALL, WHITE,
+				i == menu->rowSelected ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_CONNECTION,
+				sdata->gGT->backBuffer->otMem.uiOT);
+		}
+#endif
 	}
 
 	if ((sdata->memcardAction == 1) && (sdata->boolMemcardDataValid != 0))
@@ -1071,6 +1363,26 @@ static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 		return 0;
 	}
 
+#ifdef CTR_AP
+	if (sdata->memcardAction == 0 && (mode == 0x10 || mode == 0x20) && sdata->memcardSlot == 0 &&
+	    (sdata->mcScreenText == MC_SCREEN_NULL || sdata->mcScreenText == MC_SCREEN_ERROR_NODATA))
+	{
+		int occupied = sdata->mcScreenText != MC_SCREEN_ERROR_NODATA && SelectProfile_AdvProfileOccupied(menu->rowSelected);
+		if (s_boundRow >= 0) s_newAdventure = !occupied;
+		s_boundRow = -1;
+		if (s_newAdventure && occupied)
+		{
+			s_roomRow = menu->rowSelected;
+			s_roomGate = ROOM_GATE_REPLACE;
+		}
+		else if (s_newAdventure || occupied)
+			SelectProfile_BeginRoom(menu->rowSelected);
+		else
+			OtherFX_Play(5, 1);
+		return 0;
+	}
+#endif
+
 	if (((s16)CTR_ReadU16LE(&sdata->unk8008d95c) == 0) && ((s16)CTR_ReadU16LE(&sdata->unk_memcardRelated_8008d928[0]) == 0))
 	{
 		return 0;
@@ -1135,6 +1447,15 @@ static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 	}
 	else if ((sdata->memcardAction == 2) && (mode != 0x30) && SelectProfile_AdvProfileOccupied(menu->rowSelected))
 	{
+#ifdef CTR_AP
+		if (!sdata->memcardSlot)
+		{
+			s_roomRow = menu->rowSelected;
+			s_deleteFromLoad = 0;
+			s_roomGate = ROOM_GATE_DELETE;
+			return 0;
+		}
+#endif
 		GAMEPROG_NewProfile_InsideAdv(&SelectProfile_MemcardProfile()->advProgress[menu->rowSelected]);
 		MEMCARD_SetIcon(0);
 		RefreshCard_StartMemcardAction(3);
@@ -1449,6 +1770,41 @@ void SelectProfile_AllProfiles_MenuProc(struct RectMenu *menu)
 	int rowCount = SelectProfile_IsGhostMode() ? SelectProfile_GhostRowCount(&savedGhostCount, &canChooseEmptySlot) : 4;
 	b32 handled = false;
 	b32 doSave = false;
+
+#ifdef CTR_AP
+	if (SelectProfile_RoomFrame(menu)) return;
+	if (s_deleteFromLoad && s_pendingWriteRow < 0 && sdata->mcScreenText == MC_SCREEN_NULL &&
+	    *SelectProfile_AllProfiles_ActionActive())
+	{
+		s_deleteFromLoad = 0;
+		SelectProfile_OpenAdventureRows(0, -1);
+		return;
+	}
+	if (s_firstSaveRow >= 0 && *SelectProfile_AllProfiles_Mode() == 0 && sdata->memcardAction == 1 &&
+	    (sdata->mcScreenText == MC_SCREEN_NULL || sdata->mcScreenText == MC_SCREEN_ERROR_NODATA))
+	{
+		menu->rowSelected = s_firstSaveRow;
+		s_firstSaveRow = -1;
+		doSave = true;
+		goto draw_and_finish;
+	}
+	if (*SelectProfile_AllProfiles_Mode() == 0x10 && !sdata->memcardSlot && !s_newAdventure &&
+	    sdata->mcScreenText == MC_SCREEN_NULL && !*SelectProfile_AllProfiles_ActionActive() &&
+	    (sdata->buttonTapPerPlayer[0] & BTN_SQUARE_one) && menu->rowSelected >= 0 &&
+	    SelectProfile_AdvProfileOccupied(menu->rowSelected))
+	{
+		s_roomRow = menu->rowSelected;
+		s_deleteFromLoad = 1;
+		s_roomGate = ROOM_GATE_DELETE;
+		return;
+	}
+	if (s_boundRow >= 0 && (sdata->mcScreenText == MC_SCREEN_NULL || sdata->mcScreenText == MC_SCREEN_ERROR_NODATA))
+	{
+		menu->rowSelected = s_boundRow;
+		SelectProfile_HandleSelection(menu, rowCount);
+		return;
+	}
+#endif
 
 	if (sdata->mcScreenText == MC_SCREEN_WARNING_NOCARD)
 	{

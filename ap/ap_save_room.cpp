@@ -7,15 +7,16 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <set>
 #include <stdexcept>
 
 #ifdef _WIN32
+#include <io.h>
 #include <windows.h>
 #else
-#include <fcntl.h>
 #include <sys/file.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -126,16 +127,26 @@ bool writeCard(const Card &next) {
     const std::string bytes = Json{{"protocol",2},{"show_server",next.showAddress},{"slots",slots}}.dump();
     auto tmp = path;
     tmp += ".tmp";
-    FILE *f = std::fopen(tmp.string().c_str(), "wb");
-    if (!f) return false;
-#ifndef _WIN32
-    bool ok = fchmod(fileno(f), S_IRUSR | S_IWUSR) == 0;
+    // Remove a previous transaction's leftover name while holding the writer
+    // lock. Exclusive creation never follows links and creates a private file.
+    std::error_code error;
+    fs::remove(tmp, error);
+    if (error) return false;
+#ifdef _WIN32
+    int fd = _wopen(tmp.c_str(), _O_BINARY | _O_CREAT | _O_EXCL | _O_WRONLY, _S_IREAD | _S_IWRITE);
+    FILE *f = fd < 0 ? nullptr : _fdopen(fd, "wb");
+    if (!f && fd >= 0) _close(fd);
 #else
-    bool ok = true;
+    int fd = open(tmp.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    FILE *f = fd < 0 ? nullptr : fdopen(fd, "wb");
+    if (!f && fd >= 0) close(fd);
 #endif
-    ok = ok && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size() && !std::fflush(f);
-#ifndef _WIN32
-    ok = ok && fsync(fileno(f)) == 0;
+    if (!f) return false;
+    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size() && !std::fflush(f);
+#ifdef _WIN32
+    ok = ok && _commit(fd) == 0;
+#else
+    ok = ok && fsync(fd) == 0;
 #endif
     ok = !std::fclose(f) && ok;
     if (ok) {
@@ -145,7 +156,10 @@ bool writeCard(const Card &next) {
         ok = std::rename(tmp.c_str(), path.c_str()) == 0;
 #endif
     }
-    if (!ok) { std::error_code error; fs::remove(tmp,error); return false; }
+    if (!ok) {
+        fs::remove(tmp, error);
+        return false;
+    }
     previousBytes = bytes;
     existed = true;
     card = next;
@@ -218,7 +232,8 @@ int AP_SaveRoom_BindSoloMany(const int *rows,const char *const *players,int coun
             taken |= 1u << rows[i];
             auto &r=next.slots[rows[i]];
             if (r.kind==AP_SAVE_ROOM_SOLO && !std::strcmp(r.roomId,roomId) && !std::strcmp(r.player,players[i])) continue;
-            r={};r.kind=AP_SAVE_ROOM_SOLO;
+            r.server[0] = r.password[0] = 0;
+            r.kind = AP_SAVE_ROOM_SOLO;
             copyText(r.roomId,roomId);copyText(r.player,players[i]);
         }
         return writeCard(next);
@@ -246,7 +261,7 @@ void AP_SaveRoom_Describe(int row,char *out,int size) {
     APSaveRoom r{};
     if (!AP_SaveRoom_Read(row,&r)) std::snprintf(out,size,"Room settings unavailable");
     else if (r.kind==AP_SAVE_ROOM_HOSTED) std::snprintf(out,size,card.showAddress?"Online: %s @ %s":"Online: %s",r.player,r.server);
-    else if (r.kind==AP_SAVE_ROOM_SOLO) std::snprintf(out,size,"Solo: %s (%s)",r.roomId,r.player);
+    else if (r.kind==AP_SAVE_ROOM_SOLO) std::snprintf(out,size,"Solo: %s (%s)",r.seed[0] ? r.seed : r.roomId,r.player);
     else std::snprintf(out,size,"No room");
 }
 int AP_SaveRoom_ShowAddress(void) { return ready && card.showAddress; }

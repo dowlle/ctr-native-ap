@@ -573,6 +573,7 @@ const char *AP_Net_StatusLine(void);
 // same close-and-forget half of AP_Net_Reconnect, without the re-dial. Safe to
 // call even if never connected (ap_net_shutdown() no-ops on a null client).
 void AP_Net_Shutdown(void);
+void AP_Net_LeaveSave(void);
 
 // Clean exit: flush the background file writer (bounded wait) and close the
 // ctr-ap.log handle. Called from Platform_Shutdown.

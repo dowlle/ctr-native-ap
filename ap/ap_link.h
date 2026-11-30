@@ -28,10 +28,6 @@ void AP_LinkAttach(int primary);
 // first dial.
 void AP_LinkSetBootRequest(const NativeLaunchRequest *request);
 
-// Boot dial (AP_NetTick, first frame). 1 when a request was admitted and the
-// client is already dialing it, so the saved connection must not be dialed.
-int AP_LinkBootAdmit(void);
-
 // Every frame from AP_OnFrame: poll the store, expire, notices.
 void AP_LinkTick(struct GameTracker *gGT);
 

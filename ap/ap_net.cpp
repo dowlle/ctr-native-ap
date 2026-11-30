@@ -2973,3 +2973,10 @@ extern "C" void ap_net_shutdown(void)
 	// does: no such line after a reconnect means the process died inside it.
 	AP_LogLine("[AP NET] client teardown complete\n");
 }
+
+extern "C" void ap_net_leave_save(void)
+{
+	// Explicitly leaving an Adventure is distinct from a transport failure:
+	// the next offline Adventure must see the normal unconfigured track rules.
+	ap_seedcfg_parse_json(nlohmann::json::object());
+}

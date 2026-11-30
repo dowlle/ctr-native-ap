@@ -57,7 +57,8 @@ title = read("game/230/MM_Title.c")
 m = re.search(r"case 0:(.*?)break;", title, re.S)
 case0 = m.group(1) if m else ""
 check("New Adventure requests the feature's level in AP builds and the garage otherwise",
-      "MainRaceTrack_RequestLoad((s16)AP_HubNameEntry_NewAdventureLevel());" in case0
+      "SelectProfile_OpenAdventureRows(1, -1);" in case0
+      and "MainRaceTrack_RequestLoad((s16)AP_HubNameEntry_NewAdventureLevel());" in body(read("game/SelectProfile.c"), "static void SelectProfile_ApplyRoom(")
       and "#else" in case0 and "MainRaceTrack_RequestLoad(ADVENTURE_GARAGE);" in case0.split("#else", 1)[-1])
 
 ten = read("game/LOAD/LOAD_TenStages.c")

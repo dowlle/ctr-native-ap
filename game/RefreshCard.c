@@ -626,6 +626,10 @@ void RefreshCard_Unknown4(void)
 		case MC_ACTION_Save:
 			result = MEMCARD_Save(sdata->frame1_memcardSlot, sdata->ghostProfile_fileName, sdata->ghostProfile_fileIconHeader,
 			                      (u8 *)sdata->ghostProfile_ptrGhostHeader, sdata->ghostProfile_size3E00, 0);
+#ifdef CTR_AP
+			if (sdata->frame1_memcardSlot == 0 && strcmp(sdata->ghostProfile_fileName, "BASCUS-94426-SLOTS") == 0)
+				SelectProfile_RoomCardWritten(result == MC_RETURN_IOE);
+#endif
 			break;
 		case MC_ACTION_Load:
 			result = MEMCARD_Load(sdata->frame1_memcardSlot, sdata->ghostProfile_fileName, (u8 *)sdata->ghostProfile_ptrGhostHeader,

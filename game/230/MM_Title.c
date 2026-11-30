@@ -127,6 +127,9 @@ void MM_Title_MenuUpdate(void)
 	// adventure character selection
 	case 0:
 
+#ifdef CTR_AP
+		SelectProfile_OpenAdventureRows(1, -1);
+#else
 		MM_Title_KillThread();
 		GAMEPROG_NewProfile_InsideAdv(&sdata->advProgress);
 
@@ -135,12 +138,6 @@ void MM_Title_MenuUpdate(void)
 		// go to adventure character select screen
 		sdata->mainMenuState = MAIN_MENU_ADVENTURE;
 
-#ifdef CTR_AP
-		// A4-60c: when the seed owns the racer, a random hub stands in for the
-		// garage behind name entry. Offline, old and refused seeds get the
-		// garage and its picker, unchanged.
-		MainRaceTrack_RequestLoad((s16)AP_HubNameEntry_NewAdventureLevel());
-#else
 		MainRaceTrack_RequestLoad(ADVENTURE_GARAGE);
 #endif
 		break;
@@ -148,10 +145,14 @@ void MM_Title_MenuUpdate(void)
 	// adventure save/load
 	case 1:
 
+#ifdef CTR_AP
+		SelectProfile_OpenAdventureRows(0, -1);
+#else
 		// Go to save/load
 		sdata->ptrDesiredMenu = &data.menuFourAdvProfiles;
 
 		SelectProfile_ToggleMode(0x10);
+#endif
 		break;
 
 	// regular character selection screen
@@ -565,6 +566,9 @@ void MM_Title_Init(void)
 	    (gGT->level1->ptrSpawnType1->count > 2))
 	{
 		// freecam mode
+#ifdef CTR_AP
+		if (SelectProfile_ActiveRoomRow() >= 0) SelectProfile_LeaveRoom();
+#endif
 		gGT->cameraDC[0].cameraMode = 3;
 
 		gGT->pushBuffer[0].distanceToScreen_CURR = 450;

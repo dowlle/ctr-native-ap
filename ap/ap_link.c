@@ -147,64 +147,29 @@ void AP_LinkNoteDial(const char *uri, const char *slot)
 	}
 }
 
-// Save the accepted request as the connection and dial it.
+static int ap_link_row;
+static int ap_link_confirm;
+static int ap_link_write_error;
+
 static void AP_LinkApply(const NativeLinkRecord *record)
 {
-	char uri[sizeof g_config.uri];
-	NativeLaunchRequest saved;
-	int sameEndpoint = 0;
-
-	if (!NativeLinkIdentity_ToConnectionUri(&record->request, uri, sizeof uri) ||
-	    strlen(record->request.slot) >= sizeof g_config.slot)
+	APSaveRoom previous, room = {0};
+	if (!AP_SaveRoom_Read(ap_link_row, &previous) ||
+	    !NativeLinkIdentity_ToConnectionUri(&record->request, room.server, sizeof room.server) ||
+	    strlen(record->request.slot) >= sizeof room.player)
 	{
-		AP_AppendLog("[AP LINK] room link does not fit the connection settings; ignored\n");
+		ap_link_write_error = 1;
 		return;
 	}
-
-	// The same host and port is the same room (one room listens per port), so
-	// its saved password still applies. Any other room starts without one; a
-	// passworded room then refuses and the player types it on the Connection
-	// page. A password never travels in a link.
-	if (NativeLinkIdentity_FromConnection(g_config.uri, g_config.slot, &saved))
-	{
-		snprintf(saved.slot, sizeof saved.slot, "%s", record->request.slot);
-		saved.room[0] = '\0';
-		sameEndpoint = NativeLinkRequest_SameIdentity(&saved, &record->request);
-	}
-
-	snprintf(g_config.uri, sizeof g_config.uri, "%s", uri);
-	snprintf(g_config.slot, sizeof g_config.slot, "%s", record->request.slot);
-	if (!sameEndpoint)
-		g_config.password[0] = '\0';
-	NativeConfig_Save();
-
-	AP_AppendLog("[AP LINK] connecting to the room from the link\n");
-	AP_Net_Reconnect(g_config.uri, g_config.slot, g_config.password);
-	NativeLinkHandoff_SetActive(&ap_link, &record->request);
-	ap_link_watch_password = (g_config.password[0] == '\0');
-	ap_link_password_hint = 0;
-}
-
-int AP_LinkBootAdmit(void)
-{
-	NativeLinkFrameInput in;
-	NativeLinkRecord taken;
-
-	if (!ap_link_ready)
-		return 0;
-	AP_LinkPoll();
-	if (!ap_link.haveOffer)
-		return 0;
-
-	// Before the first dial there is no session to switch away from.
-	memset(&in, 0, sizeof in);
-	in.safe = 1;
-	in.sessionLive = 0;
-	in.nowMonoMs = AP_LinkNowMono();
-	if (NativeLinkHandoff_Frame(&ap_link, &in, &taken, NULL) != NATIVE_LINK_FRAME_ADMIT)
-		return 0;
-	AP_LinkApply(&taken);
-	return 1;
+	room.kind = AP_SAVE_ROOM_HOSTED;
+	snprintf(room.player, sizeof room.player, "%s", record->request.slot);
+	if (previous.kind == AP_SAVE_ROOM_HOSTED && strcmp(previous.server, room.server) == 0)
+		snprintf(room.password, sizeof room.password, "%s", previous.password);
+	// The save still belongs to its previous seed until the load warning is accepted.
+	snprintf(room.seed, sizeof room.seed, "%s", previous.seed);
+	snprintf(room.fingerprint, sizeof room.fingerprint, "%s", previous.fingerprint);
+	ap_link_write_error = !AP_SaveRoom_Write(ap_link_row, &room);
+	if (!ap_link_write_error) SelectProfile_OpenBound(ap_link_row);
 }
 
 void AP_LinkMainMenuSettled(struct RectMenu *menu)
@@ -302,18 +267,21 @@ static void AP_LinkDrawPrompt(const NativeLinkRecord *shown)
 {
 	struct GameTracker *gGT = sdata->gGT;
 	uint32_t *ot = gGT->backBuffer->otMem.uiOT;
-	char line[64];
+	char line[256];
 	char port[12];
-	RECT bg = {0x30, 0x46, 0x1A0, 0x64}; // 30 small characters (13 px) fit
+	RECT bg = {0x20, 0x30, 0x1C0, 0x88};
 
-	DecalFont_DrawLineOT("ROOM LINK", 0x100, 0x50, FONT_SMALL, JUSTIFY_CENTER | ORANGE, ot);
-	DecalFont_DrawLineOT("Connect to", 0x100, 0x60, FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
+	snprintf(line, sizeof line, ap_link_confirm ? "Replace connection for Save %d?" : "Room link - choose Save %d", ap_link_row + 1);
+	DecalFont_DrawLineOT(line, 0x100, 0x40, FONT_SMALL, JUSTIFY_CENTER | ORANGE, ot);
+	AP_SaveRoom_Describe(ap_link_row, line, sizeof line);
+	DecalFont_DrawLineBox(line, 0x35, 0x52, 0x196, FONT_SMALL, WHITE, TEXT_ELLIPSIS, TEXT_SLOT_CONNECTION, ot);
 	snprintf(port, sizeof port, ":%u,", shown->request.port);
-	AP_LinkDisplayText(line, sizeof line, "", shown->request.host, port);
+	AP_LinkDisplayText(line, sizeof line, "", AP_SaveRoom_ShowAddress() ? shown->request.host : "New room", AP_SaveRoom_ShowAddress() ? port : "");
 	DecalFont_DrawLineOT(line, 0x100, 0x6E, FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
 	AP_LinkDisplayText(line, sizeof line, "slot ", shown->request.slot, "?");
 	DecalFont_DrawLineOT(line, 0x100, 0x7C, FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
-	DecalFont_DrawLineOT(NativeMenu_Labels("*: CONNECT   ^: KEEP CURRENT"), 0x100, 0x96, FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
+	DecalFont_DrawLineOT(NativeMenu_Labels(ap_link_confirm ? "*: REPLACE   ^: CANCEL" : "Left/Right: Save   *: SELECT   ^: CANCEL"),
+		0x100, 0x96, FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
 
 	RECTMENU_DrawInnerRect(&bg, 4, ot);
 }
@@ -326,6 +294,13 @@ int AP_LinkMenuFrame(void)
 	NativeLinkRecord shown;
 	const int wasPrompting = ap_link_prompting;
 	int tap;
+	if (ap_link_write_error)
+	{
+		DecalFont_DrawLineOT("Could not save this room link. Press Back.", 0x100, 0x72, FONT_SMALL,
+			JUSTIFY_CENTER | ORANGE, gGT->backBuffer->otMem.uiOT);
+		if (sdata->buttonTapPerPlayer[0] & (BTN_TRIANGLE | BTN_START)) ap_link_write_error = 0;
+		return 1;
+	}
 
 	if (!ap_link_ready || gGT == NULL || (gGT->gameMode1 & MAIN_MENU) == 0 || !ap_link.haveOffer)
 	{
@@ -350,7 +325,16 @@ int AP_LinkMenuFrame(void)
 		return wasPrompting;
 	}
 
-	in.sessionLive = AP_LinkSessionLive();
+	/* Even with no active socket, the selected save may already have a room. */
+	in.sessionLive = 1;
+	if (in.safe && !ap_link_confirm && (tap & (BTN_LEFT | BTN_RIGHT)))
+		ap_link_row = (ap_link_row + ((tap & BTN_RIGHT) ? 1 : 3)) % AP_SAVE_ROOM_COUNT;
+	if (in.safe && in.acceptTapped && !ap_link_confirm && wasPrompting)
+	{
+		ap_link_confirm = 1;
+		in.acceptTapped = 0;
+	}
+	if (!wasPrompting) in.acceptTapped = 0;
 	in.nowMonoMs = AP_LinkNowMono();
 
 	switch (NativeLinkHandoff_Frame(&ap_link, &in, &taken, &shown))
@@ -361,11 +345,13 @@ int AP_LinkMenuFrame(void)
 		return 0;
 	case NATIVE_LINK_FRAME_ACCEPT:
 		ap_link_prompting = 0;
+		ap_link_confirm = 0;
 		AP_AppendLog("[AP LINK] player accepted the room link\n");
 		AP_LinkApply(&taken);
 		return 1; // the accepting press must not also select a menu row
 	case NATIVE_LINK_FRAME_DECLINED:
 		ap_link_prompting = 0;
+		ap_link_confirm = 0;
 		AP_AppendLog("[AP LINK] player kept the current session\n");
 		return 1;
 	case NATIVE_LINK_FRAME_PROMPT:
@@ -375,6 +361,7 @@ int AP_LinkMenuFrame(void)
 		return 1;
 	case NATIVE_LINK_FRAME_EXPIRED:
 		ap_link_prompting = 0;
+		ap_link_confirm = 0;
 		AP_AppendLog("[AP LINK] waiting room link expired\n");
 		return wasPrompting;
 	case NATIVE_LINK_FRAME_IDLE:

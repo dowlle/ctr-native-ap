@@ -28,6 +28,12 @@ int AP_SaveRoom_SetShowAddress(int show);
 /* UI handoff, consumed once at the title screen. */
 int AP_SaveRoom_RequestPlay(int row);
 int AP_SaveRoom_TakePlayRequest(void);
+struct RectMenu;
+void MM_ConfigOpenSaveRoom(int row, struct RectMenu *parent);
+void SelectProfile_OpenBound(int row);
+int SelectProfile_ActiveRoomRow(void);
+void SelectProfile_RoomProfileLabel(int row, char *out, int capacity);
+void SelectProfile_RoomCardWritten(int ok);
 
 #ifdef __cplusplus
 }
