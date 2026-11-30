@@ -1,5 +1,5 @@
 #include <platform/native_menu.h>
-#include "ap_save_room.h"
+#include "../../ap/ap_save_room.h"
 #ifdef CTR_CUSTOM_PACKAGES
 #include <platform/native_track_credit.h>
 #include <platform/native_assets.h>
@@ -349,8 +349,10 @@ static int MM_Solo_ConsumesBack(void)
 	return s_soloPage != SOLO_OFF;
 }
 
+static int s_soloSettingsTarget = -1;
 static void MM_Solo_Open(void)
 {
+	s_soloSettingsTarget = -1;
 	s_soloMsgLeaves = 0;
 	// Box Author Mode is on (ap/ap_author_gate.h): no solo room starts. The
 	// message and the Connection page status both say why. Every entry, the
@@ -410,15 +412,28 @@ static void MM_Solo_PlayBound(int row)
 		MM_Solo_Message("Could not open that Adventure save.");
 }
 
+static void MM_Solo_OpenForSave(int row)
+{
+	MM_Solo_Open();
+	s_soloSettingsTarget = row;
+}
+
 static void MM_Solo_StartSession(const char *roomId)
 {
 	const int row = AP_SaveRoom_FindSolo(roomId, s_soloRoom.slot);
+	if (s_soloSettingsTarget >= 0 && row >= 0)
+	{
+		if (row == s_soloSettingsTarget) MM_Solo_Go(SOLO_OFF);
+		else MM_Solo_Message("Another Adventure save already plays this player.");
+		return;
+	}
 	if (row >= 0)
 		MM_Solo_PlayBound(row);
 	else
 	{
 		s_soloConfirmRow = -1;
 		MM_Solo_Go(SOLO_BIND);
+		if (s_soloSettingsTarget >= 0) s_soloSel = s_soloSettingsTarget;
 	}
 }
 
@@ -426,7 +441,7 @@ static void MM_Solo_PageBind(uint32_t *ot, struct GamepadBuffer *pad)
 {
 	int i;
 	char line[220], room[160];
-	MM_Solo_Navigate(pad, 4);
+	if (s_soloSettingsTarget < 0) MM_Solo_Navigate(pad, 4);
 	if (s_soloSel != s_soloConfirmRow) s_soloConfirmRow = -1;
 	if (pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE))
 	{
@@ -434,6 +449,8 @@ static void MM_Solo_PageBind(uint32_t *ot, struct GamepadBuffer *pad)
 		{
 			if (!AP_SaveRoom_BindSolo(s_soloSel, s_soloRoom.roomId, s_soloRoom.slot))
 				MM_Solo_Message("Could not save that room connection.");
+			else if (s_soloSettingsTarget >= 0)
+				MM_Solo_Go(SOLO_OFF);
 			else
 				MM_Solo_PlayBound(s_soloSel);
 			return;
@@ -1594,5 +1611,5 @@ static int MM_Solo_Frame(uint32_t *ot, struct GamepadBuffer *pad)
 	default: break;
 	}
 	MM_Solo_Panel(ot);
-	return 1;
+	return s_soloPage == SOLO_OFF ? 2 : 1;
 }

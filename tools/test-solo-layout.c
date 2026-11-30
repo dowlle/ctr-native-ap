@@ -391,6 +391,20 @@ int main(void)
 	playRow = -1;
 	MM_Solo_StartSession(s_soloRoom.roomId);
 	CHECK(playRow == 1);
+	/* Configuring an inactive save must neither steal a player nor launch it. */
+	playRow = -1;
+	MM_Solo_OpenForSave(2);
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_MESSAGE && boundRow == 1 && playRow == -1);
+	boundRow = -1;
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_BIND && s_soloSel == 2);
+	frame(BTN_DOWN, "configured save stays selected");
+	CHECK(s_soloSel == 2);
+	frame(BTN_CROSS, "confirm configured save");
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_OFF && boundRow == 2 && playRow == -1);
+	s_soloSettingsTarget = -1;
 	MM_Solo_Go(SOLO_DETAILS);
 	frame(0, "details");
 	MM_Solo_Go(SOLO_NEW);
