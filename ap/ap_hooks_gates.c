@@ -1461,7 +1461,7 @@ static int AP_ReqOwned(const ctr_req *r)
 static const char *AP_ADVERT_COLOURS[5] = {"Red", "Green", "Blue", "Yellow",
                                            "Purple"};
 
-static int AP_ReqPhrase(const ctr_req *r, char *out, int cap);
+static int AP_ReqPhrase(const ctr_req *r, char *out, int cap, int progress);
 static int AP_OxideGateAdvert(char *out, int cap);
 
 // Writes the advert line for boss `bossIdx` (0..3 = Roo, Papu, Komodo, Pinstripe;
@@ -1469,7 +1469,7 @@ static int AP_OxideGateAdvert(char *out, int cap);
 // advertise. Returning 0 deliberately leaves the vanilla Aku hint as the only
 // message: with no slot_data the retail rules ARE the live rules, so the retail
 // wording is correct and inventing a second line would be noise.
-int AP_BossGateAdvert(int bossIdx, char *out, int cap)
+static int AP_BossGateAdvertFormat(int bossIdx, char *out, int cap, int progress)
 {
 	if (out == 0 || cap <= 0)
 		return 0;
@@ -1526,19 +1526,29 @@ int AP_BossGateAdvert(int bossIdx, char *out, int cap)
 		if (required == 0)
 			return 0;
 
-		snprintf(out, (size_t)cap, "Requires: win %d %s (have %d)", required,
-		         (required == 1) ? "hub race" : "hub races", won);
+		if (progress)
+			snprintf(out, (size_t)cap, "%d OF %d HUB RACES WON", won, required);
+		else
+			snprintf(out, (size_t)cap, "Requires: win %d %s (have %d)", required,
+			         (required == 1) ? "hub race" : "hub races", won);
 		return 1;
 	}
 
-	return AP_ReqPhrase(&ctr_cfg.boss_req[bossIdx], out, cap);
+	return AP_ReqPhrase(&ctr_cfg.boss_req[bossIdx], out, cap, progress);
 }
 
-// "4 Keys (have 2)" for a resolved requirement, written into `out`. Returns 0
-// when the requirement resolves to nothing to say. Factored out of
-// AP_BossGateAdvert so Oxide's encounter-aware advert can name the SAME door
-// requirement in the SAME words without a second copy of the noun table.
-static int AP_ReqPhrase(const ctr_req *r, char *out, int cap)
+int AP_BossGateAdvert(int bossIdx, char *out, int cap)
+{
+	return AP_BossGateAdvertFormat(bossIdx, out, cap, 0);
+}
+
+int AP_BossGateTrackerAdvert(int bossIdx, char *out, int cap)
+{
+	return AP_BossGateAdvertFormat(bossIdx, out, cap, 1);
+}
+
+// Format the same requirement in the gameplay advert and the Tracker.
+static int AP_ReqPhrase(const ctr_req *r, char *out, int cap, int progress)
 {
 	const char *noun;
 	const char *tint = "";
@@ -1589,7 +1599,10 @@ static int AP_ReqPhrase(const ctr_req *r, char *out, int cap)
 
 	owned = AP_ReqOwned(r);
 
-	if (tint[0] != '\0')
+	if (progress)
+		snprintf(out, (size_t)cap, "%d OF %d %s%s%s", owned, need, tint,
+		         tint[0] ? " " : "", noun);
+	else if (tint[0] != '\0')
 		snprintf(out, (size_t)cap, "Requires: %d %s %s (have %d)", need, tint,
 		         noun, owned);
 	else

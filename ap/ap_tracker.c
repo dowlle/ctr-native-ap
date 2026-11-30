@@ -8,6 +8,7 @@
 #include "ap_tracker_progress.h"
 #include "ap_tracker_tabs.h"
 #include "ap_tracker_checks.h"
+#include "ap_tracker_requirements.h"
 #include "ap_goal_line.h"
 #include "ap_text_clip.h"
 #include <platform/native_assets.h>
@@ -140,6 +141,24 @@ static void AP_TrackerTick(int x, int y, int state)
 	} else if (state == 1) AP_TrackerCircle(x + 8, y + 6, 6, TRACKER_WHITE, 2);
 	else AP_TrackerLine(x, y + 6, x + 14, y + 6, TRACKER_GRAY, 3);
 }
+
+static void AP_TrackerLocationMark(int x, int y, int progress, int logic)
+{
+	if (progress != AP_TRACKER_PROGRESS_PENDING) {
+		AP_TrackerTick(x, y, progress);
+		return;
+	}
+	AP_TrackerCircle(x + 8, y + 6, 6,
+		logic == 1 ? TRACKER_GREEN : logic == 0 ? TRACKER_RED : TRACKER_UNKNOWN, 3);
+}
+
+static void AP_TrackerProgressMark(int x, int y, int progress, long code)
+{
+	AP_TrackerLocationMark(x, y, progress,
+		progress == AP_TRACKER_PROGRESS_PENDING ? AP_LocationLogicState(code) : 2);
+}
+
+static const char AP_TRACKER_CHECK_LEGEND[] = "GREEN IN LOGIC   RED OUT   BLUE UNKNOWN   TICK DONE   - ABSENT";
 static void AP_TrackerArrow(int x,int y,int angle,int size,uint32_t color)
 {
 	int s=MATH_Sin(angle),c=MATH_Cos(angle),i;
@@ -183,6 +202,13 @@ static const int AP_TRACKER_WEAPON_ID[AP_TRACKER_PROGRESS_WEAPONS] = {
 	0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11
 };
 
+static long AP_TrackerHitCode(int racer)
+{
+	const ctr_hit_encounters *hit = ap_seedcfg_hit_encounters();
+	/* The parser validates this code for every racer. */
+	return hit ? hit->locations[racer] : 35025000L + racer;
+}
+
 static const char *const AP_TRACKER_WEAPON_NAME[AP_TRACKER_PROGRESS_WEAPONS] = {
 	"TURBO", "BOMB", "MISSILE", "TNT/NITRO", "BEAKER",
 	"SHIELD BUBBLE", "MASK", "CLOCK", "WARPBALL", "BOMB X3", "MISSILE X3"
@@ -210,7 +236,6 @@ static int AP_TrackerProgressRows(AP_TrackerProgressRow rows[AP_TRACKER_PROGRESS
 	unsigned char weaponChecked[AP_TRACKER_PROGRESS_WEAPONS][2] = {{0}};
 	unsigned char hitExists[AP_TRACKER_PROGRESS_RACERS] = {0};
 	unsigned char hitChecked[AP_TRACKER_PROGRESS_RACERS] = {0};
-	const ctr_hit_encounters *hit = ap_seedcfg_hit_encounters();
 	int itemsanityOn = ctr_cfg.itemsanity ? 1 : 0;
 	int hitOn = AP_HitEncounterEnabled();
 	int i, side;
@@ -234,9 +259,7 @@ static int AP_TrackerProgressRows(AP_TrackerProgressRow rows[AP_TRACKER_PROGRESS
 	{
 		for (i = 0; i < AP_TRACKER_PROGRESS_RACERS; i++)
 		{
-			/* Canonical code. ap_seedcfg.cpp validates locations[id] as
-			 * 35025000+id, so a parsed block always carries the full roster. */
-			long code = hit != NULL ? hit->locations[i] : (35025000L + i);
+			long code = AP_TrackerHitCode(i);
 			hitExists[i] = ap_net_location_exists(code) ? 1 : 0;
 			hitChecked[i] = hitExists[i] && ap_net_location_checked(code) ? 1 : 0;
 		}
@@ -354,13 +377,11 @@ static void AP_TrackerDrawRacers(void)
 		}
 		if (locksOn) AP_TrackerText(pads[0] ? pads : "-", padX, y + 2, 15,
 			pads[0] ? (rows[i].unlocked ? TRACKER_GOLD : AP_TrackerRGBA(255, 57, 43, 255)) : TRACKER_GRAY, hitX - padX - 24);
-		if (hitOn) AP_TrackerTick(hitX, y + 4, rows[i].hit);
+		if (hitOn) AP_TrackerProgressMark(hitX, y + 4, rows[i].hit, AP_TrackerHitCode(i));
 	}
 	{
-		char legend[160];
-		snprintf(legend, sizeof legend, "UNLOCKED: RACER RECEIVED%s%s",
-			locksOn ? "   RED PADS: RACER STILL NEEDED" : "", hitOn ? "   HIT: O PENDING / TICK DONE" : "");
-		AP_TrackerText(legend, 32, 718, 14, TRACKER_WHITE, 1210);
+		if (locksOn) AP_TrackerText("RED PAD NAMES NEED THAT RACER", 32, 708, 16, TRACKER_WHITE, 1210);
+		if (hitOn) AP_TrackerText(AP_TRACKER_CHECK_LEGEND, 32, 734, 16, TRACKER_WHITE, 1210);
 	}
 }
 
@@ -429,12 +450,13 @@ static void AP_TrackerDrawItems(void)
 			ry = 166 + itemRow++ * 46;
 			AP_TrackerText(AP_TRACKER_WEAPON_NAME[row->index], 666, ry, 19, TRACKER_WHITE, 270);
 			AP_TrackerText(row->owned ? "YES" : "NO", 950, ry, 17, row->owned ? TRACKER_GREEN : TRACKER_GRAY, 54);
-			AP_TrackerTick(1046, ry + 5, row->plain);
-			AP_TrackerTick(1147, ry + 5, row->juiced);
+			int weapon = AP_TRACKER_WEAPON_ID[row->index];
+			AP_TrackerProgressMark(1046, ry + 5, row->plain, AP_ItemsanityLocationCode(weapon, 0));
+			AP_TrackerProgressMark(1147, ry + 5, row->juiced, AP_ItemsanityLocationCode(weapon, 1));
 		}
 	}
-	AP_TrackerText(weapons ? "COUNTS ARE RECEIVED ITEMS   CHECK: O PENDING / TICK DONE / - NOT IN SEED" : "COUNTS ARE RECEIVED ITEMS",
-		32, 718, 14, TRACKER_WHITE, 1210);
+	AP_TrackerText(weapons ? AP_TRACKER_CHECK_LEGEND : "COUNTS ARE RECEIVED ITEMS",
+		32, 734, 16, TRACKER_WHITE, 1210);
 }
 
 static unsigned char *AP_TrackerReadSubfile(int index, size_t *size)
@@ -983,7 +1005,7 @@ static int AP_TrackerPendingInLogic(int64_t code)
 	return code > 0 && !AP_ContentCodeChecked(code) && AP_TrackerChecksLogic(code) == 1;
 }
 
-static void AP_TrackerCupRoute(const ctr_content_pad *track, char *route, size_t size)
+static void AP_TrackerCupRoute(const ctr_content_pad *track, int64_t only, char *route, size_t size)
 {
 	if (!track || !track->occupied || track->cup || track->crystal)
 		return;
@@ -995,8 +1017,9 @@ static void AP_TrackerCupRoute(const ctr_content_pad *track, char *route, size_t
 		shared[i+2] = track->rung_locations[i];
 	int pending = 0;
 	for (int i = 0; i < 7; ++i)
-		if (AP_TrackerPendingInLogic(shared[i])) shared[pending++] = shared[i];
-	if (sanity) {
+		if ((!only || only == shared[i]) && AP_TrackerPendingInLogic(shared[i]))
+			shared[pending++] = shared[i];
+	if (sanity && !only) {
 		for (int family = 0; family < 3; ++family) {
 			for (int slot = 0; slot < 80; ++slot) {
 				int64_t code = sanity->locations[family][slot];
@@ -1024,25 +1047,75 @@ static void AP_TrackerCupRoute(const ctr_content_pad *track, char *route, size_t
 				    ap_content_plan_check_requires_stats(shared[i])) continue;
 				for (int j = 0; j < count; ++j) {
 					if (codes[j] != shared[i]) continue;
-					snprintf(route, size, "SOME SHARED CHECKS VIA %s, RACE %d",
-					         cup->room_title[0] ? cup->room_title : cup->display_name, leg + 1);
+					const char *name = cup->room_title[0] ? cup->room_title : cup->display_name;
+					snprintf(route, size, "%sVIA %.44s%s, LEG %d",
+					         only ? "" : "SOME SHARED CHECKS ",
+					         name, strlen(name) > 44 ? "..." : "", leg + 1);
 					return;
 				}
 			}
 		}
 	}
-	if (!own_open) snprintf(route, size, "SHARED CHECKS IN LOGIC VIA ANOTHER RACE");
+	if (!own_open) snprintf(route, size, "%sVIA ANOTHER RACE", only ? "" : "SHARED CHECKS IN LOGIC ");
 }
 
-static void AP_TrackerDrawCheckRow(const AP_TrackerReward *row, int y)
+static void AP_TrackerDrawCheckRow(const AP_TrackerReward *row, const ctr_content_pad *track, int y)
 {
-	int done = AP_ContentCodeChecked(row->code);
-	int logic = done ? 2 : AP_TrackerChecksLogic(row->code);
+	int exists = ap_net_location_exists(row->code);
+	int done = exists && AP_ContentCodeChecked(row->code);
+	int logic = exists && !done ? AP_TrackerChecksLogic(row->code) : 2;
 	uint32_t colour = done ? TRACKER_GRAY : logic == 1 ? TRACKER_GREEN :
 	                  logic == 0 ? TRACKER_RED : TRACKER_UNKNOWN;
-	AP_TrackerTick(116,y+2,done ? 2 : 1);
+	AP_TrackerLocationMark(116,y+2,AP_TrackerProgressStatePure(exists, done), logic);
 	AP_TrackerText(row->name,150,y,20,done ? TRACKER_GRAY : TRACKER_WHITE,725);
-	AP_TrackerText(done ? "DONE" : logic == 1 ? "IN LOGIC" : logic == 0 ? "OUT" : "UNKNOWN",900,y,18,colour,260);
+	AP_TrackerText(!exists ? "ABSENT" : done ? "DONE" : logic == 1 ? "IN LOGIC" :
+	               logic == 0 ? "OUT" : "UNKNOWN",900,y,18,colour,260);
+	char reason[160] = "";
+	if (logic == 0) {
+		AP_WinLogicEnv env = AP_LocationLogicEnv();
+		AP_TrackerLogicReason(&ctr_win_logic, &env, (long)row->code, AP_TRACKER_RACER_NAME,
+			reason, sizeof reason);
+	} else if (logic == 1 && track && !AP_ContentPadOpen(track)) {
+		AP_TrackerCupRoute(track, row->code, reason, sizeof reason);
+	}
+	if (reason[0]) AP_TrackerText(reason,150,y+21,17,TRACKER_WHITE,1008);
+}
+
+static void AP_TrackerActivityReason(const AP_TrackerNode *n, const ctr_content_pad *pad, int reason,
+                                     char *out, size_t size);
+
+/* Show pad progress on the read-only Checks page even with tracker starts off. */
+static void AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_content_pad *pad)
+{
+	char detail[160], line[192];
+	const char *label = "PAD LOCKED";
+	int reason;
+	if (n->kind == 3) {
+		if (AP_TrackerNodeOpen(n)) return;
+		label = "BOSS LOCKED";
+		reason = AP_PADACT_LOCK_BOSS;
+	} else {
+		if (!pad || !pad->occupied) return;
+		if (pad->has_rule && AP_ContentPadRuleOwned(pad) < pad->rule_count)
+			reason = AP_PADACT_LOCK_PAD;
+		else if (AP_GateCount(AP_IDX_KEY) < pad->keys)
+			reason = AP_PADACT_LOCK_HUB;
+		else if (!AP_ContentPadRacerMet(pad))
+			reason = AP_PADACT_LOCK_RACER;
+		else if (pad->has_stage2 && AP_ContentStage2Owned(pad) < pad->stage2_count) {
+			label = "STAGE 2 LOCKED";
+			reason = AP_PADACT_LOCK_STAGE2;
+		} else return;
+	}
+	AP_TrackerActivityReason(n, pad, reason, detail, sizeof detail);
+	/* Oxide's complete multi-line gate remains in Activities. The first
+	 * term follows the encounter heading on a multi-line advert. */
+	char *term = strchr(detail, '\r');
+	term = term ? term + 1 : detail;
+	char *end = strchr(term, '\r');
+	if (end) *end = '\0';
+	snprintf(line, sizeof line, "%s   %s", label, term);
+	AP_TrackerText(line,114,222,17,TRACKER_GOLD,1052);
 }
 
 static void AP_TrackerDrawChecks(void)
@@ -1054,11 +1127,13 @@ static void AP_TrackerDrawChecks(void)
 	AP_TrackerCheckCount rows[AP_TRACKER_PICKUP_ROWS + AP_TRACKER_SHARED_ROWS];
 	char title[160], route[256], text[128]; int i;
 	AP_TrackerChecksBuild(n, ap_tracker.checks_page, rows, title, sizeof title, route, sizeof route);
-	AP_TrackerCupRoute(AP_TrackerChecksPad(n), route, sizeof route);
+	const ctr_content_pad *pad = AP_TrackerChecksPad(n);
+	AP_TrackerCupRoute(pad, 0, route, sizeof route);
 	AP_TrackerRect(90,140,1100,510,AP_TrackerRGBA(10,15,18,255));
 	AP_TrackerBorder(90,140,1100,510,TRACKER_MINT,3);
 	AP_TrackerText(title,114,160,28,TRACKER_GOLD,1052);
 	AP_TrackerText(route,114,201,18,TRACKER_WHITE,1052);
+	AP_TrackerChecksGate(n, pad);
 	AP_TrackerRewards rewards; AP_TrackerRewardsBuild(n,ap_tracker.checks_page,&rewards);
 	int reward_pages=(rewards.count+AP_TRACKER_REWARDS_VISIBLE-1)/AP_TRACKER_REWARDS_VISIBLE;
 	ap_tracker.checks_detail%=reward_pages+1;
@@ -1071,10 +1146,9 @@ static void AP_TrackerDrawChecks(void)
 		AP_TrackerText(text,114,244,18,TRACKER_WHITE,1052);
 		for (i=ap_tracker.checks_detail*AP_TRACKER_REWARDS_VISIBLE;
 		     i<rewards.count && i<(ap_tracker.checks_detail+1)*AP_TRACKER_REWARDS_VISIBLE;i++)
-			AP_TrackerDrawCheckRow(&rewards.rows[i], 282+(i%AP_TRACKER_REWARDS_VISIBLE)*34);
-		const ctr_content_pad *pad = AP_TrackerChecksPad(n);
+			AP_TrackerDrawCheckRow(&rewards.rows[i], pad, 272+(i%AP_TRACKER_REWARDS_VISIBLE)*40);
 		if (pad && pad->cup)
-			AP_TrackerText("CHECK STATES INCLUDE ANY ROUTE",114,575,16,TRACKER_WHITE,1052);
+			AP_TrackerText("CHECK STATES INCLUDE ANY ROUTE",114,595,16,TRACKER_WHITE,1052);
 	} else {
 	AP_TrackerText("CHECK FAMILY",114,251,18,TRACKER_WHITE,310);
 	AP_TrackerText("DONE / TOTAL",434,251,18,TRACKER_WHITE,170);
@@ -1134,7 +1208,7 @@ static void AP_TrackerDrawShop(void)
 		AP_TrackerReward row = {0};
 		row.code = ctr_wumpa_shop.slot[hub][i].code;
 		snprintf(row.name,sizeof row.name,"SLOT %d",i+1);
-		AP_TrackerDrawCheckRow(&row, 250+(i-first)*40);
+		AP_TrackerDrawCheckRow(&row, NULL, 250+(i-first)*40);
 	}
 	snprintf(line,sizeof line,"UP/DOWN SLOTS %d/%d   ^ BACK",ap_tracker.checks_detail+1,pages);
 	AP_TrackerText(NativeMenu_Labels(line),114,610,18,TRACKER_WHITE,1052);
@@ -1146,18 +1220,18 @@ static void AP_TrackerActivityReason(const AP_TrackerNode *n, const ctr_content_
 	if (reason == AP_PADACT_LOCK_HUB) {
 		int keys = AP_PadActivityHubKeys(ap_tracker.hub, n->physical);
 		if (pad && n->kind != 3 && pad->keys > keys) keys = pad->keys;
-		snprintf(out, size, "NEEDS %d %s", keys, keys == 1 ? "KEY" : "KEYS");
+		AP_TrackerRequirementProgress(1u << 14, AP_GateCount(AP_IDX_KEY), keys, 0, out, size);
 	} else if (reason == AP_PADACT_LOCK_PAD && pad && pad->has_rule) {
-		char requirement[64];
-		ap_content_requirement_text(pad->rule_mask, pad->rule_count, requirement, sizeof requirement);
-		snprintf(out, size, "NEEDS %s%s", requirement, pad->rule_distinct ? " OF DIFFERENT COLOURS" : "");
+		AP_TrackerRequirementProgress(pad->rule_mask, AP_ContentPadRuleOwned(pad),
+			pad->rule_count, pad->rule_distinct, out, size);
 	} else if (reason == AP_PADACT_LOCK_RACER && pad && pad->racer_lock >= 0 &&
 	           pad->racer_lock < AP_TRACKER_PROGRESS_RACERS) {
 		snprintf(out, size, "NEEDS RACER %s", AP_TRACKER_RACER_NAME[pad->racer_lock]);
-	} else if (reason == AP_PADACT_LOCK_STAGE2 && ap_tracker.acts.stage2[0]) {
-		snprintf(out, size, "NEEDS %s", ap_tracker.acts.stage2);
+	} else if (reason == AP_PADACT_LOCK_STAGE2 && pad && pad->has_stage2) {
+		AP_TrackerRequirementProgress(pad->stage2_mask, AP_ContentStage2Owned(pad),
+			pad->stage2_count, 0, out, size);
 	} else if (reason == AP_PADACT_LOCK_BOSS) {
-		AP_BossGateAdvert(ap_tracker.hub ? ap_tracker.hub - 1 : 4, out, (int)size);
+		AP_BossGateTrackerAdvert(ap_tracker.hub ? ap_tracker.hub - 1 : 4, out, (int)size);
 	}
 	if (!out[0]) snprintf(out, size, "%s", AP_PadActivityReasonName(reason));
 }

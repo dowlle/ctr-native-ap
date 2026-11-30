@@ -99,12 +99,18 @@ int AP_LocationInLogic(long long code)
 	return AP_PadHint_InLogic(&ctr_win_logic, &env, code);
 }
 
-int AP_LocationLogicState(long long code)
+AP_WinLogicEnv AP_LocationLogicEnv(void)
 {
 	AP_WinLogicEnv env = AP_WinEnvNow();
 	env.item_count = AP_LocationItemCount;
 	env.item_count_includes_start = 1;
 	env.unreliable = g_location_tally.overflow;
+	return env;
+}
+
+int AP_LocationLogicState(long long code)
+{
+	AP_WinLogicEnv env = AP_LocationLogicEnv();
 	return AP_PadLogicStateOf(&ctr_win_logic, &env, (long)code);
 }
 

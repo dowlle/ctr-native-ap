@@ -1047,6 +1047,7 @@ int AP_BossMapStarBeaten(int bossIdx);
 // DecalFont_DrawMultiLine, not DecalFont_DrawLine. IMPLEMENTED C-SIDE in
 // ap_hooks.c.
 int AP_BossGateAdvert(int bossIdx, char *out, int cap);
+int AP_BossGateTrackerAdvert(int bossIdx, char *out, int cap);
 
 
 // #169 tier 1 boss track shuffle (schema 18, ap_boss_venue.h). The seed's
