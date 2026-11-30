@@ -1644,6 +1644,8 @@ static int AP_OxideGateAdvert(char *out, int cap, int page)
 	AP_OxideGarageState st = AP_OxideGarageEvaluate(&in);
 	const ctr_req *door = &ctr_cfg.boss_req[4];
 	int tracker = page >= -1;
+	if (AP_OxideTrackerSkippedFirst(st, in.firstCleared, page, out, cap))
+		return 1;
 	int firstRequired = page == 1 && st.encounter == AP_OXIDE_ENCOUNTER_FIRST &&
 		!(in.firstOptional && in.goalOxide == AP_OXIDE_GOAL_FINAL);
 	if (page >= 0)

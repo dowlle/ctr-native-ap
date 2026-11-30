@@ -1119,6 +1119,10 @@ static const char *AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_conte
 		return locked ? "BOSS LOCKED" : NULL;
 	}
 	if (!pad || !pad->occupied) return NULL;
+#ifdef CTR_CUSTOM_TRACKS
+	if (!AP_ContentPadReady(n->physical))
+		AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_CONTENT, "", detail, size);
+#endif
 	if (pad->has_rule && AP_ContentPadRuleOwned(pad) < pad->rule_count)
 		AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_PAD, "", detail, size);
 	int keys = AP_GateCount(AP_IDX_KEY);
@@ -1451,6 +1455,10 @@ static void AP_TrackerDraw(void)
 		AP_TrackerArrow(x,y,sdata->gGT->drivers[0]->rotCurr.y+0x800,10,TRACKER_GOLD);
 	}
 	for(i=0;i<ap_tracker.count;i++) AP_TrackerDrawNode(i);
+	if (ap_tracker.checks_open && ap_tracker.count) {
+		AP_TrackerDrawChecks();
+		return;
+	}
 	AP_TrackerDrawGoals();
 	if(AP_WumpaShopHubTrackerLine(GEM_STONE_VALLEY+ap_tracker.hub,line,(int)sizeof line)) {
 		size_t len = strlen(line);
@@ -1484,7 +1492,6 @@ static void AP_TrackerDraw(void)
 			32,744,16,TRACKER_WHITE,1210);
 	}
 	if (ap_tracker.acts_open && ap_tracker.count) AP_TrackerDrawActivities();
-	if (ap_tracker.checks_open && ap_tracker.count) AP_TrackerDrawChecks();
 	if (ap_tracker.shop_open) AP_TrackerDrawShop();
 }
 

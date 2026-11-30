@@ -236,6 +236,15 @@ static inline int AP_OxideAdvertAppend(char *out, int cap, int used,
 
 // Tracker-only terms; the caller uses the offered or inspected encounter's
 // actual companion flags and final venue readiness.
+static inline int AP_OxideTrackerSkippedFirst(AP_OxideGarageState offered, int firstCleared,
+	int page, char *out, int cap)
+{
+	if (page != 0 || offered.encounter != AP_OXIDE_ENCOUNTER_FINAL || firstCleared)
+		return 0;
+	snprintf(out, (size_t)cap, "FIRST CHALLENGE SKIPPED, GARAGE OFFERS FINAL");
+	return 1;
+}
+
 static inline int AP_OxideTrackerAdvertExtra(char *out, int cap, int firstRequired,
 	int wumpaShort, long long wumpa, int wumpaGoal, int filesShort)
 {

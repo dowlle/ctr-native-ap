@@ -439,6 +439,14 @@ int main(void)
 	      AP_OxideTrackerAdvertExtra(out, sizeof out, 1, 1, 1200, 2500, 1) &&
 	      !strcmp(out, "FINAL CHALLENGE\rRELICS 2/4\rWIN OXIDE'S FIRST CHALLENGE\r"
 	                   "WUMPA BANKED 1200/2500\rNEEDS FINAL TRACK FILES"));
+	AP_OxideGarageInputs optional = {.garageReqMet = 1, .goalOxide = AP_OXIDE_GOAL_FINAL,
+		.finalRelicMet = 1, .firstOptional = 1};
+	CHECK("tracker explains when the first page's challenge was skipped",
+	      AP_OxideTrackerSkippedFirst(AP_OxideGarageEvaluate(&optional), 0, 0, out, sizeof out) &&
+	      !strcmp(out, "FIRST CHALLENGE SKIPPED, GARAGE OFFERS FINAL"));
+	CHECK("tracker leaves the final page and a finished first challenge alone",
+	      !AP_OxideTrackerSkippedFirst(AP_OxideGarageEvaluate(&optional), 0, 1, out, sizeof out) &&
+	      !AP_OxideTrackerSkippedFirst(AP_OxideGarageEvaluate(&optional), 1, 0, out, sizeof out));
 
 	printf("\n%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
 	return failures ? 1 : 0;

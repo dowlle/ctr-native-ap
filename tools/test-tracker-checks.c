@@ -1,4 +1,4 @@
-// cc -m32 -std=gnu99 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wno-unused-function -DCTR_AP -DCTR_NATIVE -DBUILD=926 -Iinclude -I. -Iap -Iexternals/SDL/include tools/test-tracker-checks.c -o /tmp/test-tracker-checks -lm
+// cc -m32 -std=gnu99 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wno-unused-function -DCTR_AP -DCTR_NATIVE -DCTR_CUSTOM_TRACKS -DBUILD=926 -Iinclude -I. -Iap -Iexternals/SDL/include tools/test-tracker-checks.c -o /tmp/test-tracker-checks -lm
 /* Exercise the production gatherer, including the garage path that used to
  * omit Reach 10 Wumpa entirely. Optional capture uses the same draw function. */
 #include <assert.h>
@@ -39,6 +39,7 @@ static int held_stage2;
 static int held_speed;
 static int fixture_track_open;
 static int fixture_oxide_lock;
+static int fixture_missing_pad = -1;
 AP_WumpaShopConfig ctr_wumpa_shop;
 AP_WinLogic ctr_win_logic;
 static int fixture_item_count(void *user, long id) {
@@ -97,6 +98,7 @@ int AP_LocationLogicState(long long code) {
     return index < 0 ? code%3 : AP_WinLogicInLogic(&ctr_win_logic, &env, index, 0);
 }
 int AP_ContentPadOpen(const ctr_content_pad *pad) { return pad == &pads[1] || fixture_track_open; }
+int AP_ContentPadReady(int physical) { return physical != fixture_missing_pad; }
 int AP_BossGarageOpen(int boss) { return boss == 0; }
 int AP_OxideGarageOpen(void) { return 0; }
 int AP_BossGateTrackerAdvert(int boss, int page, char *out, int cap) {
@@ -119,6 +121,7 @@ int AP_GateCountTokenColour(int colour) { return colour == 0 ? 2 : 0; }
 int AP_CharacterUnlocked(int racer) { return racer == 0; }
 int ctr_cfg_racer_lock(int physical) { (void)physical; return -1; }
 int ctr_cfg_warp_dest(int physical) { return physical; }
+const char *CustomTrack_CupDisplayName(int cup, int adventure) { (void)cup; (void)adventure; return NULL; }
 int AP_CapabilityBoostTierForCharacter(int racer) { return racer == 0 ? held_boosts : 0; }
 int AP_CapabilityStatRankForCharacter(int chain, int racer) { (void)chain; (void)racer; return -1; }
 int AP_HitEncounterEnabled(void) { return 1; }
@@ -550,6 +553,16 @@ static void activity_reason_tests(void) {
     assert(!strcmp(label, "LATER MODES LOCKED") && !strcmp(line, "WIN TROPHY RACE FIRST"));
     checked_code = 123;
     assert(!AP_TrackerChecksGate(&node, &pad, line, sizeof line));
+    fixture_missing_pad = node.physical;
+    label = AP_TrackerChecksGate(&node, &pad, line, sizeof line);
+    assert(!strcmp(label, "PAD LOCKED") && !strcmp(line, AP_PadActivityReasonName(AP_PADACT_LOCK_CONTENT)));
+    node.physical = fixture_missing_pad = 100;
+    node.kind = 2;
+    pad.cup = 1;
+    label = AP_TrackerChecksGate(&node, &pad, line, sizeof line);
+    assert(!strcmp(label, "PAD LOCKED") && !strcmp(line, AP_PadActivityReasonName(AP_PADACT_LOCK_CONTENT)));
+    fixture_missing_pad = -1;
+    node.physical = -1;
     node.kind = 3;
     fixture_oxide_lock = 1;
     ap_tracker.checks_page = 0;
