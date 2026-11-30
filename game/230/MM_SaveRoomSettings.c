@@ -104,14 +104,9 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 			}
 			else if (selected == connect && active == s_settingsRoomRow)
 			{
-				APSaveRoom bound;
-				if (AP_SaveRoom_Read(active, &bound))
-				{
-					if (bound.kind == AP_SAVE_ROOM_HOSTED && bound.server[0] && bound.player[0])
-						AP_Net_Reconnect(bound.server, bound.player, bound.password);
-					else if (bound.kind == AP_SAVE_ROOM_SOLO)
-						AP_Solo_SessionStartPlayer(bound.roomId, bound.player);
-				}
+				if ((s_roomDraft.kind == AP_SAVE_ROOM_HOSTED && s_roomDraft.server[0] && s_roomDraft.player[0]) ||
+				    s_roomDraft.kind == AP_SAVE_ROOM_SOLO)
+					SelectProfile_ReconnectActive(active);
 			}
 			else if (selected == clear)
 			{

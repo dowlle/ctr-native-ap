@@ -31,8 +31,8 @@ static void TextEdit_Begin(const ConfigEntry *e,int row,int y) {
 }
 static int TextEdit_Update(void) {if(!resolved)return 0; s_connEditing=0; resolved=0; return 1;}
 static int NativeText_Result(void) {return resolved;}
-static void AP_Net_Reconnect(const char *server,const char *player,const char *pw) {
-	assert(!strcmp(server,"server") && !strcmp(player,"PlayerB") && !strcmp(pw,"pw")); ++connects;
+void SelectProfile_ReconnectActive(int row) {
+	assert(row == active && !strcmp(rooms[row].player, "PlayerB")); ++connects;
 }
 static void MM_Solo_OpenForSave(int row) { choose=row; }
 #define AP_Solo_SessionStartPlayer(room,player) ((void)0)
