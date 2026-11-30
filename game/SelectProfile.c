@@ -970,6 +970,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 	unsigned tap = sdata->buttonTapPerPlayer[0];
 	int confirm = (tap & BTN_CROSS_one) != 0;
 	const char *prompt = "", *options = "@: Back";
+	const char *backRow = NULL;
 	char message[256];
 	if (tap & (BTN_CIRCLE | BTN_TRIANGLE))
 	{
@@ -1027,7 +1028,8 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		return 1;
 	case ROOM_GATE_NONE:
 		prompt = "This save has no room.";
-		options = "*: Set up   [: Play offline   @: Back";
+		options = "*: Set up   [: Play offline";
+		backRow = "@: Back";
 		if (confirm)
 		{
 			s_roomGate = ROOM_GATE_EDIT;
@@ -1070,7 +1072,8 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 				!s_pickedRoom.server[0] || !s_pickedRoom.player[0] ? "Server and player name are required." :
 				ap_net_status() == AP_NET_STATUS_ERROR ? ap_net_last_error() : "No answer.");
 		prompt = message[0] ? message : "Could not open this room.";
-		options = "*: Retry   [: Edit   @: Back";
+		options = "*: Retry   [: Edit";
+		backRow = "@: Back";
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
 		else if (tap & BTN_SQUARE_one)
 		{
@@ -1084,7 +1087,9 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 	case ROOM_GATE_IDLE: break;
 	}
 	DecalFont_DrawMultiLine((char *)prompt, 0x100, 0x50, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | ORANGE);
-	DecalFont_DrawMultiLine(NativeMenu_Labels(options), 0x100, 0x85, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | WHITE);
+	DecalFont_DrawLine(NativeMenu_Labels(options), 0x100, 0x85, FONT_SMALL, JUSTIFY_CENTER | WHITE);
+	if (backRow)
+		DecalFont_DrawLine(NativeMenu_Labels(backRow), 0x100, 0x95, FONT_SMALL, JUSTIFY_CENTER | WHITE);
 	return 1;
 }
 #endif

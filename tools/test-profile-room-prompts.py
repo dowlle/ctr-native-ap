@@ -66,8 +66,20 @@ char *NativeMenu_Labels(const char *hint) {
     label[i]=0; return label;
 }
 static void DecalFont_DrawMultiLine(const char *text, int x, int y, int width, int font, int flags) {
-    (void)x; (void)width; (void)font; (void)flags;
+    (void)text; (void)x; (void)width; (void)font; (void)flags;
+    assert(y==0x50); /* Only the message may wrap between words. */
+}
+static void DecalFont_DrawLine(const char *text, int x, int y, int font, int flags) {
+    assert(x==0x100 && font==FONT_SMALL && flags==(JUSTIFY_CENTER|WHITE));
+    int width=0;
+    for (const char *p=text; *p; ++p)
+        width += strchr("@[^*",*p) ? 15 : strchr(":.",*p) ? 7 : 13;
+    assert(width<=0x1d0);
     if (y==0x85) snprintf(footer,sizeof footer,"%s",text);
+    else {
+        assert(y==0x95 && !strcmp(text,NativeMenu_Labels("@: Back")));
+        strcat(footer,"\n"); strcat(footer,text);
+    }
 }
 '''
 fixture += source[source.index("enum RoomGate {"):source.index("static int s_soloRoomLabelsRequested;")]
@@ -80,9 +92,9 @@ int main(void) {
     // Include a missing model as can happen outside the title level.
     for (int i=0; i<12; ++i) if(i!=5) obj.icons[i].inst=&icons[i];
     struct { enum RoomGate gate; char *hint; } cases[]={
-        {ROOM_GATE_NONE,"*: Set up   [: Play offline   @: Back"},
+        {ROOM_GATE_NONE,"*: Set up   [: Play offline\n@: Back"},
         {ROOM_GATE_REPLACE,"*: Continue   @: Back"}, {ROOM_GATE_CONNECTING,"@: Back"},
-        {ROOM_GATE_CHANGED,"*: Load   @: Back"}, {ROOM_GATE_FAILED,"*: Retry   [: Edit   @: Back"},
+        {ROOM_GATE_CHANGED,"*: Load   @: Back"}, {ROOM_GATE_FAILED,"*: Retry   [: Edit\n@: Back"},
         {ROOM_GATE_STORAGE,"@: Back"}, {ROOM_GATE_EDIT,""},
         {ROOM_GATE_DELETE,"*: Delete save   @: Keep"}, {ROOM_GATE_REMOVE_SEED,"*: Delete files   @: Keep files"},
         {ROOM_GATE_COPY,"*: Confirm   @: Back"}, {ROOM_GATE_OVERWRITE_COPY,"*: Confirm   @: Back"}
