@@ -348,7 +348,8 @@ static const ctr_content_package *AP_TrackFillRace(const struct GameTracker *g)
 		return NULL;
 	const ctr_content_pad *pad = ap_content_plan_pad(context->physicalPad);
 	const ctr_content_package *pkg = pad ? ap_content_plan_package(pad->package_index) : NULL;
-	return pkg && pkg->fill_crate_count && !strcmp(context->levSha256, pkg->lev_sha256) ? pkg : NULL;
+	return pkg && pkg->fill_crate_count && !strcmp(context->levSha256, pkg->lev_sha256) &&
+	       !strcmp(context->vrmSha256, pkg->vrm_sha256) ? pkg : NULL;
 }
 
 int AP_TrackFillRaceActive(const struct GameTracker *g)

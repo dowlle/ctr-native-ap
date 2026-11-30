@@ -310,7 +310,9 @@ static void fill_record(const J &fill, const J &lev, int laps, const int (&targe
             const auto &letter = letters.at(glyphs[i]);
             fields(letter, {"pos", "rot_y"});
             auto &anchor = package.fill_letters[i];
-            fill_position(letter.at("pos"), anchor);
+            int16_t pos[3];
+            fill_position(letter.at("pos"), pos);
+            std::copy(pos, pos + 3, anchor);
             anchor[3] = (int16_t)number(letter.at("rot_y"), -32768, 32767);
             need(positions.insert({anchor[0], anchor[1], anchor[2]}).second,
                  "track fill letters repeat a position");
