@@ -21,6 +21,7 @@
 #include "ap_locations.h" // AP_LOCATION_TABLE -- the 99 CTR codes to scout on connect
 #include "ap_box_map.h"   // AP_BOX_CODE_BASE / AP_BOX_LOCATION_COUNT -- the #109 block
 #include "ap_held_checks.h"
+#include "ap_hosted_journal.hpp"
 #include "ap_door_history.h"
 #include "ap_fxmarker_logic.h" // AP_FXM_STORE_* states for the #299 effect markers
 #include "ap_oxide_scene_seen.h" // #377 once-per-seed Final Challenge scene flag
@@ -120,6 +121,15 @@ static APClient            *g_ap = nullptr;
 // else writes them (apclient.hpp _checkedLocations/_missingLocations).
 static std::set<int64_t>     g_locs_chk;
 static std::set<int64_t>     g_locs_miss;
+static APHostedJournal       g_hosted_journal;
+extern "C" void ap_net_set_save_card_directory(const char *directory)
+{
+	if (directory && *directory)
+		g_hosted_journal.setCardDirectory(directory);
+}
+// Keep the game's existing immediate checked-state feedback while retaining
+// the transport's authoritative set for pruning the persisted queue.
+static std::set<int64_t>     g_sent_unconfirmed;
 static bool                  g_locs_stale = true;
 
 static unsigned              g_locs_revision = 0;
@@ -145,6 +155,11 @@ static void ap_locs_refresh(void)
 		return;
 	g_locs_chk = g_ap->get_checked_locations();
 	g_locs_miss = g_ap->get_missing_locations();
+	for (int64_t code : g_sent_unconfirmed)
+	{
+		g_locs_chk.insert(code);
+		g_locs_miss.erase(code);
+	}
 	g_locs_stale = false;
 }
 static std::deque<long long> g_items;        // received item ids, drained by the game
@@ -975,6 +990,8 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		// leaves schema_version at 0 with the rejection flag set.
 		g_connected = false;
 		ap_locs_invalidate(); // the Connected packet just replaced both sets
+		g_sent_unconfirmed.clear();
+		g_hosted_journal.clearBinding();
 		ap_seedcfg_parse_json(slotData);
 		if (ap_seedcfg_rejected())
 		{
@@ -1114,6 +1131,9 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		// discarded rather than risk delivering them to the wrong world
 		// (requirement 5).
 		const std::string connectedSeed = g_ap->get_seed();
+		if (!ap_net_in_solo_session() && g_solo_journal_path.empty())
+			g_hosted_journal.bind(connectedSeed, g_slot, g_ap->get_team_number(), g_ap->get_player_number());
+		g_ap->set_receive_own_locations(g_hosted_journal.active());
 		ap_net_feed_room_connect(g_ap->get_team_number(), g_ap->get_player_number());
 		g_doors.connect(g_room_endpoint, connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
 		g_doors_sent = 0;
@@ -1180,6 +1200,24 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		    },
 		    [](int64_t code) { return ap_net_try_send_location(code); });
 		ap_solo_journal_resend(connectedSeed);
+		if (g_hosted_journal.active())
+		{
+			std::vector<int64_t> outstanding;
+			if (!g_hosted_journal.outstanding(outstanding))
+				AP_LogLine("[AP NET] could not read all pending hosted checks\n");
+			const auto checked = g_ap->get_checked_locations();
+			const auto missing = g_ap->get_missing_locations();
+			for (int64_t code : outstanding)
+			{
+				if (checked.count(code))
+				{
+					if (!g_hosted_journal.acknowledge(code))
+						AP_LogLine("[AP NET] could not clear an acknowledged check\n");
+				}
+				else if (missing.count(code) && !g_sent_unconfirmed.count(code))
+					ap_net_try_send_location(code);
+			}
+		}
 		if (heldFlush.discarded != 0)
 		{
 			char line[96];
@@ -1226,7 +1264,15 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 	// release or collect, or our own echo). The library has already moved them
 	// from missing to checked, so drop the snapshot. Not gated on g_rejected: the
 	// snapshot mirrors the library, and the readers apply the admission guard.
-	g_ap->set_location_checked_handler([](const std::list<int64_t> &) {
+	g_ap->set_location_checked_handler([](const std::list<int64_t> &codes) {
+		for (int64_t code : codes)
+		{
+			g_sent_unconfirmed.erase(code);
+			if (g_connected && !g_rejected)
+				g_held_checks.acknowledge(code);
+			if (g_connected && !g_rejected && !g_hosted_journal.acknowledge(code))
+				AP_LogLine("[AP NET] could not clear an acknowledged check\n");
+		}
 		ap_locs_invalidate();
 	});
 	g_ap->set_slot_refused_handler([](const std::list<std::string> &errors) {
@@ -1798,6 +1844,8 @@ static bool ap_net_try_send_location(int64_t code)
 	bool sent = false;
 	AP_NET_GUARD("send_location", {
 		g_ap->LocationChecks({code});
+		if (g_hosted_journal.active())
+			g_sent_unconfirmed.insert(code);
 		ap_locs_invalidate(); // the library marks the code checked locally
 		g_pending_checks.insert(code); // #85: in flight until its receipt drains
 		sent = true;
@@ -1831,6 +1879,8 @@ extern "C" void ap_net_send_location(long long location_code)
 	if (g_rejected)
 		return;
 	ap_solo_journal_append(code);
+	if (!g_hosted_journal.record(code))
+		AP_LogLine("[AP NET] could not persist hosted check before sending\n");
 	if (ap_net_try_send_location(code))
 		return;
 	if (g_ap && g_connected)
@@ -2865,6 +2915,8 @@ extern "C" int ap_net_deathlink_take_dropped(void)
 
 extern "C" void ap_net_shutdown(void)
 {
+	g_hosted_journal.clearBinding();
+	g_sent_unconfirmed.clear();
 	if (g_ap)
 	{
 		// This closes a live socket and polls it down (wswrap_websocketpp.hpp:
@@ -2925,4 +2977,11 @@ extern "C" void ap_net_shutdown(void)
 	// and the log had no way to say whether the teardown had completed. Now it
 	// does: no such line after a reconnect means the process died inside it.
 	AP_LogLine("[AP NET] client teardown complete\n");
+}
+
+extern "C" void ap_net_leave_save(void)
+{
+	// Explicitly leaving an Adventure is distinct from a transport failure:
+	// the next offline Adventure must see the normal unconfigured track rules.
+	ap_seedcfg_parse_json(nlohmann::json::object());
 }

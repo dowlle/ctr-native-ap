@@ -9,6 +9,84 @@
 
 #ifdef CTR_AP
 
+static void AP_NetResetSaveState(void)
+{
+	int k;
+	AP_FxConnectReset(); // #299: effect markers pending until the room answers
+	for (k = 0; k < AP_ITEM_INDEX_COUNT; k++)
+	{
+		ap_recv_count[k] = 0;
+		ap_recv_count_foreign[k] = 0; // #85: rebuilds from the resent ReceivedItems list
+	}
+	for (k = 0; k < AP_VERIFY_ITEM_INDEX_COUNT; k++)
+		ap_verify_recv_foreign[k] = 0;
+	AP_WinLogicTallyReset(); // #449: rebuilt from the resent ReceivedItems list
+	memset(ap_letter_received, 0, sizeof ap_letter_received);
+	memset(ap_custom_letter_received, 0, sizeof ap_custom_letter_received);
+	memset(ap_named_letter_received, 0, sizeof ap_named_letter_received);
+	memset(ap_cortex_letter_received, 0, sizeof ap_cortex_letter_received);
+	memset(ap_verify_custom_letter_foreign, 0, sizeof ap_verify_custom_letter_foreign);
+	ap_verify_sparse_foreign_n = 0;
+	ap_verify_sparse_foreign_overflow = 0;
+	for (k = 0; k < AP_CAT_COUNT; k++)
+		ap_item_count[k] = 0;
+	for (k = 0; k < AP_ITEMSANITY_WEAPON_COUNT; k++)
+		ap_itemsanity_owned[k] = 0;
+	AP_SurfaceReset(); // rebuilt by the authoritative ReceivedItems replay below
+	// Capability chains (#12/#13): same discipline. These are COUNTS, not
+	// one-shot effects, so the resent full list must rebuild them from zero --
+	// accumulating on top of the previous connection would hand the player a
+	// doubled boost tier on every reconnect.
+	AP_CapabilityReset();
+	// Tizi Helper (#223): both receipts are booleans rebuilt from the same
+	// authoritative replay, so a reconnect or a slot switch can never carry
+	// one slot's helper into another's session.
+	AP_TiziReset();
+	// Turbo Grant (#224, per race since #487): zero the receipts and the
+	// per-race latch. The receipt is a switch rebuilt from the replay, not
+	// a one-shot effect, so the effect marker above does not apply to it.
+	AP_TurboGrantReset();
+	AP_ReserveTopUpReset();
+	AP_LooksConnectReset(); // JL2: owned looks come back with the replay
+	AP_SpoilerItemsReset(); // #459: both reveal receipts come back with the replay
+	AP_WumpaConnectReset();
+	AP_UsefulConnectReset();
+	AP_HitEncounterConnectReset(); // ticket 06: re-arm the Hit-check session mask
+	for (k = 0; k < 6; k++)
+		ap_notified_mask[k] = 0;
+	ap_oxide_first_beaten = 0;
+	ap_oxide_final_beaten = 0;
+	ap_goal_sent = 0;
+	AP_GoalPresentationReset(&ap_goal_presentation);
+	ap_state_gen++; // fresh connect: slot_data (re)activates -> pad states may all shift
+	AP_FeedConnectReset(); // drop stale toasts + re-arm initial-inventory absorb
+	// Same discipline, same call site (2026-08-11, Bandi-slot session): the
+	// trap registry is per-session state, and a primed-but-unfired trap that
+	// survived a reconnect fired on a DIFFERENT slot -- one the server had
+	// never sent a trap to. See AP_Trap_ConnectReset in ap_traps.h.
+	AP_Trap_ConnectReset();
+	AP_DemoCam_ConnectReset(); // same rule: a camera snapshot cannot outlive its session
+	// Re-arm the once-per-connect [AP CHECK DIAG] lines: a new connect means a
+	// (possibly) new seed config, so each absent-rung / mismatch shape may log
+	// one fresh line. See ap_checkdiag_once.h for the spam this prevents.
+	AP_CheckDiagOnceReset(&ap_checkdiag_once);
+#ifdef CTR_CUSTOM_TRACKS
+	AP_CustomTrophyCeremonyReset(&ap_custom_trophy_ceremony);
+	ap_custom_ceremony_bit = AP_CUSTOM_TROPHY_PSEUDO_BIT;
+#endif
+	AP_CupPodiumForgetReward();
+}
+
+void AP_Net_LeaveSave(void)
+{
+	AP_Solo_BeforeReconnect();
+	AP_Net_Shutdown();
+	ap_net_leave_save();
+	AP_NetResetSaveState();
+	AP_CharSwap_ConnectReset();
+	AP_CapabilitySelectConnectReset();
+}
+
 static void AP_NetTick(struct GameTracker *gGT)
 {
 	AP_Solo_Tick(); // #89: solo runtime jobs and the solo server session
@@ -18,8 +96,6 @@ static void AP_NetTick(struct GameTracker *gGT)
 		char uri[128] = "";
 		char slot[64] = "";
 		char pass[64] = "";
-		char msg[256];
-		int haveLegacy = 0;
 		int haveIni = (g_config.uri[0] != '\0');
 
 		// Always parse ap-config.txt when it exists: besides uri/slot/password it
@@ -33,7 +109,6 @@ static void AP_NetTick(struct GameTracker *gGT)
 				snprintf(uri, sizeof uri, "ws://localhost:38281");
 				snprintf(slot, sizeof slot, "CtrSmokeTest");
 				AP_ReadConfig(uri, sizeof uri, slot, sizeof slot, pass, sizeof pass);
-				haveLegacy = 1;
 			}
 		}
 
@@ -46,32 +121,13 @@ static void AP_NetTick(struct GameTracker *gGT)
 			snprintf(pass, sizeof pass, "%s", g_config.password);
 		}
 
-		// Approved startup change: with NEITHER a config.ini [Connection] uri NOR an
-		// ap-config.txt present, do NOT auto-dial the localhost default. Skip the dial
-		// and surface a hint (log + the menu's status line show "not connected"); the
-		// player sets up the room in OPTIONS > Connection and hits Connect. With any
-		// config present, startup auto-connect behaves exactly as before.
-		// A room link from this launch, or one another launch handed over,
-		// is admitted before the first dial (issue #334): with no session yet
-		// there is nothing to confirm a switch away from, and dialing the saved
-		// room first would only be torn down again.
-		if (AP_LinkBootAdmit())
-		{
-			// dialed by the link glue
-		}
-		else if (haveIni || haveLegacy)
-		{
-			snprintf(msg, sizeof msg, "[AP NET] init uri=%s slot=%s\n", uri, slot);
-			AP_AppendLog(msg);
-			if (ap_net_init("ctr-native", "Crash Team Racing", uri) == 0)
-				ap_net_connect_slot(slot, pass);
-			AP_LinkNoteDial(uri, slot);
-		}
-		else
-		{
-			AP_AppendLog("[AP NET] not connected - set up your room in "
-			             "OPTIONS > Connection (no config.ini [Connection], no ap-config.txt)\n");
-		}
+		char cardDir[1024];
+		int haveCard = NativeMemcard_FirstCardDirectory(cardDir, sizeof cardDir);
+		if (haveCard) ap_net_set_save_card_directory(cardDir);
+		if (!haveCard || !AP_SaveRoom_Init(cardDir, uri, slot, pass))
+			AP_AppendLog("[AP] Cannot read Adventure save room settings.\n");
+
+		// Room links and saved connections wait for the player to choose a row.
 		ap_net_started = 1; // attempt once
 	}
 
@@ -103,70 +159,7 @@ static void AP_NetTick(struct GameTracker *gGT)
 	// Foundation for a future in-game connection manager (clean per-connect reset).
 	if (ap_net_take_recv_reset())
 	{
-		int k;
-		AP_FxConnectReset(); // #299: effect markers pending until the room answers
-		for (k = 0; k < AP_ITEM_INDEX_COUNT; k++)
-		{
-			ap_recv_count[k] = 0;
-			ap_recv_count_foreign[k] = 0; // #85: rebuilds from the resent ReceivedItems list
-		}
-		for (k = 0; k < AP_VERIFY_ITEM_INDEX_COUNT; k++)
-			ap_verify_recv_foreign[k] = 0;
-		AP_WinLogicTallyReset(); // #449: rebuilt from the resent ReceivedItems list
-		memset(ap_letter_received, 0, sizeof ap_letter_received);
-		memset(ap_custom_letter_received, 0, sizeof ap_custom_letter_received);
-		memset(ap_named_letter_received, 0, sizeof ap_named_letter_received);
-		memset(ap_cortex_letter_received, 0, sizeof ap_cortex_letter_received);
-		memset(ap_verify_custom_letter_foreign, 0, sizeof ap_verify_custom_letter_foreign);
-		ap_verify_sparse_foreign_n = 0;
-		ap_verify_sparse_foreign_overflow = 0;
-		for (k = 0; k < AP_CAT_COUNT; k++)
-			ap_item_count[k] = 0;
-		for (k = 0; k < AP_ITEMSANITY_WEAPON_COUNT; k++)
-			ap_itemsanity_owned[k] = 0;
-		AP_SurfaceReset(); // rebuilt by the authoritative ReceivedItems replay below
-		// Capability chains (#12/#13): same discipline. These are COUNTS, not
-		// one-shot effects, so the resent full list must rebuild them from zero --
-		// accumulating on top of the previous connection would hand the player a
-		// doubled boost tier on every reconnect.
-		AP_CapabilityReset();
-		// Tizi Helper (#223): both receipts are booleans rebuilt from the same
-		// authoritative replay, so a reconnect or a slot switch can never carry
-		// one slot's helper into another's session.
-		AP_TiziReset();
-		// Turbo Grant (#224, per race since #487): zero the receipts and the
-		// per-race latch. The receipt is a switch rebuilt from the replay, not
-		// a one-shot effect, so the effect marker above does not apply to it.
-		AP_TurboGrantReset();
-		AP_ReserveTopUpReset();
-		AP_LooksConnectReset(); // JL2: owned looks come back with the replay
-		AP_SpoilerItemsReset(); // #459: both reveal receipts come back with the replay
-		AP_WumpaConnectReset();
-		AP_UsefulConnectReset();
-		AP_HitEncounterConnectReset(); // ticket 06: re-arm the Hit-check session mask
-		for (k = 0; k < 6; k++)
-			ap_notified_mask[k] = 0;
-		ap_oxide_first_beaten = 0;
-		ap_oxide_final_beaten = 0;
-		ap_goal_sent = 0;
-		AP_GoalPresentationReset(&ap_goal_presentation);
-		ap_state_gen++; // fresh connect: slot_data (re)activates -> pad states may all shift
-		AP_FeedConnectReset(); // drop stale toasts + re-arm initial-inventory absorb
-		// Same discipline, same call site (2026-08-11, Bandi-slot session): the
-		// trap registry is per-session state, and a primed-but-unfired trap that
-		// survived a reconnect fired on a DIFFERENT slot -- one the server had
-		// never sent a trap to. See AP_Trap_ConnectReset in ap_traps.h.
-		AP_Trap_ConnectReset();
-		AP_DemoCam_ConnectReset(); // same rule: a camera snapshot cannot outlive its session
-		// Re-arm the once-per-connect [AP CHECK DIAG] lines: a new connect means a
-		// (possibly) new seed config, so each absent-rung / mismatch shape may log
-		// one fresh line. See ap_checkdiag_once.h for the spam this prevents.
-		AP_CheckDiagOnceReset(&ap_checkdiag_once);
-#ifdef CTR_CUSTOM_TRACKS
-		AP_CustomTrophyCeremonyReset(&ap_custom_trophy_ceremony);
-		ap_custom_ceremony_bit = AP_CUSTOM_TROPHY_PSEUDO_BIT;
-#endif
-		AP_CupPodiumForgetReward();
+		AP_NetResetSaveState();
 		AP_AppendLog("[AP NET] fresh connect -> reset received-item tally + session state\n");
 #ifdef CTR_CUSTOM_TRACKS
 		// slot_data was parsed by the callback inside ap_net_poll above. Refuse

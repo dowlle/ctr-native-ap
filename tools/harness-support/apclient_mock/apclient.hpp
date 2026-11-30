@@ -149,8 +149,11 @@ public:
 		{
 			calls.checked_codes.push_back((long long)c);
 			// The real library marks own sends checked locally at once.
-			checked_.insert(c);
-			missing_.erase(c);
+			if (!receiveOwnLocations_)
+			{
+				checked_.insert(c);
+				missing_.erase(c);
+			}
 		}
 	}
 	void LocationScouts(std::list<int64_t>, int) { calls.location_scouts++; }
@@ -271,12 +274,14 @@ public:
 			location_checked_(fresh);
 	}
 	void test_set_checked(const std::set<int64_t> &s) { checked_ = s; }
+	void set_receive_own_locations(bool enabled) { receiveOwnLocations_ = enabled; }
 	void test_set_missing(const std::set<int64_t> &s) { missing_ = s; }
 
 private:
 	DefaultDataPackageStore *store_ = nullptr;
 	State state_ = State::DISCONNECTED;
 	std::set<int64_t> checked_;
+	bool receiveOwnLocations_ = false;
 	std::set<int64_t> missing_;
 	std::map<int, std::string> players_{{1, "Harness"}};
 	mutable int set_copies_ = 0;

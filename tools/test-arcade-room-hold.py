@@ -30,10 +30,12 @@ fixture = """
 #include <cassert>
 #include <cstdint>
 static bool g_hold_checks, g_rejected, g_connected = true;
-static int sent, goals, journal, retained;
+static int sent, goals, journal, hosted, retained;
 struct APClient { enum class ClientStatus { GOAL }; void StatusUpdate(ClientStatus) { goals++; } };
 static APClient client, *g_ap = &client;
 struct Held { void hold(int64_t) { retained++; } } g_held_checks;
+struct Hosted { bool record(int64_t) { hosted++; return true; } } g_hosted_journal;
+static void AP_LogLine(const char *) {}
 #define AP_NET_GUARD(name, expr) expr
 static void ap_solo_journal_append(int64_t) { journal++; }
 static bool ap_net_try_send_location(int64_t) { sent++; return true; }
@@ -44,10 +46,10 @@ int main()
     assert(sent == 1 && goals == 1 && journal == 1);
     ap_net_hold_checks(1);
     ap_net_send_location(2); ap_net_send_goal();
-    assert(sent == 1 && goals == 1 && journal == 1 && retained == 0);
+    assert(sent == 1 && goals == 1 && journal == 1 && hosted == 1 && retained == 0);
     ap_net_hold_checks(0);
     ap_net_send_location(3); ap_net_send_goal();
-    assert(sent == 2 && goals == 2 && journal == 2);
+    assert(sent == 2 && goals == 2 && journal == 2 && hosted == 2);
     return 0;
 }
 """

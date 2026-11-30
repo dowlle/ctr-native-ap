@@ -30,6 +30,8 @@ static struct { struct RectMenu menuAdvHub, menuRacingWheelConfig; } data;
 static struct { struct RectMenu menuMainMenu; } D230;
 static struct { struct RectMenu *ptrDesiredMenu, *ptrActiveMenu; } state, *sdata = &state;
 static struct RectMenu g_configMenu, hintMenu, retailHubMenu;
+static struct RectMenu *s_roomReturn = &hintMenu;
+static int s_settingsRoomRow = 2, s_roomDraftOnly = 1;
 static int s_customContentSection = 7;
 static int s_currentSection, s_configTop, saved, committed, captured, controlsSaved, cleared;
 void NativeConfig_Save(void) { saved++; }
@@ -46,6 +48,7 @@ int main(void) {
     s_currentSection = 2; s_configTop = 3; g_configMenu.rowSelected = 4;
     data.menuAdvHub.rowSelected = 4;
     MM_ConfigOpen(&data.menuAdvHub);
+    assert(s_settingsRoomRow == -1 && s_roomReturn == NULL && !s_roomDraftOnly);
     assert(Config_FromHub() && sdata->ptrDesiredMenu == &g_configMenu);
     assert(s_currentSection == -1 && s_configTop == 0 && g_configMenu.rowSelected == 0);
     assert(MM_ConfigOwnsPauseInput());

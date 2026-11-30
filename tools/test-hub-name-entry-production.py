@@ -54,10 +54,19 @@ def read(rel):
 
 
 title = read("game/230/MM_Title.c")
+flow = read("game/230/MM_MenuFlow.c")
+adventure = flow.split("if (choose == 0x4c)", 1)[1].split("// Time Trial", 1)[0]
+ap_route, retail_route = adventure.split("#else", 1)
+check("Adventure opens the slot picker directly and Back can show the title rows",
+      "D230.desiredMenuIndex = 1;" in ap_route and "D230.MM_State = 2;" in ap_route
+      and "mainMenu->state &= ~ONLY_DRAW_TITLE;" in ap_route
+      and "&D230.menuAdventure" not in ap_route and "&D230.menuAdventure" in retail_route
+      and "SelectProfile_OpenTitleSlots();" in title.split("case 1:", 1)[1].split("break;", 1)[0])
 m = re.search(r"case 0:(.*?)break;", title, re.S)
 case0 = m.group(1) if m else ""
 check("New Adventure requests the feature's level in AP builds and the garage otherwise",
-      "MainRaceTrack_RequestLoad((s16)AP_HubNameEntry_NewAdventureLevel());" in case0
+      "SelectProfile_OpenTitleSlots();" in case0
+      and "MainRaceTrack_RequestLoad((s16)AP_HubNameEntry_NewAdventureLevel());" in body(read("game/SelectProfile.c"), "static void SelectProfile_ApplyRoom(")
       and "#else" in case0 and "MainRaceTrack_RequestLoad(ADVENTURE_GARAGE);" in case0.split("#else", 1)[-1])
 
 ten = read("game/LOAD/LOAD_TenStages.c")
