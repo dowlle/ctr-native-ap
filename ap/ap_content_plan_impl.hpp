@@ -90,7 +90,12 @@ struct State {
     // Hand-placed box spots (A3-14): `item_boxes.spot_sets` by track id, and
     // each spot box's number and position by location code (`spot`).
     // `capped` (WF1): fallback seats on filled weapon crates pick at most 15.
-    struct SpotSet { int pool = 0; std::vector<int> picked; std::string lev_sha256; bool used = false, capped = false; };
+    struct SpotSet {
+        int pool = 0;
+        std::vector<int> picked;
+        std::string lev_sha256;
+        bool used = false, capped = false, toasty_mask_catalog = false;
+    };
     std::map<std::string, SpotSet> spot_sets;
     std::map<std::string, std::vector<int>> seat_spot_sets;
     struct CrateExclusions {
@@ -104,7 +109,12 @@ struct State {
     int track_ruling_version = 0;
     bool track_pickup_limits = false;
     bool pre_sunset_finish_ruling = false;
-    struct BoxSpot { int number = 0; bool seen = false; const J *reviewed = nullptr; short x = 0, y = 0, z = 0, rot_y = 0; };
+    struct BoxSpot {
+        int number = 0;
+        bool seen = false, toasty_ledge = false, boost_with_mask = false;
+        const J *reviewed = nullptr;
+        short x = 0, y = 0, z = 0, rot_y = 0;
+    };
     std::map<int64_t, BoxSpot> box_spots;
     // Boss garages (#133 PR 6): the `bosses` record and the venues its
     // encounters race (engine LevelIDs; the Final Challenge on Cortex Vortex
@@ -781,6 +791,8 @@ static void item_box_settings(const J &t, State &out) {
              "a box spot set names its track and spot file digest");
         State::SpotSet spots;
         spots.pool = number(set["pool"], 0, AP_BOX_SPOT_MAX_NUMBER);
+        // The TT2 file has the TT1 geometry and a new rule on the 13 ledge spots.
+        spots.toasty_mask_catalog = set["file_sha256"] == "73c10c189029687da94c6869ad7321c2f2e2213a996545fc5ac82a3e5a8f5a4c";
         need(set["picked"].is_array(), "box spot picks must be a list");
         for (const auto &n : set["picked"]) spots.picked.push_back(number(n, 1, AP_BOX_SPOT_MAX_NUMBER));
         const bool full = AP_BoxSpot_PickShapeCount(spots.pool, spots.picked.data(), (int)spots.picked.size(),
@@ -1590,6 +1602,9 @@ static void validate(const J &p, State &out) {
     if (std::any_of(p.at("packages").begin(), p.at("packages").end(),
                     [](const J &pkg) { return pkg.contains("fill"); }))
         features.push_back(kTrackFill);
+    if (std::any_of(p["checks"].begin(), p["checks"].end(),
+                    [](const J &check) { return check.contains("boost_with_mask"); }))
+        features.push_back("toasty_mask_boost_v1");
     need(p.at("required_features") == features,
          "unsupported or inconsistent required content-plan features");
     for (int i = 0; i <= 4; ++i) {
@@ -2268,6 +2283,18 @@ static void validate(const J &p, State &out) {
                     need(rows.is_array() && !rows.empty(), "a retail track with box spots has no frozen box block");
                     track = (int)((rows[0][0].get<int64_t>() - AP_BOX_SPOT_RETAIL_BASE) / AP_BOX_SPOT_RETAIL_STRIDE);
                 }
+                const bool toasty_mask_catalog = spots->second.toasty_mask_catalog;
+                const bool mask_race = (mode_bits & ((1u << AP_CONTENT_MODE_TROPHY) | (1u << AP_CONTENT_MODE_CTR))) &&
+                                       out.capability.boost_mode;
+                const bool ledges_eligible = mask_race || out.capability.boost_blue_fire;
+                if (toasty_mask_catalog) {
+                    const auto toasty = named_table.find("toasty-terrace");
+                    need(custom && toasty != named_table.end() && dest.named_block == toasty->second.block &&
+                         (spots->second.lev_sha256 == kToastyPickupPin ||
+                          spots->second.lev_sha256 == "8403e3f99ff4927accd15d6bb413181883316d2f1902b9e14bf2ab4eb3b1f0fa") &&
+                         !spots->second.capped && spots->second.pool == (ledges_eligible ? 48 : 35),
+                         "Toasty Terrace box pool disagrees with its capability or track");
+                }
                 for (int n : spots->second.picked) {
                     const int64_t code = custom ? ap_named_location_code(dest.named_block, AP_BoxSpot_NamedOffset(n))
                                                 : (int64_t)AP_BoxSpot_RetailCode(track, n);
@@ -2276,6 +2303,12 @@ static void validate(const J &p, State &out) {
                     dest.box_number[slots] = n;
                     State::BoxSpot spot;
                     spot.number = n;
+                    if (toasty_mask_catalog) {
+                        spot.toasty_ledge = (n >= 32 && n <= 35) || (n >= 38 && n <= 46);
+                        need(n != 4 && n != 50 && (!spot.toasty_ledge || ledges_eligible),
+                             "unavailable Toasty Terrace box spot");
+                        spot.boost_with_mask = spot.toasty_ledge && mask_race;
+                    }
                     need(out.box_spots.emplace(code, spot).second, "two box spots share a location");
                     ++slots;
                 }
@@ -3107,6 +3140,17 @@ static void validate(const J &p, State &out) {
             out.boosts[id] = number(bare["boost"], 1, boost_ceiling);
             bare.erase("boost");
         }
+        const auto box_spot = out.box_spots.find(id);
+        const bool boost_with_mask = box_spot != out.box_spots.end() && box_spot->second.boost_with_mask;
+        need(boost_with_mask == bare.contains("boost_with_mask"),
+             "Toasty Terrace Mask alternative disagrees with its spot or capability");
+        if (boost_with_mask) {
+            need(bare["boost_with_mask"] == true, "Toasty Terrace Mask alternative must be true");
+            bare.erase("boost_with_mask");
+        }
+        if (box_spot != out.box_spots.end() && box_spot->second.toasty_ledge)
+            need(!bare.contains("stats") && check.value("boost", 0) == (out.capability.boost_blue_fire ? 3 : 0),
+                 "Toasty Terrace ledge boost rank disagrees with its capability");
         // A hand-placed box's spot (A3-14): exactly on the box checks of a
         // track with a spot set, its number the one the code was derived
         // from; the position is read as given (LEV width checks only).
