@@ -48,13 +48,24 @@ def enabled_names(setting, names):
         return names
     return {name for name in setting if isinstance(name, str) and name in names}
 
+def matches_bundled_cortex(entry):
+    if not isinstance(entry, dict):
+        return False
+    try:
+        packages = scope['_world_module']('custom_packages')
+        cortex = scope['_world_module']('cortex_vortex')
+        return cortex.bundled_copy(packages.yaml_track_entry(entry, 'custom_tracks'))
+    except (AttributeError, ValueError, KeyError, IndexError, TypeError):
+        return False
+
 def apply_visible_tracks(paths, doc, assets, picked, guaranteed, page=False):
     section = scope['_section'](doc)
     descriptors = section.get('custom_tracks')
     if isinstance(descriptors, list):
-        removed = [d for d in descriptors if is_hidden(d)]
+        remove_bundle = page and scope.get('CORTEX_ID') not in picked and scope['_cortex_pick'](section)
+        removed = [d for d in descriptors if is_hidden(d) or (remove_bundle and matches_bundled_cortex(d))]
         if removed:
-            kept = [d for d in descriptors if not is_hidden(d)]
+            kept = [d for d in descriptors if d not in removed]
             plan = scope['_world_module']('content_plan')
             retail = set(plan.RETAIL.values())
             required_names = enabled_names(section.get('retail_tracks'), retail)
@@ -95,20 +106,29 @@ def write_host_yaml(paths, doc, folder, prefix):
             entry['track_key'] = entry.pop('content_id')
     paths.check_one(folder)
     os.makedirs(folder, exist_ok=True)
-    fd, staging = tempfile.mkstemp(prefix=prefix, suffix='.tmp', dir=folder)
+    scope['clear_tmp'](paths)
+    fd, staging = tempfile.mkstemp(prefix=prefix, suffix='.yaml', dir=paths.tmp)
     os.close(fd)
-    path = staging[:-4] + '.yaml'
+    path = os.path.join(folder, os.path.basename(staging))
     try:
         scope['dump_yaml'](doc, staging)
-        if os.path.lexists(path):
-            raise OSError('The export file already exists. Try saving again.')
-        os.replace(staging, path)
-    except Exception:
-        os.unlink(staging)
-        raise
+        if os.name == 'nt':
+            os.rename(staging, path)  # Windows rename refuses an existing destination.
+        else:
+            os.link(staging, path)  # POSIX rename would replace an existing destination.
+    finally:
+        if os.path.exists(staging):
+            os.unlink(staging)
     return {'yaml_path': path}
 
+def require_export_runtime():
+    cortex = scope['_world_module']('cortex_vortex')
+    if not hasattr(cortex, 'CORTEX_RELIC_VRM_SHA256') or '_carry_relic_pair' not in scope:
+        raise scope['SoloError']('export', 'Update the client with its matching Play Solo runtime and apworld to export YAML.')
+    return cortex
+
 def save_current_setup(paths, source, name, settings, stamp, seed, preset, apworld_sha, tracks):
+    require_export_runtime()
     doc = scope['apply_overrides'](scope['read_player_yaml'](source), name, settings)
     doc = apply_visible_tracks(paths, doc, tracks['assets'], tracks['picked'],
                                tracks['guaranteed'], tracks['page'])
@@ -125,10 +145,9 @@ def revision_order(revision):
                    for part in prerelease.split('.'))
     return tuple(map(int, base.split('.'))), not sep, suffix
 
-def bundled_cortex(assets, targets):
+def bundled_cortex(assets, targets, cortex):
     """The bundled track has no package manifest, but the apworld recognizes
     its official main and Relic pins and restores its bundled track record."""
-    cortex = scope['_world_module']('cortex_vortex')
     plan = scope['_world_module']('content_plan')
     folder = os.path.join(assets, 'tracks', scope['CORTEX_FOLDER'])
     try:
@@ -153,14 +172,25 @@ def bundled_cortex(assets, targets):
                 files=pins[:2], relic_files=pins[2:], relic_revision='1.1.6', relic_targets=targets, evidence=[])
 
 def save_ready_tracks(paths, assets, picked, guaranteed, name):
+    vortex = require_export_runtime()
     world_module = scope['_world_module']
     packages = world_module('custom_packages')
     known = world_module('content_plan').PACKAGES
-    vortex = world_module('cortex_vortex')
+    with open(track_source_file, encoding='utf-8') as source:
+        sources = json.load(source)
+    fallback = set(sources['fallback'])
+
+    def downloadable(pins):
+        lev, vrm = pins
+        key = lev['sha256'] + ':' + vrm['sha256']
+        if key not in sources['registry']:
+            return key in fallback
+        return [lev['bytes'], vrm['bytes'], True] in sources['registry'][key]
+
     candidates = scope['installed_tracks'](paths, assets)
     candidates.sort(key=lambda row: ('relic_files' in row['descriptor'], revision_order(row['revision']),
                                     row['id']), reverse=True)
-    cortex = bundled_cortex(assets, cortex_targets)
+    cortex = bundled_cortex(assets, cortex_targets, vortex)
     entries = [cortex] if cortex else []
     omitted = 0
     for row in candidates:
@@ -170,8 +200,10 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: use the merged Cortex Vortex build")
             continue
-        public = (row['origin']['kind'] == 'saphi' or entry.get('locator', {}).get('source_url')
+        public = (downloadable(entry['files']) or entry.get('locator', {}).get('source_url')
                   or any(scope['_same_package'](entry, package) for package in known))
+        if 'relic_files' in entry:
+            public = public and downloadable(entry['relic_files'])
         if not row['seed_usable'] or not public:
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: no Adventure mode or public source")
@@ -189,6 +221,8 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
     game = scope['GAME']
     doc = {'name': name or 'Player', 'game': game,
            game: {'accessibility': 'full', 'custom_tracks': entries}}
+    if cortex:
+        doc[game]['cortex_vortex_track'] = 'in_pool'
     result = write_host_yaml(paths, doc, os.path.join(paths.solo, 'exports'), 'ready-tracks-')
     return dict(result, exported=len(entries), omitted=omitted)
 
@@ -200,6 +234,7 @@ if sys.argv[1:2] == ['export-room-yaml']:
     scope['generate'] = save_current_setup
 elif sys.argv[1:2] == ['export-ready-yaml']:
     cortex_targets = dict(zip(('sapphire', 'gold', 'platinum'), json.loads(sys.argv.pop(2))))
+    track_source_file = sys.argv.pop(2)
     sys.argv[1] = 'save-room-yaml'
     scope['save_room_yaml'] = save_ready_tracks
 sys.exit(main())

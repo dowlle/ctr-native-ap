@@ -1,6 +1,7 @@
 """Exercise the native client's embedded YAML export adapter."""
 
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 
 GAME = "Crash Team Racing"
 CORTEX_FOLDER = "cortex-vortex"
+CORTEX_ID = "cortex-vortex"
 CORTEX_FILES = ("race.lev", "race.vrm", "relic.lev", "relic.vrm")
 
 def sha256_file(path):
@@ -31,10 +33,22 @@ def _custom_tracks(doc):
 def _section(doc):
     return doc[GAME]
 
+def _cortex_pick(section):
+    return section.get("cortex_vortex_track") in ("in_pool", "own_pad")
+
+class SoloError(ValueError):
+    pass
+
+def _carry_relic_pair():
+    pass  # The wrapper can pair split modes.
+
 def descriptor(key, revision, merged=False):
-    entry = {"content_id": key, "revision": revision, "files": [{"sha256": "sample"}]}
+    def pins(kind):
+        return [{"role": role, "sha256": f"{key}/{revision}/{kind}/{role}", "bytes": 10}
+                for role in ("lev", "vrm")]
+    entry = {"content_id": key, "revision": revision, "files": pins("main")}
     if merged:
-        entry["relic_files"] = [{"sha256": "relic"}]
+        entry["relic_files"] = pins("relic")
     return entry
 
 def _world_module(name):
@@ -60,6 +74,9 @@ def installed_tracks(paths, assets):
             ("normal", "1.2.0", False, "saphi", True),
             ("normal", "1.10.0", False, "saphi", True),
             ("legacy", "1.0", False, "saphi", True),
+            ("registry-only", "1.0.0", False, "local", True),
+            ("size-conflict", "1.0.0", False, "saphi", True),
+            ("orphan-relic", "1.0.0", True, "saphi", True),
             ("patch", "1.0.0", False, "patch", True),
             ("local", "1.0.0", False, "local", True),
             ("tt-only", "1.0.0", False, "saphi", False)]:
@@ -98,11 +115,17 @@ def dump_yaml(doc, path):
     Path(path).write_text(json.dumps(doc))
     if doc.get("fail_dump"):
         raise OSError("simulated write failure")
+    if doc.get("competing_file"):
+        (Path(path).parent.parent / "yamls" / Path(path).name).write_text("other file")
+
+def clear_tmp(paths):
+    pass
 
 def main():
     command, base = sys.argv[1:3]
     folder = Path(base)
-    paths = SimpleNamespace(solo=base, yamls=str(folder / "yamls"), check_one=lambda f: None)
+    paths = SimpleNamespace(solo=base, yamls=str(folder / "yamls"), tmp=str(folder / "tmp"),
+                            check_one=lambda f: None)
     if command == "generate":
         result = generate(paths, folder / "source.yaml", "RoomPlayer", ["goal_wumpa=800"], True,
                           None, None, "", {"assets": base, "picked": ["new-track"],
@@ -117,6 +140,23 @@ with tempfile.TemporaryDirectory() as tmp:
     temp = Path(tmp)
     script = temp / "ctr_solo.py"
     script.write_text(wrapper)
+    (temp / "tmp").mkdir()
+    mock = runpy.run_path(str(script))
+    fallback, registry = [], {}
+    for row in mock["installed_tracks"](None, tmp):
+        entry = row["descriptor"]
+        key = entry["content_id"]
+        main = ":".join(pin["sha256"] for pin in entry["files"])
+        if row["origin"]["kind"] == "saphi":
+            fallback.append(main)
+        if key == "registry-only":
+            registry[main] = [[10, 10, True]]
+        if key == "size-conflict":
+            registry[main] = [[10, 11, True]]
+        if key == "split" and "relic_files" in entry:
+            fallback.append(":".join(pin["sha256"] for pin in entry["relic_files"]))
+    snapshot = temp / "sources.json"
+    snapshot.write_text(json.dumps(dict(fallback=fallback, registry=registry)))
     original = {"name": {"Old": 1}, "game": "Crash Team Racing",
                 "Crash Team Racing": {"death_link": "on", "custom_tracks": [{"content_id": "old-track"}]}}
     source = temp / "source.yaml"
@@ -133,29 +173,43 @@ with tempfile.TemporaryDirectory() as tmp:
         path = Path(result["yaml_path"])
         return result, path, json.loads(path.read_text())
 
-    first, first_path, bulk = export("export-ready-yaml", "[300,200,100]")
-    second, second_path, repeated = export("export-ready-yaml", "[300,200,100]")
+    bulk_args = ("export-ready-yaml", "[300,200,100]", str(snapshot))
+    first, first_path, bulk = export(*bulk_args)
+    second, second_path, repeated = export(*bulk_args)
     assert first_path.parent == temp / "exports" and first_path != second_path and bulk == repeated
-    assert first["exported"] == second["exported"] == 5 and first["omitted"] == 4
+    assert first["exported"] == second["exported"] == 6 and first["omitted"] == 6
     tracks = {entry["track_key"]: entry for entry in bulk["Crash Team Racing"]["custom_tracks"]}
     assert "relic_files" in tracks["split"] and tracks["split"]["revision"] == "1.0.0"
     assert tracks["normal"]["revision"] == "1.10.0" and tracks["legacy"]["revision"] == "1.0"
     assert [pin["role"] for pin in tracks["cortex-vortex"]["relic_files"]] == ["lev", "vrm"]
     assert tracks["cortex-vortex"]["relic_targets"] == {"sapphire": 300, "gold": 200, "platinum": 100}
     assert tracks["patch"]["locator"]["source_url"].endswith("/patch")
+    assert "registry-only" in tracks and "size-conflict" not in tracks and "orphan-relic" not in tracks
+    assert bulk["Crash Team Racing"]["cortex_vortex_track"] == "in_pool"
     _, room_path, room = export("export-room-yaml")
     assert room_path.parent == temp / "yamls" and room["name"] == "RoomPlayer"
     assert room["requires"] == {"version": "0.6.7"} and json.loads(source.read_text()) == original
     settings = room["Crash Team Racing"]
     assert settings["death_link"] == "on" and settings["goal_wumpa"] == 800
     assert settings["required_entries"] == ["new-track"]
-    assert settings["custom_tracks"] == [{"track_key": "new-track", "revision": "1.0.0",
-                                          "files": [{"sha256": "sample"}],
-                                          "relic_files": [{"sha256": "relic"}]}]
+    expected = mock["descriptor"]("new-track", "1.0.0", True)
+    expected["track_key"] = expected.pop("content_id")
+    assert settings["custom_tracks"] == [expected]
     source.write_text(json.dumps(dict(original, fail_dump=True)))
     failed = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
                              "export-room-yaml", tmp], capture_output=True, text=True)
     assert failed.returncode != 0 and "simulated write failure" in failed.stderr
     assert list((temp / "yamls").iterdir()) == [room_path]
+    assert not list((temp / "tmp").iterdir())
+    source.write_text(json.dumps(dict(original, competing_file=True)))
+    collision = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                                "export-room-yaml", tmp], capture_output=True, text=True)
+    competing, = set((temp / "yamls").iterdir()) - {room_path}
+    assert collision.returncode != 0 and competing.read_text() == "other file"
+    assert not list((temp / "tmp").iterdir())
+    script.write_text(wrapper.replace("CORTEX_RELIC_VRM_SHA256=", "OLD_RUNTIME_VRM_SHA256="))
+    legacy = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                             *bulk_args, tmp], capture_output=True, text=True)
+    assert legacy.returncode != 0 and "matching Play Solo runtime and apworld" in legacy.stderr
 
 print("Production YAML export checks passed")

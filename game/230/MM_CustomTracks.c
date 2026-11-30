@@ -1840,6 +1840,7 @@ static void CT_ImportFrame(int tapped, uint32_t *ot, struct GamepadBuffer *pad)
 static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, struct GamepadBuffer *pad)
 {
     const unsigned int now = (unsigned int)sdata->gGT->timer;
+    const int exportDetails = s_ctTab == CT_TAB_LIBRARY && s_ctSub == CT_SUB_INFO;
     int tapped = pad->buttonsTapped;
     int rawPad = Platform_InputRawGamepadButtons();
     int rawTapped = rawPad & ~s_contentSearchPadPrev;
@@ -1851,7 +1852,8 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
     CT_BuildSeed();
     /* This Seed opens on Install missing when there is a batch to offer.
        For tracks that need manual attention, show the first affected row. */
-    if (now - s_ctLastFrame > 2 && !MM_CustomImport_Active() && !s_contentSearchEditing && !s_ctExporting)
+    if (now - s_ctLastFrame > 2 && !MM_CustomImport_Active() && !s_contentSearchEditing &&
+        !s_ctExporting && !exportDetails)
     {
         const int needsTracks = CT_SeedReady() < s_ctSeedCount;
         s_ctTab = needsTracks ? CT_TAB_SEED : CT_TAB_LIBRARY;
@@ -1900,7 +1902,8 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
 
     /* A patch dropped on the window opens Import with it, unless a job runs. */
     if (s_ctExporting) tapped &= BTN_TRIANGLE | BTN_START;
-    if (!s_ctExporting && !s_contentSearchEditing && !CT_JobsBusy() && s_ctSub != CT_SUB_RELIC && MM_CustomImport_TakeDrop())
+    if (!s_ctExporting && !exportDetails && !s_contentSearchEditing && !CT_JobsBusy() &&
+        s_ctSub != CT_SUB_RELIC && MM_CustomImport_TakeDrop())
     {
         s_ctTab = CT_TAB_IMPORT; s_ctFocus = CT_FOCUS_LIST; s_ctSub = CT_SUB_NONE;
         tapped = 0;

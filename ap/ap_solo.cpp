@@ -14,6 +14,7 @@
 #include <platform/native_custom_package.h>
 #include <platform/native_custom_track_library.h>
 #include <platform/native_track_credit.h>
+#include <platform/native_track_sources.h>
 #include "ap_cortex_track.h"
 #include "ap_track_registry.h"
 #include "ap_content_registry.hpp"
@@ -410,6 +411,22 @@ void ClearOptionOverrides()
 	}
 }
 
+bool WriteJobSidecar(const char *prefix, const std::string &data)
+{
+	if (SoloRootIsLink()) return false;
+	static unsigned serial = 0;
+	for (int tries = 0; tries < 16; ++tries)
+	{
+		const std::string path = SoloPath(prefix + std::to_string(AP_SOLO_GETPID()) + "-" + std::to_string(++serial) + ".json");
+		const int wrote = WriteNewFile(fs::u8path(path), data);
+		if (!wrote) continue; // never replace someone else's file
+		g_optionOverridesFile = path;
+		if (wrote != 1) { ClearOptionOverrides(); return false; }
+		return true;
+	}
+	return false;
+}
+
 bool AddOptionOverrides(const std::vector<std::string> &sets, std::vector<std::string> &args)
 {
 	const std::string data = nlohmann::json(sets).dump();
@@ -418,19 +435,9 @@ bool AddOptionOverrides(const std::vector<std::string> &sets, std::vector<std::s
 		for (const auto &set : sets) { args.push_back("--set"); args.push_back(set); }
 		return true;
 	}
-	if (SoloRootIsLink()) return false;
-	static unsigned serial = 0;
-	for (int tries = 0; tries < 16; ++tries)
-	{
-		const std::string path = SoloPath("options-" + std::to_string(AP_SOLO_GETPID()) + "-" + std::to_string(++serial) + ".json");
-		const int wrote = WriteNewFile(fs::u8path(path), data);
-		if (!wrote) continue; // never replace someone else's file
-		g_optionOverridesFile = path;
-		if (wrote != 1) { ClearOptionOverrides(); return false; }
-		args.push_back("--set-file"); args.push_back(path);
-		return true;
-	}
-	return false;
+	if (!WriteJobSidecar("options-", data)) return false;
+	args.push_back("--set-file"); args.push_back(g_optionOverridesFile);
+	return true;
 }
 
 // The folder the client loads custom tracks from (assets/tracks/<key>/original).
@@ -1098,8 +1105,13 @@ static int StartSoloSetupJob(JobKind kind, const char *command, const char *yaml
 	std::vector<std::string> args = {command, "--yaml", yamlPath, "--assets", AssetsDir()};
 	if (slotName && *slotName)
 	{
-		args.push_back("--name");
-		args.push_back(slotName);
+		if (kind == JOB_SAVE_ROOM_YAML)
+			args.push_back(std::string("--name=") + slotName);
+		else
+		{
+			args.push_back("--name");
+			args.push_back(slotName);
+		}
 	}
 	if (presetId && *presetId)
 	{
@@ -1127,9 +1139,12 @@ static int StartSoloSetupJob(JobKind kind, const char *command, const char *yaml
 			picks.emplace_back(t.id, t.pick);
 			tracksChanged = tracksChanged || t.pick != g_trackStarts[t.id];
 		}
-	if (tracksChanged)
+	// For a save, unchanged picks still let the runtime add newly known Relic pins
+	// to an imported race-only descriptor. Preserve other unedited YAML picks.
+	if (tracksChanged || kind == JOB_SAVE_ROOM_YAML)
 		for (const std::string &arg : AP_SoloTrackArgs(picks))
-			args.push_back(arg);
+			if (tracksChanged || arg != "--tracks-page")
+				args.push_back(arg);
 	const bool started = JobStart(kind, args, kind == JOB_GENERATE ? kGenerateLimitMs : kQuickLimitMs);
 	if (!started) ClearOptionOverrides();
 	return started ? 1 : 0;
@@ -2076,6 +2091,7 @@ struct StorePublication
 	std::vector<Descriptor> descriptors;
 	std::vector<Descriptor> hidden; // kind 3: Relic pairs of known race pairs (MR2), never listed
 	std::vector<APSoloModePair> modePairs; // registry mode_pairs, then the built-in table
+	std::string exportSources; // present only for a Library YAML export
 	std::map<std::string, std::set<std::string>> versionByPins; // lev|bytes|vrm|bytes -> verified versions
 	std::set<std::string> live; // StoreSignature of every verified package
 	mutable std::set<std::string> listed; // pins whose descriptor was written
@@ -2705,6 +2721,20 @@ bool TrackPublicationBusy()
 #endif
 }
 
+#ifdef CTR_CUSTOM_PACKAGES
+std::string ExportSources()
+{
+	auto registry = nlohmann::json::object();
+	for (const auto &source : ap_track_registry_source_pins())
+		registry[source.lev + ":" + source.vrm].push_back({source.lev_bytes, source.vrm_bytes, source.downloadable});
+	auto fallback = nlohmann::json::array();
+	for (const auto &source : g_trackSources)
+		if (source.kind == TRACK_SOURCE_SAPHI && source.saphiTrack > 0 && source.levDownload > 0 && source.vrmDownload > 0)
+			fallback.push_back(std::string(source.lev) + ":" + source.vrm);
+	return nlohmann::json({{"registry", registry}, {"fallback", fallback}}).dump();
+}
+#endif
+
 bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind)
 {
 #ifdef CTR_CUSTOM_PACKAGES
@@ -2727,8 +2757,11 @@ bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind)
 	const std::string assets = AssetsDir();
 	try
 	{
-		g_trackPublication = std::async(std::launch::async, [assets] {
-			return CollectInstalledStore(assets, "", &g_trackPublicationCancel);
+		g_trackPublication = std::async(std::launch::async, [assets, kind] {
+			auto result = CollectInstalledStore(assets, "", &g_trackPublicationCancel);
+			if (kind == JOB_SAVE_ROOM_YAML && !result.failed && !g_trackPublicationCancel.load())
+				result.exportSources = ExportSources();
+			return result;
 		});
 	}
 	catch (const std::exception &e) { JobFail("publish", e.what(), ""); }
@@ -2786,6 +2819,7 @@ bool TickTrackPublication()
 			return true;
 		}
 		g_trackPublishing = false;
+		auto sources = std::move(g_trackPublicationResult.exportSources);
 		g_trackPublicationResult = StorePublication();
 		g_storePublicationOwed = false; // every installed package was published
 		if (!g_trackPublicationFailure.empty())
@@ -2793,10 +2827,20 @@ bool TickTrackPublication()
 			JobFail("publish", g_trackPublicationFailure, "");
 			return true;
 		}
+		if (g_job.kind == JOB_SAVE_ROOM_YAML)
+		{
+			if (!WriteJobSidecar("export-sources-", sources))
+			{
+				JobFail("export", "Could not save the track source list. Check free space and folder permissions.", "");
+				return true;
+			}
+			g_trackPublicationArgs.insert(g_trackPublicationArgs.begin() + 2, g_optionOverridesFile);
+		}
 		g_job.state = AP_SOLO_JOB_IDLE;
 		if (!JobStart(g_job.kind, g_trackPublicationArgs, kQuickLimitMs))
 		{
 			// The menu is already busy on this job; an idle state would read as success.
+			ClearOptionOverrides();
 			JobFail("start", "the runtime is missing", "");
 		}
 		return true;

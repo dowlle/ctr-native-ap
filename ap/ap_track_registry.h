@@ -114,6 +114,15 @@ int ap_track_registry_parse_check(const std::vector<unsigned char> &bytes, std::
 bool ap_track_registry_credits(const std::string &track_key, std::vector<std::string> &names);
 std::string ap_track_registry_canonical_key(const std::string &key);
 
+// Validated size and source information for the YAML export's pin lookup.
+struct ApTrackRegistrySourcePins
+{
+	std::string lev, vrm;
+	uint32_t lev_bytes, vrm_bytes;
+	bool downloadable;
+};
+std::vector<ApTrackRegistrySourcePins> ap_track_registry_source_pins();
+
 // Merged mode builds (MR2): a track whose race modes are in one LEV/VRM pair
 // and whose Relic Race is in another, with the Relic targets its track entry
 // carries (960 ticks per second).

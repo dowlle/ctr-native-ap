@@ -42,6 +42,13 @@ static struct {
 static bool runtime = true, link = false;
 namespace fs = std::filesystem;
 static std::string g_optionOverridesFile;
+static std::string ExportSources() { return "validated sources"; }
+static bool WriteJobSidecar(const char *stem, const std::string &contents) {
+    assert(std::string(stem) == "export-sources-" && contents == "validated sources");
+    g_optionOverridesFile = "export-sources.json";
+    std::ofstream(g_optionOverridesFile) << contents;
+    return true;
+}
 extern "C" int AP_Solo_RuntimePresent(void) { return runtime; }
 static bool SoloRootIsLink() { return link; }
 static std::string AssetsDir() { return "test-assets"; }
@@ -154,6 +161,13 @@ int main() {
     releaseWorker = true; retire();
     assert(applied == 118 && spawned == 1);
     assert(childArgs == std::vector<std::string>({"tracks", "--assets", "test-assets", "--yaml", "chosen.yaml"}));
+
+    reset();
+    assert(StartTrackPublication({"export-ready-yaml", "[3,2,1]", "--assets", "test-assets"}, JOB_SAVE_ROOM_YAML));
+    enter(); releaseWorker = true; retire();
+    assert(childArgs == std::vector<std::string>({"export-ready-yaml", "[3,2,1]", "export-sources.json", "--assets", "test-assets"}));
+    AP_Solo_JobCancel();
+    assert(g_optionOverridesFile.empty() && !fs::exists("export-sources.json"));
 
     reset(); assert(AP_Solo_TracksStart(nullptr)); enter(); releaseWorker = true;
     while (applied < 2) { TickTrackPublication(); std::this_thread::yield(); }

@@ -52,7 +52,7 @@ static struct { std::string roomId; Child child; int state, phaseStart; } g_sess
 static int SDL_GetTicks() { return 42; }
 static std::string SoloPath(const std::string& s) { return s; }
 '''
-for signature in ('int WriteNewFile(', 'void ClearOptionOverrides()', 'bool AddOptionOverrides(',
+for signature in ('int WriteNewFile(', 'void ClearOptionOverrides()', 'bool WriteJobSidecar(', 'bool AddOptionOverrides(',
                   'static bool SameTrackForPicks(',  # PS2: one copy of a track per seed
                   'extern "C" void AP_Solo_TrackCycle(int index)',
                   'static int StartSoloSetupJob(',
@@ -123,12 +123,15 @@ int main() {
     assert(childArgs.back() == "--tracks-page");
     assert(AP_Solo_SaveRoomYamlStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.front() == "export-room-yaml" && childArgs.back() == "--tracks-page");
-    assert(childArgs[8] == "goal_wumpa=200");
+    assert(childArgs[7] == "goal_wumpa=200");
     // Returning every row to its initial pick restores the untouched path.
     g_tracks[0].pick = AP_SOLO_TRACK_POOL;
     g_options[0].value = g_options[0].initial;
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.size() == 7);
+    assert(AP_Solo_SaveRoomYamlStart("imported.yaml", "-Name", "", 1));
+    assert((childArgs == std::vector<std::string>{"export-room-yaml", "--yaml", "imported.yaml",
+        "--assets", "assets", "--name=-Name", "--track", "package/baby-t/1.0"}));
     // Unedited imported names, including weighted expressions, are not sent.
     assert(AP_Solo_GenerateStart("imported.yaml", "", "", 1));
     assert(childArgs.size() == 5);

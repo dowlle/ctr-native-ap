@@ -568,6 +568,7 @@ int main(void)
     frame(BTN_R1, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctExporting);
     readyYamlState = AP_SOLO_JOB_DONE;
     frame(0, NULL); CHECK(!s_ctExporting && s_ctSub == CT_SUB_INFO);
+    revisit();
     frame(0, "library-bulk-export-saved"); CHECK(has("Exported 21 tracks") && has("ready-tracks-17ac.yaml"));
     frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_CONTROLS);
     frame(BTN_UP, NULL);
