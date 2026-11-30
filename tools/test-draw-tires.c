@@ -370,9 +370,11 @@ static void TestWideSplitPlane(void)
 	}
 }
 
-static void TestNearQuadCornerOrder(void)
+static void TestQuadCornerOrder(int depthOffset, int halfWidth, int halfHeight)
 {
-	CTR_TEST_SECTION("both near tyre packets match the ordered legacy RTPT/RTPS corners");
+	CTR_TEST_SECTION(depthOffset == 0
+	                     ? "near tyre packets match the ordered legacy RTPT/RTPS corners"
+	                     : "distant tyre packets preserve four distinct ordered corners");
 	struct PushBuffer pb = {0};
 	pb.rect.w = 512;
 	pb.rect.h = 216;
@@ -385,19 +387,22 @@ static void TestNearQuadCornerOrder(void)
 	{
 		int centerY = reflected ? -32 : 32;
 		DrawTiresSolid_SetupProjectionState(&pb);
-		MTC2(CTR_PackS16Pair(-12, centerY - 24), 0);
+		// A translated in-range input gives the same camera depth as a wide Z.
+		CTC2(depthOffset, 7);
+		MTC2(CTR_PackS16Pair(28 - halfWidth, centerY - halfHeight), 0);
 		MTC2(1000, 1);
-		MTC2(CTR_PackS16Pair(68, centerY - 24), 2);
+		MTC2(CTR_PackS16Pair(28 + halfWidth, centerY - halfHeight), 2);
 		MTC2(1000, 3);
-		MTC2(CTR_PackS16Pair(-12, centerY + 24), 4);
+		MTC2(CTR_PackS16Pair(28 - halfWidth, centerY + halfHeight), 4);
 		MTC2(1000, 5);
 		gte_rtpt_b();
 		u32 a = MFC2(12), b = MFC2(13), c = MFC2(14);
-		MTC2(CTR_PackS16Pair(68, centerY + 24), 0);
+		MTC2(CTR_PackS16Pair(28 + halfWidth, centerY + halfHeight), 0);
 		MTC2(1000, 1);
 		gte_rtps_b();
 		u32 d = MFC2(14);
 		CTR_TEST_CHECK(a != b && a != c && a != d && b != c && b != d && c != d, "legacy projection has four distinct vertices");
+		CTC2(0, 7);
 
 		u32 ot = 0;
 		POLY_FT4 packets[5] = {0};
@@ -407,9 +412,9 @@ static void TestNearQuadCornerOrder(void)
 		scratch.otRangeNormal = scratch.otRangeSecondary = (int)(uintptr_t)&ot;
 		for (int wheel = 0; wheel < 4; wheel++)
 		{
-			scratch.wheelCenters[wheel] = (Vec3){.x = 28, .y = centerY, .z = 1000};
-			scratch.tireAxisA[wheel].x = 40;
-			scratch.tireAxisB[wheel].y = 24;
+			scratch.wheelCenters[wheel] = (Vec3){.x = 28, .y = centerY, .z = 1000 + depthOffset};
+			scratch.tireAxisA[wheel].x = halfWidth;
+			scratch.tireAxisB[wheel].y = halfHeight;
 		}
 		int primCount = 0;
 		if (reflected)
@@ -420,7 +425,7 @@ static void TestNearQuadCornerOrder(void)
 		{
 			DrawTiresSolid_ProjectWheelQuads(&scratch, &primMem, &primCount);
 		}
-		CTR_TEST_CHECK_EQ(primCount, 4, "near tyre emits all four packets");
+		CTR_TEST_CHECK_EQ(primCount, 4, "all four tyre packets are emitted");
 		CTR_TEST_CHECK_EQ(CTR_PackS16Pair(packets[0].x0, packets[0].y0), reflected ? d : c, "rear wheel packet corner 0 matches legacy");
 		CTR_TEST_CHECK_EQ(CTR_PackS16Pair(packets[0].x1, packets[0].y1), reflected ? b : a, "rear wheel packet corner 1 matches legacy");
 		CTR_TEST_CHECK_EQ(CTR_PackS16Pair(packets[0].x2, packets[0].y2), reflected ? c : d, "rear wheel packet corner 2 matches legacy");
@@ -448,6 +453,13 @@ static void TestWideProjectionCompatibility(void)
 		CTC2(1500, 7);
 		CTC2((u32)-98, 27);
 		CTC2(0x100000, 28);
+		MTC2(CTR_PackS16Pair(17, 32), 12);
+		MTC2(CTR_PackS16Pair(30, 10), 13);
+		MTC2(CTR_PackS16Pair(50, 64), 14);
+		MTC2(100, 16);
+		MTC2(200, 17);
+		MTC2(300, 18);
+		MTC2(400, 19);
 		CTR_GteLoadSVec3V0(&positions[i]);
 		GTERegisters initial = gteRegs;
 		gte_rtps_b();
@@ -469,7 +481,8 @@ int main(void)
 	TestIssue57Scene();
 	TestSignedCoordinateBoundaries();
 	TestWideSplitPlane();
-	TestNearQuadCornerOrder();
+	TestQuadCornerOrder(0, 40, 24);
+	TestQuadCornerOrder(32768, 512, 384);
 	TestWideProjectionCompatibility();
 	CTR_TEST_SECTION("wheel geometry stays bounded across 7230 distance/angle combinations per pass");
 	CTR_TEST_CHECK(AxesAndProjectionStayBounded(0), "solid wheel axes and unfiltered projections stay bounded");
