@@ -370,10 +370,15 @@ static void sanity_versions() {
     const auto ids = plan_locations(legacy);
     expect(!legacy["content_plan"]["sanity"].contains("rules_version") && admit(legacy, ids),
            "older sanity room retains the Easy bridge selections");
+    // This fixture uses Medium Shortcut Knowledge, so the version-1 Sewer
+    // rule leaves its selected bridge crates eligible.
+    std::ifstream versioned_in("tools/fixtures/content-plan/tribal-no-fruit-counts.json");
+    const J versioned = J::parse(versioned_in);
+    const auto versioned_ids = plan_locations(versioned);
     for (int version : {6, 7}) {
-        J supported = legacy;
+        J supported = versioned;
         supported["content_plan"]["sanity"]["rules_version"] = version;
-        expect(admit(supported, ids), "supported sanity rules version admitted");
+        expect(admit(supported, versioned_ids), "supported sanity rules version admitted");
     }
     for (const J &version : {J(0), J(8), J(true), J("1")}) {
         J bad = legacy;
