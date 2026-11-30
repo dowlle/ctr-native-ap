@@ -1126,6 +1126,7 @@ extern "C" const char *AP_Solo_RuntimeProblem(void)
 
 extern "C" int AP_Solo_ListStart(void)
 {
+	if (g_job.state == AP_SOLO_JOB_RUNNING && g_job.kind == JOB_LIST) return 1;
 	return JobStart(JOB_LIST, {"list"}, kQuickLimitMs) ? 1 : 0;
 }
 
@@ -3037,13 +3038,17 @@ extern "C" int AP_Solo_TrackKeepLaps(int index)
 
 extern "C" int AP_Solo_RoomCount(void) { return (int)g_lists.rooms.size(); }
 
-extern "C" int AP_Solo_CachedRoomLabel(const char *roomId, char *out, int capacity)
+extern "C" int AP_Solo_CachedRoomLabel(const char *roomId, const char *player, char *out, int capacity)
 {
 	if (!roomId || !out || capacity <= 0) return 0;
 	for (const auto &room : g_lists.rooms)
 		if (!std::strcmp(roomId, room.roomId))
 		{
-			std::snprintf(out, capacity, "%s%s", room.seedName, room.done ? ", done" : "");
+			char position[32] = "";
+			for (int i = 0; player && room.playerCount > 1 && i < room.playerCount; i++)
+				if (!std::strcmp(player, room.players[i].name))
+					std::snprintf(position, sizeof position, ", P%d of %d", i+1, room.playerCount);
+			std::snprintf(out, capacity, "Solo: %s%s%s", room.seedName, position, room.done ? ", done" : "");
 			return 1;
 		}
 	return 0;

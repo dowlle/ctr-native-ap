@@ -124,7 +124,7 @@ static struct APSoloRoomInfo s_soloRoom;
 static char s_soloOpenAfterList[sizeof s_soloRoom.roomId];
 static int s_soloConfirmRow = -1;
 static int s_soloSettingsTarget = -1;
-static int s_soloCount = 1, s_soloSources[4], s_soloEditingPlayer;
+static int s_soloCount = 1, s_soloSources[4], s_soloFirstSource, s_soloEditingPlayer;
 static char s_soloExtraNames[3][64];
 static int s_soloNameError = -1;
 static int s_soloRows[4], s_soloBindPlayer, s_soloBindAll;
@@ -753,6 +753,7 @@ static void MM_Solo_PageNew(uint32_t *ot, struct GamepadBuffer *pad)
 			snprintf(s_soloName, sizeof s_soloName, "%s", g_config.slot[0] ? g_config.slot : "Player");
 		snprintf(s_soloNameInitial, sizeof s_soloNameInitial, "%s", s_soloName);
 		s_soloCount = 1;
+		s_soloFirstSource = s_soloSel;
 		s_soloNameError = -1;
 		memset(s_soloExtraNames, 0, sizeof s_soloExtraNames);
 		for (int i = 0; i < 4; i++) s_soloSources[i] = s_soloSel;
@@ -1427,6 +1428,7 @@ static void MM_Solo_ChangeCount(int direction)
 	if (count < 1 || count > AP_SOLO_MAX_PLAYERS) return;
 	if (count > s_soloCount && !s_soloExtraNames[count - 2][0])
 		s_soloSources[count - 1] = s_soloSources[0];
+	if (count == 1) s_soloSources[0] = s_soloFirstSource;
 	s_soloCount = count;
 }
 
@@ -1551,9 +1553,12 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 		}
 	}
 	MM_Solo_Title("Review", ot);
-	snprintf(line, sizeof line, "Start: %s", s_soloStart.label);
+	if (s_soloCount > 1) snprintf(line, sizeof line, "%d local players", s_soloCount);
+	else snprintf(line, sizeof line, "Start: %s", s_soloStart.label);
 	MM_Solo_DrawWrapped(line, SOLO_ROW_X, 0x38, SOLO_ROW_W, 2, WHITE, ot);
-	if (AP_Solo_TracksPicked() > 0)
+	if (s_soloCount > 1)
+		snprintf(line, sizeof line, "Each player's YAML with shared option edits and track picks.");
+	else if (AP_Solo_TracksPicked() > 0)
 		snprintf(line, sizeof line, "Options: %s, plus %d custom track%s",
 		         s_soloFromOptions ? "as set" : "as in the YAML", AP_Solo_TracksPicked(),
 		         AP_Solo_TracksPicked() == 1 ? "" : "s");
@@ -1561,7 +1566,7 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 		snprintf(line, sizeof line, "%s",
 		         s_soloFromOptions ? "Options: as set on the previous page" : "Options: as in the YAML");
 	MM_Solo_DrawWrapped(line, SOLO_ROW_X, 0x50, SOLO_ROW_W, 2, WHITE, ot);
-	DecalFont_DrawLineOT("Slot name:", SOLO_ROW_X, SOLO_REVIEW_NAME_Y, FONT_SMALL, ORANGE, ot);
+	DecalFont_DrawLineOT(s_soloCount > 1 ? "Player 1:" : "Slot name:", SOLO_ROW_X, SOLO_REVIEW_NAME_Y, FONT_SMALL, ORANGE, ot);
 	MM_Solo_Fit(s_soloName, line, sizeof line,
 	            SOLO_ROW_R - 0xC0 - (s_soloEditing == 1 ? DecalFont_GetLineWidth("_", FONT_SMALL) : 0));
 	snprintf(fit, sizeof fit, "%s%s", line, s_soloEditing == 1 ? "_" : "");
@@ -1575,7 +1580,7 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 	DecalFont_DrawLineOT(line, SOLO_ROW_X, SOLO_REVIEW_NAME_Y + 3 * SOLO_ROW_H, FONT_SMALL, ORANGE, ot);
 	if (!s_soloEditing)
 		MM_Solo_Highlight(SOLO_REVIEW_NAME_Y + s_soloSel * SOLO_ROW_H, ot);
-	if (!s_soloStart.isPreset)
+	if (s_soloCount == 1 && !s_soloStart.isPreset)
 		MM_Solo_Help("The YAML's own name is used unless you change it here.", GRAY, ot);
 	MM_Solo_Footer(s_soloEditing ? NativeMenu_Labels("*: SAVE   ^: CANCEL") : NativeMenu_Labels("*: SELECT   ^: BACK"), ot);
 }

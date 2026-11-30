@@ -199,7 +199,7 @@ int AP_SaveRoom_Read(int row, APSaveRoom *room) { (void)row; memset(room, 0, siz
 int AP_SaveRoom_BindSoloMany(const int *rows, const char *const *players, int count, const char *roomId)
 {
 	(void)roomId;
-	CHECK(count == 2 && !strcmp(players[0], "Coco") && !strcmp(players[1], "Polar"));
+	CHECK((count == 2 || count == 4) && !strcmp(players[0], "Coco") && !strcmp(players[1], "Polar"));
 	memcpy(assignedRows, rows, count * sizeof(int)); assignments++; return 1;
 }
 int AP_SaveRoom_FindSolo(const char *room, const char *player) { (void)room; (void)player; return boundRow; }
@@ -475,6 +475,22 @@ int main(void)
 	frame(BTN_CROSS, "confirm selected settings save"); tap(BTN_CROSS);
 	CHECK(boundRow == 3 && playRow == -1 && s_soloPage == SOLO_OFF);
 	MM_Solo_Open();
+	boundRow = -1;
+	s_soloRoom.playerCount = 4;
+	strcpy(s_soloRoom.players[2].name, "Pura"); strcpy(s_soloRoom.players[3].name, "Tiny");
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	frame(BTN_CROSS, "first of four"); tap(BTN_CROSS);
+	tap(BTN_TRIANGLE);
+	CHECK(assignments == 1);  /* No partial bindings after cancellation. */
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	for (int i = 0; i < 4; i++)
+	{
+		s_soloSel = 3-i;
+		frame(BTN_CROSS, "assign four independently"); tap(BTN_CROSS);
+	}
+	CHECK(assignments == 2 && assignedRows[0] == 3 && assignedRows[1] == 2 && assignedRows[2] == 1 && assignedRows[3] == 0);
+	CHECK(s_soloPage == SOLO_ROSTER);
+	frame(0, "four player progress");
 	s_soloRoom.playerCount = 0;
 	MM_Solo_Go(SOLO_NEW);
 

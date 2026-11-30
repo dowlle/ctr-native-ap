@@ -156,7 +156,7 @@ int main() {
     assert(g_lists.rooms[0].players[0].goal && g_lists.rooms[0].players[0].checksDone == 5);
     assert(g_lists.rooms[0].players[1].checksDone == -1 && g_lists.rooms[0].players[1].checksTotal == 20);
     char label[64];
-    assert(AP_Solo_CachedRoomLabel("1234567890abcdef",label,sizeof label) && !strcmp(label,"Forest, done"));
+    assert(AP_Solo_CachedRoomLabel("1234567890abcdef","Polar",label,sizeof label) && !strcmp(label,"Solo: Forest, P2 of 2, done"));
     room["slots"][1]["slot_id"] = 1;
     ParseList({{"rooms",{room}}}); assert(g_lists.rooms.empty());
     room.erase("slots"); ParseList({{"rooms",{room}}}); assert(g_lists.rooms.size() == 1);

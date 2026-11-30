@@ -169,7 +169,7 @@ void AP_Solo_JobClear(void);
 /* The last list result. Starts: presets, then saved YAMLs, then inbox. */
 int AP_Solo_RoomCount(void);
 int AP_Solo_RoomGet(int index, struct APSoloRoomInfo *out);
-int AP_Solo_CachedRoomLabel(const char *roomId, char *out, int capacity);
+int AP_Solo_CachedRoomLabel(const char *roomId, const char *player, char *out, int capacity);
 int AP_Solo_StartCount(void);
 int AP_Solo_StartGet(int index, struct APSoloStartInfo *out);
 const char *AP_Solo_InboxPath(void);
