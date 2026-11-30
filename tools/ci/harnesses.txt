@@ -377,3 +377,4 @@ tools/test-hub-backdrop-pieces.c
 tools/test-hub-backdrop-pads.c
 tools/test-hub-name-entry-production.py
 tools/test-garage-open-notice-production.py
+tools/test-draw-tires.c
