@@ -937,8 +937,30 @@ void TickSession()
 				SessionFail("The solo runtime returned invalid player information.");
 				return;
 			}
-			const std::string file = players == 1 ? "checks.journal" : "checks-" + std::to_string(slot) + ".journal";
+			const std::string file = "checks-" + std::to_string(slot) + ".journal";
 			const std::string journal = SoloPath("rooms/" + s.roomId + "/" + file);
+			if (players == 1)
+			{
+				// Only a single-player room can identify the legacy journal owner.
+				// The helper holds this room's session lock before reporting ready.
+				const auto legacy = SoloPath("rooms/" + s.roomId + "/checks.journal");
+				std::error_code ec;
+				if (std::filesystem::exists(legacy, ec) && !ec)
+				{
+					if (std::filesystem::exists(journal, ec))
+					{
+						SessionFail("Both old and new check journals exist. Keep both for recovery.");
+						return;
+					}
+					if (!ec)
+						std::filesystem::rename(legacy, journal, ec);
+				}
+				if (ec)
+				{
+					SessionFail("Could not migrate the saved checks for this player.");
+					return;
+				}
+			}
 			// The journal's seed is also the seed ap_net expects in RoomInfo
 			// before it sends the slot and password.
 			ap_net_set_check_journal(journal.c_str(), s.seed.c_str());
