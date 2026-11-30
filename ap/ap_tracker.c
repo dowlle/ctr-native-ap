@@ -380,8 +380,8 @@ static void AP_TrackerDrawRacers(void)
 		if (hitOn) AP_TrackerProgressMark(hitX, y + 4, rows[i].hit, AP_TrackerHitCode(i));
 	}
 	{
-		if (locksOn) AP_TrackerText("RED PAD NAMES NEED THAT RACER", 32, 717, 16, TRACKER_WHITE, 1210);
-		if (hitOn) AP_TrackerText(AP_TRACKER_CHECK_LEGEND, 32, 741, 16, TRACKER_WHITE, 1210);
+		if (locksOn) AP_TrackerText("RED PAD NAMES NEED THAT RACER", 54, 98, 12, TRACKER_WHITE, 1160);
+		if (hitOn) AP_TrackerText(AP_TRACKER_CHECK_LEGEND, 32, 716, 16, TRACKER_WHITE, 1210);
 	}
 }
 
@@ -456,7 +456,7 @@ static void AP_TrackerDrawItems(void)
 		}
 	}
 	AP_TrackerText(weapons ? AP_TRACKER_CHECK_LEGEND : "COUNTS ARE RECEIVED ITEMS",
-		32, 734, 16, TRACKER_WHITE, 1210);
+		32, 716, 16, TRACKER_WHITE, 1210);
 }
 
 static unsigned char *AP_TrackerReadSubfile(int index, size_t *size)
@@ -1056,7 +1056,8 @@ static void AP_TrackerCupRoute(const ctr_content_pad *track, int64_t only, char 
 			}
 		}
 	}
-	if (!own_open) snprintf(route, size, "%sVIA ANOTHER RACE", only ? "" : "SHARED CHECKS IN LOGIC ");
+	if (!only && !own_open)
+		snprintf(route, size, "SHARED CHECK STATES INCLUDE ANY ROUTE");
 }
 
 static void AP_TrackerDrawCheckRow(const AP_TrackerReward *row, const ctr_content_pad *track, int y)
@@ -1074,8 +1075,9 @@ static void AP_TrackerDrawCheckRow(const AP_TrackerReward *row, const ctr_conten
 	if (logic == 0) {
 		AP_WinLogicEnv env = AP_LocationLogicEnv();
 		AP_TrackerLogicReason(&ctr_win_logic, &env, (long)row->code, AP_TRACKER_RACER_NAME,
+			track ? track->letter_items : NULL,
 			reason, sizeof reason);
-	} else if (logic == 1 && track && !AP_ContentPadOpen(track)) {
+	} else if (logic == 1 && track) {
 		AP_TrackerCupRoute(track, row->code, reason, sizeof reason);
 	}
 	if (reason[0]) AP_TrackerText(reason,150,y+21,17,TRACKER_WHITE,1008);
@@ -1085,38 +1087,56 @@ static void AP_TrackerActivityReason(const AP_TrackerNode *n, const ctr_content_
                                      char *out, size_t size);
 
 /* Show pad progress on the read-only Checks page even with tracker starts off. */
-static void AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_content_pad *pad)
+static const char *AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_content_pad *pad,
+                                      char *detail, size_t size)
 {
-	char detail[160], line[192];
 	const char *label = "PAD LOCKED";
 	int reason;
+	detail[0] = '\0';
+	int hubKeys = AP_PadActivityHubKeys(ap_tracker.hub, n->physical);
 	if (n->kind == 3) {
-		if (AP_TrackerNodeOpen(n)) return;
-		label = "BOSS LOCKED";
-		reason = AP_PADACT_LOCK_BOSS;
+		int locked;
+		if (!ap_tracker.hub)
+			locked = AP_BossGateTrackerAdvert(4, ap_tracker.checks_page, detail, (int)size);
+		else
+		{
+			locked = !AP_TrackerNodeOpen(n);
+			if (locked) AP_TrackerActivityReason(n, pad, AP_PADACT_LOCK_BOSS, detail, size);
+		}
+		if (AP_GateCount(AP_IDX_KEY) < hubKeys)
+		{
+			size_t len = strlen(detail);
+			if (len && len + 1 < size) detail[len++] = '\r';
+			AP_TrackerActivityReason(n, pad, AP_PADACT_LOCK_HUB, detail + len, size - len);
+			locked = 1;
+		}
+		if (!strcmp("BOSS LOCKED", detail)) detail[0] = '\0';
+		return locked ? "BOSS LOCKED" : NULL;
 	} else {
-		if (!pad || !pad->occupied) return;
+		if (!pad || !pad->occupied) return NULL;
 		if (pad->has_rule && AP_ContentPadRuleOwned(pad) < pad->rule_count)
 			reason = AP_PADACT_LOCK_PAD;
-		else if (AP_GateCount(AP_IDX_KEY) < pad->keys)
+		else if (AP_GateCount(AP_IDX_KEY) < pad->keys || AP_GateCount(AP_IDX_KEY) < hubKeys)
 			reason = AP_PADACT_LOCK_HUB;
 		else if (!AP_ContentPadRacerMet(pad))
 			reason = AP_PADACT_LOCK_RACER;
-		else if (pad->has_stage2 && AP_ContentStage2Owned(pad) < pad->stage2_count) {
-			label = "STAGE 2 LOCKED";
-			reason = AP_PADACT_LOCK_STAGE2;
-		} else return;
+		else {
+			int itemsShort = pad->has_stage2 && AP_ContentStage2Owned(pad) < pad->stage2_count;
+			int firstShort = !ap_content_first_race_won(pad, AP_ContentCodeChecked);
+			if (!itemsShort && !firstShort) return NULL;
+			if (itemsShort) AP_TrackerActivityReason(n, pad, AP_PADACT_LOCK_STAGE2, detail, size);
+			if (firstShort) {
+				size_t len = strlen(detail);
+				const char *first = pad->modes[0] == AP_CONTENT_MODE_RELIC ? "WIN RELIC RACE FIRST" :
+					ap_content_pad_ctr_first(pad) ? "FINISH CTR CHALLENGE FIRST" : "WIN TROPHY RACE FIRST";
+				snprintf(detail + len, size - len, "%s%s", len ? "\r" : "", first);
+			}
+			return itemsShort ? "STAGE 2 LOCKED" : "LATER MODES LOCKED";
+		}
 	}
-	AP_TrackerActivityReason(n, pad, reason, detail, sizeof detail);
-	/* Oxide's complete multi-line gate remains in Activities. The first
-	 * term follows the encounter heading on a multi-line advert. */
-	char *term = strchr(detail, '\r');
-	term = term ? term + 1 : detail;
-	char *end = strchr(term, '\r');
-	if (end) *end = '\0';
-	if (!strcmp(label, term)) term = "";
-	snprintf(line, sizeof line, "%s%s%s", label, term[0] ? "   " : "", term);
-	AP_TrackerText(line,114,222,17,TRACKER_GOLD,1052);
+	AP_TrackerActivityReason(n, pad, reason, detail, size);
+	if (!strcmp(label, detail)) detail[0] = '\0';
+	return label;
 }
 
 static void AP_TrackerDrawChecks(void)
@@ -1126,15 +1146,22 @@ static void AP_TrackerDrawChecks(void)
 	};
 	AP_TrackerNode *n = &ap_tracker.nodes[ap_tracker.focus];
 	AP_TrackerCheckCount rows[AP_TRACKER_PICKUP_ROWS + AP_TRACKER_SHARED_ROWS];
-	char title[160], route[256], text[128]; int i;
+	char title[160], route[256], text[352], gate[320]; int i;
 	AP_TrackerChecksBuild(n, ap_tracker.checks_page, rows, title, sizeof title, route, sizeof route);
 	const ctr_content_pad *pad = AP_TrackerChecksPad(n);
 	AP_TrackerCupRoute(pad, 0, route, sizeof route);
-	AP_TrackerRect(90,140,1100,510,AP_TrackerRGBA(10,15,18,255));
-	AP_TrackerBorder(90,140,1100,510,TRACKER_MINT,3);
+	const char *gateLabel = AP_TrackerChecksGate(n, pad, gate, sizeof gate);
+	char *extra = strchr(gate, '\r');
+	if (extra) *extra++ = '\0';
+	int height = extra ? 594 : 510;
+	AP_TrackerRect(90,140,1100,height,AP_TrackerRGBA(10,15,18,255));
+	AP_TrackerBorder(90,140,1100,height,TRACKER_MINT,3);
 	AP_TrackerText(title,114,160,28,TRACKER_GOLD,1052);
 	AP_TrackerText(route,114,201,18,TRACKER_WHITE,1052);
-	AP_TrackerChecksGate(n, pad);
+	if (gateLabel) {
+		snprintf(text, sizeof text, "%s%s%s", gateLabel, gate[0] ? "   " : "", gate);
+		AP_TrackerText(text,114,222,17,TRACKER_GOLD,1052);
+	}
 	AP_TrackerRewards rewards; AP_TrackerRewardsBuild(n,ap_tracker.checks_page,&rewards);
 	int reward_pages=(rewards.count+AP_TRACKER_REWARDS_VISIBLE-1)/AP_TRACKER_REWARDS_VISIBLE;
 	ap_tracker.checks_detail%=reward_pages+1;
@@ -1184,8 +1211,14 @@ static void AP_TrackerDrawChecks(void)
 		rows[5].total ? "SEE RACERS FOR INDIVIDUAL HIT CHECKS" :
 		"COUNTS ARE SHARED ACROSS RACE, CUP AND BOSS ROUTES",114,575,15,TRACKER_WHITE,1052);
 	}
+	for (i = 0; extra; ++i) {
+		char *next = strchr(extra, '\r');
+		if (next) *next++ = '\0';
+		AP_TrackerText(extra,114 + (i % 2) * 532,616 + (i / 2) * 21,17,TRACKER_GOLD,510);
+		extra = next;
+	}
 	snprintf(text,sizeof text,"L1/R1 TRACK %d/%d   UP/DOWN CHECKS %d/%d   ^ BACK",ap_tracker.checks_page+1,AP_TrackerChecksPages(n),ap_tracker.checks_detail+1,reward_pages+1);
-	AP_TrackerText(NativeMenu_Labels(text),114,610,18,TRACKER_WHITE,1052);
+	AP_TrackerText(NativeMenu_Labels(text),114,140 + height - 33,18,TRACKER_WHITE,1052);
 }
 
 static int AP_TrackerShopPages(void)
@@ -1232,7 +1265,7 @@ static void AP_TrackerActivityReason(const AP_TrackerNode *n, const ctr_content_
 		AP_TrackerRequirementProgress(pad->stage2_mask, AP_ContentStage2Owned(pad),
 			pad->stage2_count, 0, out, size);
 	} else if (reason == AP_PADACT_LOCK_BOSS) {
-		AP_BossGateTrackerAdvert(ap_tracker.hub ? ap_tracker.hub - 1 : 4, out, (int)size);
+		AP_BossGateTrackerAdvert(ap_tracker.hub ? ap_tracker.hub - 1 : 4, -1, out, (int)size);
 	}
 	if (!out[0]) snprintf(out, size, "%s", AP_PadActivityReasonName(reason));
 }
@@ -1360,14 +1393,19 @@ static void AP_TrackerDrawLegend(void)
 	}
 }
 
+static void AP_TrackerDrawListTab(void)
+{
+	if (ap_tracker.tab == AP_TRACKER_TAB_RACERS) AP_TrackerDrawRacers();
+	else AP_TrackerDrawItems();
+	AP_TrackerText(AP_TrackerTabShown(AP_TRACKER_TAB_RACERS) ? NativeMenu_Labels("L1/R1 HUBS, RACERS, ITEMS   MOUSE < > TABS   ^ BACK")
+		: NativeMenu_Labels("L1/R1 HUBS, ITEMS   MOUSE < > TABS   ^ BACK"), 32, 744, 16, TRACKER_WHITE, 1210);
+}
+
 static void AP_TrackerDraw(void)
 {
 	AP_TrackerHubAsset *h = &ap_tracker.hubs[ap_tracker.hub]; int i; char line[256];
-	if (ap_tracker.tab == AP_TRACKER_TAB_RACERS) AP_TrackerDrawRacers();
-	else if (ap_tracker.tab == AP_TRACKER_TAB_ITEMS) AP_TrackerDrawItems();
 	if (ap_tracker.tab >= AP_TRACKER_TAB_HUBS) {
-		AP_TrackerText(AP_TrackerTabShown(AP_TRACKER_TAB_RACERS) ? NativeMenu_Labels("L1/R1 HUBS, RACERS, ITEMS   MOUSE < > TABS   ^ BACK")
-			: NativeMenu_Labels("L1/R1 HUBS, ITEMS   MOUSE < > TABS   ^ BACK"), 32, 744, 16, TRACKER_WHITE, 1210);
+		AP_TrackerDrawListTab();
 		return;
 	}
 	AP_TrackerFrame(sdata->lngStrings[data.metaDataLEV[GEM_STONE_VALLEY+ap_tracker.hub].name_LNG]);

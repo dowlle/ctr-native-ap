@@ -2,6 +2,7 @@
 #define AP_OXIDE_GARAGE_ADVERT_H
 
 #include <stdio.h>
+#include <string.h>
 
 #include "ap_oxide_encounter.h"
 
@@ -231,6 +232,25 @@ static inline int AP_OxideAdvertAppend(char *out, int cap, int used,
 		return used;
 	used += add;
 	return (used > cap - 1) ? cap - 1 : used;
+}
+
+// Tracker-only terms; the caller uses the offered or inspected encounter's
+// actual companion flags and final venue readiness.
+static inline int AP_OxideTrackerAdvertExtra(char *out, int cap, int firstRequired,
+	int wumpaShort, long long wumpa, int wumpaGoal, int filesShort)
+{
+	int used = (int)strlen(out);
+	if (firstRequired)
+		used = AP_OxideAdvertAppend(out, cap, used, "\rWIN OXIDE'S FIRST CHALLENGE");
+	if (wumpaShort)
+	{
+		char part[64];
+		snprintf(part, sizeof part, "%sWUMPA BANKED %lld/%d", used ? "\r" : "", wumpa, wumpaGoal);
+		used = AP_OxideAdvertAppend(out, cap, used, part);
+	}
+	if (filesShort)
+		used = AP_OxideAdvertAppend(out, cap, used, "\rNEEDS FINAL TRACK FILES");
+	return used > 0;
 }
 
 // Builds the full multi-line garage panel into `out` (lines separated by

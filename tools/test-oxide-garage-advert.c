@@ -430,6 +430,16 @@ int main(void)
 		      strstr(out, "GEMS") == 0);
 	}
 
+	out[0] = '\0';
+	CHECK("tracker names Wumpa when it is the only first-encounter blocker",
+	      AP_OxideTrackerAdvertExtra(out, sizeof out, 0, 1, 1200, 2500, 0) &&
+	      !strcmp(out, "WUMPA BANKED 1200/2500"));
+	snprintf(out, sizeof out, "FINAL CHALLENGE\rRELICS 2/4");
+	CHECK("tracker keeps all applicable final-encounter blockers",
+	      AP_OxideTrackerAdvertExtra(out, sizeof out, 1, 1, 1200, 2500, 1) &&
+	      !strcmp(out, "FINAL CHALLENGE\rRELICS 2/4\rWIN OXIDE'S FIRST CHALLENGE\r"
+	                   "WUMPA BANKED 1200/2500\rNEEDS FINAL TRACK FILES"));
+
 	printf("\n%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
 	return failures ? 1 : 0;
 }

@@ -1462,7 +1462,7 @@ static const char *AP_ADVERT_COLOURS[5] = {"Red", "Green", "Blue", "Yellow",
                                            "Purple"};
 
 static int AP_ReqPhrase(const ctr_req *r, char *out, int cap, int progress);
-static int AP_OxideGateAdvert(char *out, int cap);
+static int AP_OxideGateAdvert(char *out, int cap, int page);
 
 // Writes the advert line for boss `bossIdx` (0..3 = Roo, Papu, Komodo, Pinstripe;
 // 4 = Oxide) into `out` and returns 1, or returns 0 when there is nothing to
@@ -1482,7 +1482,7 @@ static int AP_BossGateAdvertFormat(int bossIdx, char *out, int cap, int progress
 	// gets its own encounter-aware line (#321). Everything below is the
 	// single-requirement shape the four boss garages still use.
 	if (bossIdx == 4)
-		return AP_OxideGateAdvert(out, cap);
+		return AP_OxideGateAdvert(out, cap, -2);
 
 	// #169: a refused boss_encounters record is why the door is shut.
 	if (AP_BossGarageVenue(bossIdx) < 0)
@@ -1542,8 +1542,11 @@ int AP_BossGateAdvert(int bossIdx, char *out, int cap)
 	return AP_BossGateAdvertFormat(bossIdx, out, cap, 0);
 }
 
-int AP_BossGateTrackerAdvert(int bossIdx, char *out, int cap)
+int AP_BossGateTrackerAdvert(int bossIdx, int page, char *out, int cap)
 {
+	if (!out || cap <= 0) return 0;
+	if (bossIdx == 4 && ctr_cfg_active())
+		return AP_OxideGateAdvert(out, cap, page);
 	return AP_BossGateAdvertFormat(bossIdx, out, cap, 1);
 }
 
@@ -1633,22 +1636,43 @@ static int AP_ReqPhrase(const ctr_req *r, char *out, int cap, int progress)
 // resolves the real ctr_cfg/AP_GateCount*/AP_ReqOwned values). This function's
 // only job now is gathering those real numbers; see the header for the panel
 // shape, the omission rule and the width proof.
-static int AP_OxideGateAdvert(char *out, int cap)
+// page -2 is the gameplay advert, -1 the offered Activities encounter,
+// and 0/1 the first or final encounter inspected in Checks.
+static int AP_OxideGateAdvert(char *out, int cap, int page)
 {
 	AP_OxideGarageInputs in = AP_OxideInputs();
 	AP_OxideGarageState st = AP_OxideGarageEvaluate(&in);
 	const ctr_req *door = &ctr_cfg.boss_req[4];
+	int tracker = page >= -1;
+	int firstRequired = page == 1 && st.encounter == AP_OXIDE_ENCOUNTER_FIRST &&
+		!(in.firstOptional && in.goalOxide == AP_OXIDE_GOAL_FINAL);
+	if (page >= 0)
+	{
+		in.firstCleared = page == 1;
+		in.firstOptional = 0;
+		st = AP_OxideGarageEvaluate(&in);
+	}
+	int filesShort = tracker && st.encounter == AP_OXIDE_ENCOUNTER_FINAL && !AP_OxideFinalVenueReady();
 	int n = ctr_cfg.oxide_final_count;
 
 	if (n < 0)
 		n = 18; // the vanilla rule, same fallback ap_verify.c uses; 0 is a real count (A4-79)
 
-	return AP_OxideGarageAdvertFormat(
-		st, door->type, door->count, door->colour, AP_ReqOwned(door),
+	if (tracker && st.open && !firstRequired && !filesShort)
+	{
+		out[0] = '\0';
+		return 0;
+	}
+	int result = AP_OxideGarageAdvertFormat(
+		st, tracker && in.garageReqMet ? 0 : door->type, door->count, door->colour, AP_ReqOwned(door),
 		in.finalRelicMet, ctr_cfg.oxide_final_unlock, n,
 		AP_GateCount(AP_IDX_SAPPHIRE), AP_GateCount(AP_IDX_GOLD),
 		AP_GateCount(AP_IDX_PLATINUM), in.goalBosses, in.bossesWon,
 		in.goalGems, in.gemsHeld, out, cap);
+	if (!tracker) return result;
+
+	return AP_OxideTrackerAdvertExtra(out, cap, firstRequired, st.needsCompanions && in.wumpaShort,
+		ap_net_wumpa_lifetime(), ctr_wumpa_shop.goal, filesShort);
 }
 
 int AP_GoalAdvertLines(AP_GoalLines lines)

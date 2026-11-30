@@ -2,6 +2,7 @@
 #define AP_TRACKER_REQUIREMENTS_H
 
 #include "ap_content_modes.h"
+#include "ap_tizi.h"
 #include "ap_win_logic.h"
 
 static inline void AP_TrackerRequirementProgress(unsigned mask, int owned, int need,
@@ -91,12 +92,25 @@ static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinL
 		unsigned missing = 7u;
 		if (racer >= 0 || stats == 1)
 			missing ^= AP_WinLogicStatUpgrades(wl, env, racer >= 0 ? racer : 0, stats);
-		if (racer >= 0)
-			snprintf(out, size, "%s NEEDS %s UPGRADES", racers[racer], upgrades[missing]);
-		else if (stats == 1)
-			snprintf(out, size, "NEEDS %s UPGRADES", upgrades[missing]);
 		else
-			snprintf(out, size, "NEEDS %s UPGRADES ON ONE DRIVEABLE RACER", upgrades[missing]);
+		{
+			int fewest = 4;
+			for (int c = 0; c < 16; ++c)
+			{
+				if (!AP_WinLogicCap(wl, env, boost, c)) continue;
+				unsigned need = 7u ^ AP_WinLogicStatUpgrades(wl, env, c, stats);
+				int axes = (need & 1u) + ((need >> 1) & 1u) + ((need >> 2) & 1u);
+				if (axes >= fewest) continue;
+				fewest = axes;
+				missing = need;
+				racer = c;
+			}
+		}
+		const char *upgrade = missing == 1 || missing == 2 || missing == 4 ? "UPGRADE" : "UPGRADES";
+		if (racer >= 0)
+			snprintf(out, size, "%s NEEDS %s %s", racers[racer], upgrades[missing], upgrade);
+		else
+			snprintf(out, size, "NEEDS %s %s", upgrades[missing], upgrade);
 	}
 	else if (racer >= 0)
 		snprintf(out, size, "%s NEEDS %d BOOST%s", racers[racer], boost, boost == 1 ? "" : "S");
@@ -107,16 +121,41 @@ static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinL
 }
 
 static inline void AP_TrackerItemGateText(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
-	const AP_WinLogicNode *leaf, const char *const racers[16], char *out, size_t size)
+	const AP_WinLogicNode *leaf, const char *const racers[16], const int64_t *letters,
+	char *out, size_t size)
 {
 	unsigned mask = 0;
 	if (leaf->c == 1)
+	{
+		if (wl->ids[leaf->b] == 35010000L + AP_TIZI_MASK_ITEM_INDEX)
+		{
+			snprintf(out, size, "NEEDS MASK");
+			return;
+		}
 		for (int racer = 0; racer < 16; ++racer)
 			if (wl->ids[leaf->b] == AP_WL_UNLOCK_ITEM[racer])
 			{
 				snprintf(out, size, "UNLOCK %s", racers[racer]);
 				return;
 			}
+	}
+	if (letters && leaf->c > 0 && leaf->c <= 3)
+	{
+		int matches = 0;
+		for (long i = 0; i < leaf->c; ++i)
+			for (int j = 0; j < 3; ++j)
+				if (letters[j] > 0 && wl->ids[leaf->b + i] == letters[j])
+				{
+					++matches;
+					break;
+				}
+		if (matches == leaf->c)
+		{
+			snprintf(out, size, "%ld OF %ld CTR LETTER ITEM%s", AP_WinLogicItemsOwned(wl, env, leaf),
+				leaf->a, leaf->a == 1 ? "" : "S");
+			return;
+		}
+	}
 	for (long i = 0; i < leaf->c; ++i)
 	{
 		long id = wl->ids[leaf->b + i];
@@ -134,7 +173,7 @@ static inline void AP_TrackerItemGateText(const AP_WinLogic *wl, const AP_WinLog
 }
 
 static inline void AP_TrackerLogicReason(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
-	long code, const char *const racers[16], char *out, size_t size)
+	long code, const char *const racers[16], const int64_t *letters, char *out, size_t size)
 {
 	out[0] = '\0';
 	if (wl->state != AP_WL_VALID || env->unreliable) return;
@@ -166,7 +205,7 @@ static inline void AP_TrackerLogicReason(const AP_WinLogic *wl, const AP_WinLogi
 		break;
 	case AP_WL_T_ITEMS_SUM:
 	case AP_WL_T_ITEMS_DISTINCT:
-		AP_TrackerItemGateText(wl, env, leaf, racers, reason, sizeof reason);
+		AP_TrackerItemGateText(wl, env, leaf, racers, letters, reason, sizeof reason);
 		break;
 	case AP_WL_T_FAMILIES:
 		snprintf(reason, sizeof reason, "NEEDS %ld USEFUL WEAPON TYPES", leaf->a);

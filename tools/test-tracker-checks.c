@@ -14,6 +14,7 @@
 #include "ap/ap_trial_letters.h"
 #include "ap/ap_charseat.h"
 #include "ap/ap_hit_encounter.h"
+#include "ap/ap_oxide_garage_advert.h"
 int AP_ContentLetterItemReceived(int64_t code);
 #define AP_GOAL_BIT_OXIDE_FIRST 114
 #include "ap/ap_tracker.c"
@@ -37,6 +38,7 @@ static int held_keys;
 static int held_stage2;
 static int held_speed;
 static int fixture_track_open;
+static int fixture_oxide_lock;
 AP_WumpaShopConfig ctr_wumpa_shop;
 AP_WinLogic ctr_win_logic;
 static int fixture_item_count(void *user, long id) {
@@ -97,9 +99,15 @@ int AP_LocationLogicState(long long code) {
 int AP_ContentPadOpen(const ctr_content_pad *pad) { return pad == &pads[1] || fixture_track_open; }
 int AP_BossGarageOpen(int boss) { return boss == 0; }
 int AP_OxideGarageOpen(void) { return 0; }
-int AP_BossGateTrackerAdvert(int boss, char *out, int cap) {
-    if (boss == 4)
+int AP_BossGateTrackerAdvert(int boss, int page, char *out, int cap) {
+    if (boss == 4 && page < 0)
         return snprintf(out, (size_t)cap, "FINAL CHALLENGE\rNEEDS 4 RELICS\rNEEDS 2 GEMS");
+    if (boss == 4) {
+        out[0] = '\0';
+        if (!fixture_oxide_lock) return 0;
+        if (page == 1) snprintf(out, (size_t)cap, "FINAL CHALLENGE\rRELICS 2/4\rBOSSES 2/4\rGEMS 1/3");
+        return AP_OxideTrackerAdvertExtra(out, cap, page == 1, 1, 1200, 2500, page == 1);
+    }
     return snprintf(out, (size_t)cap, "2 OF 8 Trophies");
 }
 int AP_GateCount(int index) { return index == AP_IDX_KEY ? held_keys : 0; }
@@ -314,23 +322,40 @@ static void pictures(const char *font, const char *prefix) {
     ap_tracker.checks_page = ap_tracker.checks_detail = 0;
     capture(prefix, "tw1-checks");
     pads[0].racer_lock = -1;
-    held_trophies = 4;
+    held_keys = 4; held_trophies = 4;
     fixture_track_open = 1;
+    pads[0].mode_count = 2;
+    pads[0].first_race_rule = 1;
+    pads[0].modes[0] = AP_CONTENT_MODE_TROPHY;
+    pads[0].modes[1] = AP_CONTENT_MODE_CTR;
     capture(prefix, "tw1-stage2");
     held_stage2 = 3;
+    checked_code = pads[0].trophy_location;
     capture(prefix, "tw1-open");
     fixture_track_open = 0;
+    *n = (AP_TrackerNode){.kind = 3, .physical = -1, .title = "N. OXIDE"};
+    ap_tracker.hub = 0;
+    ap_tracker.checks_page = 1;
+    fixture_oxide_lock = 1;
+    capture(prefix, "tw1-oxide");
+    fixture_oxide_lock = 0;
+    ap_tracker.hub = 3;
     ctr_cfg.itemsanity = 1;
     checked_code = 35016001;
-    capture_panel(prefix, "tw1-items", AP_TrackerDrawItems);
+    ap_tracker.tab = AP_TRACKER_TAB_ITEMS;
+    capture_panel(prefix, "tw1-items", AP_TrackerDrawListTab);
     checked_code = 35025000;
     absent_code = 35025005;
-    capture_panel(prefix, "tw1-racers", AP_TrackerDrawRacers);
+    ap_tracker.tab = AP_TRACKER_TAB_RACERS;
+    capture_panel(prefix, "tw1-racers", AP_TrackerDrawListTab);
     ctr_wumpa_shop.state = AP_WUMPA_SHOP_VALID;
     ctr_wumpa_shop.slots = 4;
     strings[0] = "GLACIER PARK";
     int hub = AP_WumpaShopHubOfLevel(GEM_STONE_VALLEY + ap_tracker.hub);
     for (int i = 0; i < 4; ++i) ctr_wumpa_shop.slot[hub][i].code = 35017000 + i;
+    ctr_win_logic.check_count = 1;
+    ctr_win_logic.nodes[1] = (AP_WinLogicNode){AP_WL_T_REQ, 2, 5, 0};
+    ctr_win_logic.checks[0] = (AP_WinLogicCheck){35017002, AP_WL_KIND_HINT, 0, 1};
     checked_code = 35017003;
     capture_panel(prefix, "tw1-shop", AP_TrackerDrawShop);
 }
@@ -393,12 +418,20 @@ static void partial_and_pickup_tests(void) {
     assert(!strcmp(route, "SOME SHARED CHECKS VIA YELLOW GEM CUP, LEG 3"));
     AP_TrackerCupRoute(&pads[0], 103, route, sizeof route);
     assert(!strcmp(route, "VIA YELLOW GEM CUP, LEG 3"));
+    fixture_track_open = 1;
+    route[0] = '\0';
+    AP_TrackerCupRoute(&pads[0], 103, route, sizeof route);
+    assert(!strcmp(route, "VIA YELLOW GEM CUP, LEG 3"));
+    fixture_track_open = 0;
     strcpy(route, "UNCHANGED");
     AP_TrackerCupRoute(&pads[0], 106, route, sizeof route);
     assert(!strcmp(route, "UNCHANGED")); // A box is not one of the shared reward rows.
     pads[1].trophy_location = 114;
     AP_TrackerCupRoute(&pads[0], 0, route, sizeof route);
-    assert(!strcmp(route, "SHARED CHECKS IN LOGIC VIA ANOTHER RACE"));
+    assert(!strcmp(route, "SHARED CHECK STATES INCLUDE ANY ROUTE"));
+    route[0] = '\0';
+    AP_TrackerCupRoute(&pads[0], 103, route, sizeof route);
+    assert(!route[0]);
     assert(AP_TrackerCupBoxesInLogic(&pads[1]) == 0);
     checked_code = 0;
     assert(AP_TrackerCupBoxesInLogic(&pads[1]) == 1);
@@ -425,12 +458,12 @@ static void partial_and_pickup_tests(void) {
         ctr_cfg.stats_mode = AP_CAP_MODE_PER_CHARACTER;
         stat_gated_code = pending_sanity_code;
         AP_TrackerCupRoute(&pads[0], 0, route, sizeof route);
-        assert(!strcmp(route, "SHARED CHECKS IN LOGIC VIA ANOTHER RACE"));
+        assert(!strcmp(route, "SHARED CHECK STATES INCLUDE ANY ROUTE"));
         ctr_cfg.stats_mode = 0;
         stat_gated_code = 0;
         cup_sanity_route = 0;
         AP_TrackerCupRoute(&pads[0], 0, route, sizeof route);
-        assert(!strcmp(route, "SHARED CHECKS IN LOGIC VIA ANOTHER RACE"));
+        assert(!strcmp(route, "SHARED CHECK STATES INCLUDE ANY ROUTE"));
         sanity.locations[family][slots[family]] = 0;
     }
     pending_sanity_code = 0;
@@ -473,6 +506,34 @@ static void activity_reason_tests(void) {
     int mask = AP_PADACT_BIT(AP_PADACT_LOCK_HUB) | AP_PADACT_BIT(AP_PADACT_LOCK_BOSS);
     assert(AP_TrackerActivityDetails(&node, NULL, mask, line, sizeof line) == 4);
     assert(!strcmp(line, "0 OF 1 Key\rFINAL CHALLENGE\rNEEDS 4 RELICS\rNEEDS 2 GEMS"));
+    node.kind = 0;
+    pad.occupied = 1;
+    pad.mode_count = 2;
+    pad.first_race_rule = 1;
+    pad.modes[0] = AP_CONTENT_MODE_TROPHY;
+    pad.modes[1] = AP_CONTENT_MODE_CTR;
+    pad.trophy_location = 123;
+    held_keys = held_trophies = 4;
+    const char *label = AP_TrackerChecksGate(&node, &pad, line, sizeof line);
+    assert(!strcmp(label, "STAGE 2 LOCKED"));
+    assert(!strcmp(line, "1 OF 3 Red Gems\rWIN TROPHY RACE FIRST"));
+    held_stage2 = 3;
+    label = AP_TrackerChecksGate(&node, &pad, line, sizeof line);
+    assert(!strcmp(label, "LATER MODES LOCKED") && !strcmp(line, "WIN TROPHY RACE FIRST"));
+    checked_code = 123;
+    assert(!AP_TrackerChecksGate(&node, &pad, line, sizeof line));
+    node.kind = 3;
+    fixture_oxide_lock = 1;
+    ap_tracker.checks_page = 0;
+    label = AP_TrackerChecksGate(&node, NULL, line, sizeof line);
+    assert(!strcmp(label, "BOSS LOCKED") && !strcmp(line, "WUMPA BANKED 1200/2500"));
+    ap_tracker.checks_page = 1;
+    label = AP_TrackerChecksGate(&node, NULL, line, sizeof line);
+    assert(!strcmp(label, "BOSS LOCKED") && strstr(line, "WIN OXIDE'S FIRST CHALLENGE") &&
+        strstr(line, "NEEDS FINAL TRACK FILES"));
+    fixture_oxide_lock = 0;
+    checked_code = 0;
+    held_keys = 0;
     held_trophies = held_stage2 = 0;
 }
 
@@ -490,29 +551,39 @@ static void logic_reason_tests(void) {
     wl->nodes[0] = (AP_WinLogicNode){AP_WL_T_TRUE};
     wl->nodes[1] = (AP_WinLogicNode){AP_WL_T_CAP, 2, -1, 0};
     held_boosts = 1;
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "NEEDS 2 BOOSTS"));
     env.boost_mode = 2;
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "NEEDS A DRIVEABLE RACER WITH 2 BOOSTS"));
     held_boosts = 2;
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!reason[0]);
     wl->nodes[1].b = 6;
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "UNLOCK POLAR"));
     wl->nodes[1] = (AP_WinLogicNode){AP_WL_T_STATCAP, 2, -1, 2};
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
-    assert(!strcmp(reason, "NEEDS SPEED, ACCEL AND TURNING UPGRADES ON ONE DRIVEABLE RACER"));
-    wl->nodes[1].b = 0;
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
+    assert(!strcmp(reason, "CRASH NEEDS SPEED, ACCEL AND TURNING UPGRADES"));
     held_speed = 1;
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
+    assert(!strcmp(reason, "CRASH NEEDS ACCEL AND TURNING UPGRADES"));
+    wl->nodes[1].b = 0;
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "CRASH NEEDS ACCEL AND TURNING UPGRADES"));
     held_speed = 0;
     wl->nodes[1] = (AP_WinLogicNode){AP_WL_T_ITEMS_SUM, 1, 0, 1};
     wl->ids[0] = AP_WL_UNLOCK_ITEM[6];
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "UNLOCK POLAR"));
+    wl->ids[0] = 35010000L + AP_TIZI_MASK_ITEM_INDEX;
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
+    assert(!strcmp(reason, "NEEDS MASK"));
+    const int64_t letters[] = {35012600L, 35012601L, 35012602L};
+    wl->ids[0] = (long)letters[0]; wl->ids[1] = (long)letters[2];
+    wl->nodes[1] = (AP_WinLogicNode){AP_WL_T_ITEMS_DISTINCT, 2, 0, 2};
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, letters, reason, sizeof reason);
+    assert(!strcmp(reason, "0 OF 2 CTR LETTER ITEMS"));
 
     wl->nodes[2] = (AP_WinLogicNode){AP_WL_T_REQ, 1, 4, 0};
     wl->nodes[3] = (AP_WinLogicNode){AP_WL_T_FALSE};
@@ -522,13 +593,13 @@ static void logic_reason_tests(void) {
     wl->kids[1] = 2;
     wl->checks[0].rule = 4;
     held_trophies = 2;
-    AP_TrackerLogicReason(wl, &env, code + 1, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code + 1, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "ONE ROUTE: 2 OF 4 Trophies"));
     wl->nodes[4].tag = AP_WL_T_ALL;
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "2 OF 4 Trophies"));
     env.unreliable = 1;
-    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!reason[0]);
     held_trophies = held_boosts = 0;
     memset(wl, 0, sizeof *wl);
