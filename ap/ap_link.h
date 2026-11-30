@@ -5,10 +5,8 @@
 //
 // Carries out what the pure handoff (platform/native_link_handoff.h) decides:
 // claims requests from the per-install store, raises the "request waiting"
-// notice, draws the "Connect to <host>:<port>, slot <name>?" prompt on the
-// settled main menu, and on acceptance saves the connection and re-dials
-// through AP_Net_Reconnect. Nothing is written and no socket is touched for a request
-// that is declined, expires or matches the session already running.
+// notice and asks which Adventure save should use the invite. Confirmation
+// saves the binding and hands that row to the normal Adventure loader.
 
 #include <stdint.h>
 

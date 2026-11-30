@@ -3058,21 +3058,18 @@ extern "C" int AP_Solo_RoomDelete(const char *roomId)
 {
 	if (!roomId || !AP_SoloRoomIdValid(roomId))
 		return 0;
-	if (AP_SaveRoom_CountSolo(roomId) != 0 || (AP_Solo_SessionActive() && g_session.roomId == roomId))
+	if (SoloRootIsLink() || (AP_Solo_SessionActive() && g_session.roomId == roomId))
 		return 0;
-	std::error_code ec;
-	fs::path folder = fs::u8path(SoloPath(std::string("rooms/") + roomId));
-	if (!fs::is_directory(folder, ec))
+	if (!AP_SaveRoom_DeleteUnlinkedSolo(roomId))
 		return 0;
-	fs::remove_all(folder, ec);
-	Log(std::string("deleted solo room ") + roomId + (ec ? " (incomplete: " + ec.message() + ")" : ""));
+	Log(std::string("deleted solo room ") + roomId);
 	for (size_t i = 0; i < g_lists.rooms.size(); i++)
 		if (std::strcmp(g_lists.rooms[i].roomId, roomId) == 0)
 		{
 			g_lists.rooms.erase(g_lists.rooms.begin() + (long)i);
 			break;
 		}
-	return ec ? 0 : 1;
+	return 1;
 }
 
 extern "C" int AP_Solo_OptionCount(void) { return (int)g_options.size(); }
@@ -3370,6 +3367,9 @@ extern "C" void AP_Solo_BeforeReconnect(void)
 
 extern "C" void AP_Solo_Tick(void)
 {
+	static const std::string rooms = SoloPath("rooms");
+	static const bool configured = (AP_SaveRoom_SetSoloRoot(rooms.c_str()), true);
+	(void)configured;
 	ap_net_set_solo_session_query(AP_Solo_SessionOwnsConnection);
 #ifdef CTR_CUSTOM_PACKAGES
 	TickStorePublication();

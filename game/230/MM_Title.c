@@ -127,7 +127,7 @@ void MM_Title_MenuUpdate(void)
 	// adventure character selection
 	case 0:
 
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 		SelectProfile_OpenAdventureRows(1, -1);
 #else
 		MM_Title_KillThread();
@@ -145,7 +145,7 @@ void MM_Title_MenuUpdate(void)
 	// adventure save/load
 	case 1:
 
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 		SelectProfile_OpenAdventureRows(0, -1);
 #else
 		// Go to save/load
@@ -566,7 +566,7 @@ void MM_Title_Init(void)
 	    (gGT->level1->ptrSpawnType1->count > 2))
 	{
 		// freecam mode
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 		if (SelectProfile_ActiveRoomRow() >= 0) SelectProfile_LeaveRoom();
 #endif
 		gGT->cameraDC[0].cameraMode = 3;

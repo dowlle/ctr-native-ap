@@ -29,6 +29,7 @@ struct Card {
 };
 Card card;
 fs::path path;
+fs::path soloRooms;
 bool ready;
 int requested = -1;
 std::string previousBytes;
@@ -116,11 +117,17 @@ Json encode(const APSaveRoom &r) {
     } else throw std::runtime_error("Unknown save room type");
     return j;
 }
-bool writeCard(const Card &next) {
+bool latest() {
+    return existed == fs::exists(path) && (!existed || previousBytes == readBytes());
+}
+
+bool writeCard(const Card &next, const char *bindingRoom = nullptr) {
     auto lockPath = path;
     lockPath += ".lock";
     CardLock lock(lockPath);
-    if (!lock.valid() || existed != fs::exists(path) || (existed && previousBytes != readBytes()))
+    if (!lock.valid() || !latest())
+        return false;
+    if (bindingRoom && (soloRooms.empty() || !fs::is_directory(soloRooms / bindingRoom)))
         return false;
     Json slots = Json::array();
     for (const auto &r : next.slots) slots.push_back(encode(r));
@@ -217,7 +224,7 @@ int AP_SaveRoom_Write(int row, const APSaveRoom *room) {
     try {
         Card next=card;
         next.slots[row]=decode(encode(*room));
-        return writeCard(next);
+        return writeCard(next, room->kind == AP_SAVE_ROOM_SOLO ? room->roomId : nullptr);
     } catch (const std::exception &) { return 0; }
 }
 int AP_SaveRoom_BindSoloMany(const int *rows,const char *const *players,int count,const char *roomId) {
@@ -236,7 +243,7 @@ int AP_SaveRoom_BindSoloMany(const int *rows,const char *const *players,int coun
             r.kind = AP_SAVE_ROOM_SOLO;
             copyText(r.roomId,roomId);copyText(r.player,players[i]);
         }
-        return writeCard(next);
+        return writeCard(next, roomId);
     } catch(const std::exception &) { return 0; }
 }
 int AP_SaveRoom_BindSolo(int row,const char *roomId,const char *player) {
@@ -255,6 +262,28 @@ int AP_SaveRoom_CountSolo(const char *roomId) {
     int n=0;
     for (const auto &r:card.slots) if (r.kind==AP_SAVE_ROOM_SOLO && !std::strcmp(r.roomId,roomId)) n++;
     return n;
+}
+void AP_SaveRoom_SetSoloRoot(const char *directory) {
+    soloRooms = directory ? fs::u8path(directory) : fs::path{};
+}
+int AP_SaveRoom_DeleteUnlinkedSolo(const char *roomId) {
+    if (!ready || soloRooms.empty() || !roomId || !AP_SoloRoomIdValid(roomId)) return 0;
+    try {
+        auto lockPath = path;
+        lockPath += ".lock";
+        CardLock lock(lockPath);
+        if (!lock.valid() || !latest() || AP_SaveRoom_CountSolo(roomId) != 0) return 0;
+        const auto folder = soloRooms / roomId;
+        if (!fs::is_directory(fs::symlink_status(folder)) || fs::exists(folder / "session.lock")) return 0;
+        // Hide the room before removing files. A stale picker cannot bind a
+        // room after deletion, even if its card snapshot is still current.
+        auto removed = folder;
+        removed += ".deleting";
+        if (fs::exists(removed)) return 0;
+        fs::rename(folder, removed);
+        fs::remove_all(removed);
+        return 1;
+    } catch (const std::exception &) { return 0; }
 }
 void AP_SaveRoom_Describe(int row,char *out,int size) {
     if (!out || size<=0) return;

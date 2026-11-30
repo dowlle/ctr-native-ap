@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 // Run with a fresh temporary directory; the retail card remains untouched.
 int main()
@@ -14,6 +16,9 @@ int main()
     const std::filesystem::path directory = directoryName;
     const auto settings = directory / "BASCUS-94426-SLOTS.ap.json";
     const char *id = "0123456789abcdef";
+    const auto rooms = directory / "rooms";
+    std::filesystem::create_directories(rooms / id);
+    AP_SaveRoom_SetSoloRoot(rooms.c_str());
     assert(!std::filesystem::exists(settings));
     assert(AP_SaveRoom_Init(directoryName, "host:123", "Alice", "secret"));
     APSaveRoom room{};
@@ -40,11 +45,28 @@ int main()
     assert(!AP_SaveRoom_ShowAddress());
     room = {};
     assert(AP_SaveRoom_Write(1, &room) && AP_SaveRoom_CountSolo(id) == 1);
+    assert(!AP_SaveRoom_DeleteUnlinkedSolo(id));
     assert(AP_SaveRoom_RequestPlay(2));
     assert(AP_SaveRoom_TakePlayRequest() == 2 && AP_SaveRoom_TakePlayRequest() < 0);
     char fingerprint[17];
     AP_SaveRoom_Fingerprint("a", 1, fingerprint);
     assert(std::string(fingerprint) == "af63dc4c8601ec8c");
+    assert(AP_SaveRoom_Write(2, &room));
+
+    // Another game binds this seed between the delete prompt and acceptance.
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) _exit(AP_SaveRoom_BindSolo(3, id, "Three") ? 0 : 1);
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(!AP_SaveRoom_DeleteUnlinkedSolo(id) && std::filesystem::exists(rooms / id));
+    assert(AP_SaveRoom_Init(directoryName, "", "", "") && AP_SaveRoom_CountSolo(id) == 1);
+    assert(AP_SaveRoom_Write(3, &room));
+    std::ofstream(rooms / id / "session.lock") << "running";
+    assert(!AP_SaveRoom_DeleteUnlinkedSolo(id));
+    std::filesystem::remove(rooms / id / "session.lock");
+    assert(AP_SaveRoom_DeleteUnlinkedSolo(id) && !std::filesystem::exists(rooms / id));
+    assert(!AP_SaveRoom_BindSolo(3, id, "Three"));
 
     // Reject stale writes from this client even if the other writer's changed
     // file is valid; preserve corrupt and unsupported files for recovery.

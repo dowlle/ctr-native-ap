@@ -3,6 +3,8 @@
 #ifdef CTR_AP
 #include "../ap/ap_charswap.h"
 #include "../ap/ap_save_room.h"
+#include "../ap/ap_slot_room_logic.h"
+#include "../ap/ap_seedcfg.h"
 #include "../ap/ap_solo.h"
 #include "../ap/ap_net.h"
 #include "../ap/ap_hub_name_entry.h"
@@ -11,14 +13,16 @@
 enum RoomGate {
 	ROOM_GATE_IDLE, ROOM_GATE_NONE, ROOM_GATE_REPLACE, ROOM_GATE_CONNECTING,
 	ROOM_GATE_CHANGED, ROOM_GATE_FAILED, ROOM_GATE_STORAGE, ROOM_GATE_EDIT,
-	ROOM_GATE_DELETE, ROOM_GATE_REMOVE_SEED
+	ROOM_GATE_DELETE, ROOM_GATE_REMOVE_SEED, ROOM_GATE_COPY, ROOM_GATE_OVERWRITE_COPY
 };
 static enum RoomGate s_roomGate;
 static APSaveRoom s_pickedRoom;
 static int s_roomRow, s_newAdventure, s_boundRow = -1, s_activeRoomRow = -1;
 static int s_firstSaveRow = -1, s_pendingWriteRow = -1, s_pendingDelete, s_deleteFromLoad;
+static int s_detachedHubRow = -1, s_restoringHub;
 static APSaveRoom s_pendingBinding;
 static char s_roomSeed[256], s_roomFingerprint[17];
+static uint64_t s_waitForDataSince;
 
 int SelectProfile_ActiveRoomRow(void) { return s_activeRoomRow; }
 
@@ -59,6 +63,10 @@ static void SelectProfile_LeaveRoom(void)
 static void SelectProfile_OpenAdventureRows(int isNew, int row)
 {
 	s_newAdventure = isNew;
+	s_detachedHubRow = -1;
+	s_restoringHub = 0;
+	s_firstSaveRow = -1;
+	s_deleteFromLoad = 0;
 	s_boundRow = row;
 	s_roomGate = ROOM_GATE_IDLE;
 	sdata->ptrDesiredMenu = &data.menuFourAdvProfiles;
@@ -781,7 +789,7 @@ static void SelectProfile_SaveAdvProfile(int slot)
 	sdata->unk_8008d73C_relatedToRowHighlighted = slot;
 	SelectProfile_CopyGameProgressToCard();
 	memcard->advProgress[slot] = sdata->advProgress;
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 	if (sdata->memcardSlot == 0 && s_activeRoomRow >= 0)
 	{
 		s_pendingDelete = 0;
@@ -798,7 +806,7 @@ static void SelectProfile_SaveAdvProfile(int slot)
 	*SelectProfile_AllProfiles_ActionActive() = 1;
 }
 
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 /* RefreshCard calls this only for the actual native card write, before it
    reports the result to the menu. A failed card write leaves bindings alone. */
 void SelectProfile_RoomCardWritten(int ok)
@@ -841,8 +849,11 @@ static void SelectProfile_DeleteRoomRow(void)
 
 static void SelectProfile_BeginRoom(int row)
 {
+	if (*SelectProfile_AllProfiles_Mode() == 0x20 && s_activeRoomRow >= 0)
+		s_detachedHubRow = s_activeRoomRow;
 	s_roomRow = row;
 	s_roomSeed[0] = 0;
+	s_waitForDataSince = 0;
 	SelectProfile_LeaveRoom();
 	if (!AP_SaveRoom_Read(row, &s_pickedRoom))
 	{
@@ -864,10 +875,27 @@ static void SelectProfile_BeginRoom(int row)
 		}
 		break;
 	case AP_SAVE_ROOM_HOSTED:
+		if (!s_pickedRoom.server[0] || !s_pickedRoom.player[0])
+		{
+			s_roomGate = ROOM_GATE_FAILED;
+			return;
+		}
 		AP_Net_Reconnect(s_pickedRoom.server, s_pickedRoom.player, s_pickedRoom.password);
 		break;
 	}
 	s_roomGate = ROOM_GATE_CONNECTING;
+}
+
+void SelectProfile_ReconnectActive(int row)
+{
+	if (row < 0 || row != s_activeRoomRow) return;
+	s_newAdventure = 0;
+	s_boundRow = -1;
+	SelectProfile_ToggleMode(0x20);
+	data.menuFourAdvProfiles.rowSelected = row;
+	sdata->ptrDesiredMenu = &data.menuFourAdvProfiles;
+	s_restoringHub = 1;
+	SelectProfile_BeginRoom(row);
 }
 
 static void SelectProfile_ApplyRoom(struct RectMenu *menu)
@@ -886,8 +914,19 @@ static void SelectProfile_ApplyRoom(struct RectMenu *menu)
 	}
 	s_roomGate = ROOM_GATE_IDLE;
 	s_activeRoomRow = s_roomRow;
+	s_detachedHubRow = -1;
 	menu->rowSelected = s_roomRow;
 	sdata->unk_8008d73C_relatedToRowHighlighted = s_roomRow;
+	if (s_restoringHub)
+	{
+		// Return to the in-memory hub after cancelling a different row.
+		// Its unsaved progress was never replaced with either card profile.
+		s_restoringHub = 0;
+		*SelectProfile_AllProfiles_ActionActive() = 1;
+		*SelectProfile_AllProfiles_ExitToPrevious() = 1;
+		sdata->boolError = 1;
+		return;
+	}
 	if (s_newAdventure)
 	{
 		s_newAdventure = 0;
@@ -921,13 +960,18 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		if (s_roomGate == ROOM_GATE_CONNECTING || s_roomGate == ROOM_GATE_CHANGED ||
 		    s_roomGate == ROOM_GATE_FAILED) SelectProfile_LeaveRoom();
 		s_roomGate = ROOM_GATE_IDLE;
+		s_restoringHub = 0;
+		if (s_deleteFromLoad && s_pendingWriteRow < 0 && !*SelectProfile_AllProfiles_ActionActive())
+			s_deleteFromLoad = 0;
 		RECTMENU_ClearInput();
 		return 1;
 	}
 	switch (s_roomGate)
 	{
 	case ROOM_GATE_DELETE:
-		prompt = "Delete this Adventure save?";
+		snprintf(message, sizeof message, "Delete Slot %d (%.*s)?", s_roomRow + 1,
+			(int)sizeof sdata->advProgress.name, SelectProfile_MemcardProfile()->advProgress[s_roomRow].name);
+		prompt = message;
 		options = "Cross: Delete save   Circle: Keep";
 		if (confirm) SelectProfile_DeleteRoomRow();
 		break;
@@ -938,9 +982,29 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 			s_roomGate = AP_Solo_RoomDelete(s_pendingBinding.roomId) ? ROOM_GATE_IDLE : ROOM_GATE_STORAGE;
 		break;
 	case ROOM_GATE_REPLACE:
-		prompt = "Start a new Adventure in this occupied save?";
+		snprintf(message, sizeof message, "Start a new Adventure in Slot %d (%.*s)?", s_roomRow + 1,
+			(int)sizeof sdata->advProgress.name, SelectProfile_MemcardProfile()->advProgress[s_roomRow].name);
+		prompt = message;
 		options = "Cross: Continue   Circle: Back";
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
+		break;
+	case ROOM_GATE_COPY:
+	case ROOM_GATE_OVERWRITE_COPY:
+		snprintf(message, sizeof message, s_roomGate == ROOM_GATE_COPY ?
+			"Copy this save to Slot %d? It will use the same room." : "Replace the existing Adventure in Slot %d?", s_roomRow + 1);
+		prompt = message;
+		options = "Cross: Confirm   Circle: Back";
+		if (confirm)
+		{
+			if (s_roomGate == ROOM_GATE_COPY && SelectProfile_AdvProfileOccupied(s_roomRow))
+				s_roomGate = ROOM_GATE_OVERWRITE_COPY;
+			else
+			{
+				s_roomGate = ROOM_GATE_IDLE;
+				SelectProfile_SaveAdvProfile(s_roomRow);
+				*SelectProfile_AllProfiles_TimerSaveComplete() = 0x3c;
+			}
+		}
 		break;
 	case ROOM_GATE_EDIT:
 		SelectProfile_BeginRoom(s_roomRow);
@@ -956,18 +1020,25 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		else if (tap & BTN_SQUARE_one) SelectProfile_ApplyRoom(menu);
 		break;
 	case ROOM_GATE_CONNECTING:
-		prompt = "Connecting...";
-		if ((s_pickedRoom.kind == AP_SAVE_ROOM_SOLO && AP_Solo_SessionState() == AP_SOLO_SESSION_FAILED) ||
-		    ap_net_status() == AP_NET_STATUS_ERROR || ap_net_status() == AP_NET_STATUS_RETRY_STOPPED ||
-		    ap_net_status() == AP_NET_STATUS_UNREACHABLE) s_roomGate = ROOM_GATE_FAILED;
-		else if (ap_net_doors_ready() && ap_net_seed_name(s_roomSeed, sizeof s_roomSeed))
+	{
+		prompt = s_pickedRoom.kind == AP_SAVE_ROOM_SOLO ? "Starting your local seed..." : "Connecting...";
+		int status = ap_net_status(), racer;
+		if (status == AP_NET_STATUS_CONNECTED && !s_waitForDataSince) s_waitForDataSince = SDL_GetTicks();
+		int failed = status == AP_NET_STATUS_ERROR || status == AP_NET_STATUS_UNREACHABLE ||
+			status == AP_NET_STATUS_RETRY_STOPPED || (s_waitForDataSince && SDL_GetTicks() - s_waitForDataSince > 30000) ||
+			(s_pickedRoom.kind == AP_SAVE_ROOM_SOLO && AP_Solo_SessionState() == AP_SOLO_SESSION_FAILED);
+		int synchronized = ap_net_doors_ready() && (!ctr_cfg.character_phase_present || ap_net_character_known(&racer));
+		ap_net_seed_name(s_roomSeed, sizeof s_roomSeed);
+		switch (AP_SlotRoomSyncDecision(failed, synchronized, s_roomSeed, s_pickedRoom.seed,
+		        s_newAdventure, s_roomFingerprint, s_pickedRoom.fingerprint))
 		{
-			if ((s_pickedRoom.seed[0] && strcmp(s_pickedRoom.seed, s_roomSeed)) ||
-			    (!s_newAdventure && s_pickedRoom.fingerprint[0] && strcmp(s_pickedRoom.fingerprint, s_roomFingerprint)))
-				s_roomGate = ROOM_GATE_CHANGED;
-			else SelectProfile_ApplyRoom(menu);
+		case AP_SLOT_WAIT: break;
+		case AP_SLOT_FAILED: s_roomGate = ROOM_GATE_FAILED; break;
+		case AP_SLOT_CONFIRM: s_roomGate = ROOM_GATE_CHANGED; break;
+		case AP_SLOT_APPLY: SelectProfile_ApplyRoom(menu); break;
 		}
 		break;
+	}
 	case ROOM_GATE_CHANGED:
 		prompt = strcmp(s_pickedRoom.seed, s_roomSeed) && s_pickedRoom.seed[0]
 		             ? "The room seed changed. Use this save here?"
@@ -979,7 +1050,9 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		if (s_pickedRoom.kind == AP_SAVE_ROOM_SOLO)
 			snprintf(message, sizeof message, "%s", AP_Solo_SessionError());
 		else
-			snprintf(message, sizeof message, "Can't reach %s", AP_SaveRoom_ShowAddress() ? s_pickedRoom.server : "server");
+			snprintf(message, sizeof message, "Can't reach %s. %.96s", AP_SaveRoom_ShowAddress() ? s_pickedRoom.server : "server",
+				!s_pickedRoom.server[0] || !s_pickedRoom.player[0] ? "Server and player name are required." :
+				ap_net_status() == AP_NET_STATUS_ERROR ? ap_net_last_error() : "No answer.");
 		prompt = message[0] ? message : "Could not open this room.";
 		options = "Cross: Retry   Square: Edit   Circle: Back";
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
@@ -1198,7 +1271,7 @@ static void SelectProfile_DrawAdvRows(struct RectMenu *menu, int color)
 	{
 		int x = ((i & 1) * 0xea) + 0x1a, y = ((i >> 1) * 0x43) + 0x3c;
 		SelectProfile_DrawAdvProfile(&memcard->advProgress[i], x, y, i == menu->rowSelected, i, menu->drawStyle);
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 		if (sdata->memcardSlot == 0)
 		{
 			char label[256];
@@ -1311,6 +1384,12 @@ static void SelectProfile_HandleNoCardOrSpace(struct RectMenu *menu)
 
 	if (menu->rowSelected == -1)
 	{
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+		if (mode == 0x20 && s_detachedHubRow >= 0)
+		{
+			return;
+		}
+#endif
 		*SelectProfile_AllProfiles_ActionActive() = 1;
 		*SelectProfile_AllProfiles_ExitToPrevious() = 1;
 		sdata->boolError = 1;
@@ -1351,6 +1430,15 @@ static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 
 	if (menu->rowSelected == -1)
 	{
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+		if (mode == 0x20 && s_detachedHubRow >= 0)
+		{
+			menu->rowSelected = s_detachedHubRow;
+			s_restoringHub = 1;
+			SelectProfile_BeginRoom(s_detachedHubRow);
+			return 0;
+		}
+#endif
 		*SelectProfile_AllProfiles_ActionActive() = 1;
 		*SelectProfile_AllProfiles_ExitToPrevious() = 1;
 		sdata->boolError = 1;
@@ -1363,7 +1451,7 @@ static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 		return 0;
 	}
 
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 	if (sdata->memcardAction == 0 && (mode == 0x10 || mode == 0x20) && sdata->memcardSlot == 0 &&
 	    (sdata->mcScreenText == MC_SCREEN_NULL || sdata->mcScreenText == MC_SCREEN_ERROR_NODATA))
 	{
@@ -1409,6 +1497,14 @@ static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 				return 0;
 			}
 
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+			if (!sdata->memcardSlot && mode == 0x20 && s_activeRoomRow >= 0 && menu->rowSelected != s_activeRoomRow)
+			{
+				s_roomRow = menu->rowSelected;
+				s_roomGate = ROOM_GATE_COPY;
+				return 0;
+			}
+#endif
 			if (SelectProfile_AdvProfileOccupied(menu->rowSelected) && (menu->rowSelected != sdata->advProfileIndex))
 			{
 				data.menuOverwriteAdv.rowSelected = 1;
@@ -1447,7 +1543,7 @@ static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 	}
 	else if ((sdata->memcardAction == 2) && (mode != 0x30) && SelectProfile_AdvProfileOccupied(menu->rowSelected))
 	{
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 		if (!sdata->memcardSlot)
 		{
 			s_roomRow = menu->rowSelected;
@@ -1771,7 +1867,7 @@ void SelectProfile_AllProfiles_MenuProc(struct RectMenu *menu)
 	b32 handled = false;
 	b32 doSave = false;
 
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 	if (SelectProfile_RoomFrame(menu)) return;
 	if (s_deleteFromLoad && s_pendingWriteRow < 0 && sdata->mcScreenText == MC_SCREEN_NULL &&
 	    *SelectProfile_AllProfiles_ActionActive())

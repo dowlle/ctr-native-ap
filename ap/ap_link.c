@@ -19,6 +19,7 @@ static struct RectMenu *ap_link_menu; // the settled top-level main menu
 static int ap_link_menu_frame;        // sdata->frameCounter when last reported
 static int ap_link_prompting;         // the prompt was on screen last frame
 static int ap_link_poll_timer;
+static int ap_link_row, ap_link_confirm, ap_link_write_error;
 
 // A linked room that refused the (empty) password: say where to type it.
 static int ap_link_watch_password;
@@ -82,7 +83,7 @@ static int AP_LinkSessionLive(void)
 static void AP_LinkOffer(const NativeLinkRecord *record)
 {
 	switch (NativeLinkHandoff_Offer(&ap_link, record, NativeLinkHost_NowUnixMs(), AP_LinkNowMono(),
-	                                AP_LinkSessionLive()))
+	                                0))
 	{
 	case NATIVE_LINK_OFFER_EXPIRED:
 		AP_AppendLog("[AP LINK] room link expired before it could be offered\n");
@@ -94,9 +95,11 @@ static void AP_LinkOffer(const NativeLinkRecord *record)
 		AP_AppendLog("[AP LINK] room link repeated; already waiting\n");
 		break;
 	case NATIVE_LINK_OFFER_WAITING:
+		ap_link_confirm = 0;
 		AP_AppendLog("[AP LINK] room link waiting for the main menu\n");
 		break;
 	case NATIVE_LINK_OFFER_REPLACED:
+		ap_link_confirm = 0;
 		AP_AppendLog("[AP LINK] newer room link replaced the waiting one\n");
 		break;
 	}
@@ -147,10 +150,6 @@ void AP_LinkNoteDial(const char *uri, const char *slot)
 	}
 }
 
-static int ap_link_row;
-static int ap_link_confirm;
-static int ap_link_write_error;
-
 static void AP_LinkApply(const NativeLinkRecord *record)
 {
 	APSaveRoom previous, room = {0};
@@ -169,7 +168,12 @@ static void AP_LinkApply(const NativeLinkRecord *record)
 	snprintf(room.seed, sizeof room.seed, "%s", previous.seed);
 	snprintf(room.fingerprint, sizeof room.fingerprint, "%s", previous.fingerprint);
 	ap_link_write_error = !AP_SaveRoom_Write(ap_link_row, &room);
-	if (!ap_link_write_error) SelectProfile_OpenBound(ap_link_row);
+	if (!ap_link_write_error)
+	{
+		ap_link_watch_password = !room.password[0];
+		ap_link_password_hint = 0;
+		SelectProfile_OpenBound(ap_link_row);
+	}
 }
 
 void AP_LinkMainMenuSettled(struct RectMenu *menu)
@@ -294,7 +298,7 @@ int AP_LinkMenuFrame(void)
 	NativeLinkRecord shown;
 	const int wasPrompting = ap_link_prompting;
 	int tap;
-	if (ap_link_write_error)
+	if (ap_link_write_error && gGT && (gGT->gameMode1 & MAIN_MENU))
 	{
 		DecalFont_DrawLineOT("Could not save this room link. Press Back.", 0x100, 0x72, FONT_SMALL,
 			JUSTIFY_CENTER | ORANGE, gGT->backBuffer->otMem.uiOT);
