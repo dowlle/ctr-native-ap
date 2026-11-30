@@ -900,6 +900,15 @@ internal void NativeRenderer_ClearPresentationBars(void)
 
 void NativeRenderer_ResetDevice(void)
 {
+	// OpenGL presentation uses drawable pixels. The saved windowed rectangle
+	// is in SDL window coordinates and can still be the normal size when
+	// startup restores a maximized window.
+	int width, height;
+	if (SDL_GetWindowSizeInPixels(g_window, &width, &height) && width > 0 && height > 0)
+	{
+		g_windowWidth = width;
+		g_windowHeight = height;
+	}
 	NativeRenderer_UpdatePresentationViewport();
 	// A fullscreen toggle or resize can recreate the swap chain on some drivers.
 	// Resolve g_config.vsync again on the next Platform_BeginScene instead of
@@ -2014,10 +2023,12 @@ int NativeRenderer_DisplayRectToWindow(int x, int y, int w, int h, int *outX, in
 		return 0;
 	}
 
-	const int windowLeft = s_presentViewport.x + (left * s_presentViewport.w) / displayW;
-	const int windowTop = s_presentViewport.y + (top * s_presentViewport.h) / displayH;
-	const int windowRight = s_presentViewport.x + (right * s_presentViewport.w + displayW - 1) / displayW;
-	const int windowBottom = s_presentViewport.y + (bottom * s_presentViewport.h + displayH - 1) / displayH;
+	const float density = SDL_GetWindowPixelDensity(g_window);
+	const float scale = density > 0.0f ? 1.0f / density : 1.0f;
+	const int windowLeft = (int)SDL_floorf((s_presentViewport.x + ((float)left * s_presentViewport.w) / displayW) * scale);
+	const int windowTop = (int)SDL_floorf((s_presentViewport.y + ((float)top * s_presentViewport.h) / displayH) * scale);
+	const int windowRight = (int)SDL_ceilf((s_presentViewport.x + ((float)right * s_presentViewport.w) / displayW) * scale);
+	const int windowBottom = (int)SDL_ceilf((s_presentViewport.y + ((float)bottom * s_presentViewport.h) / displayH) * scale);
 
 	if (outX != NULL)
 	{
