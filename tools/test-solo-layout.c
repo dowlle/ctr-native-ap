@@ -449,6 +449,11 @@ int main(void)
 	snprintf(s_soloExtraNames[0], sizeof s_soloExtraNames[0], "Polar");
 	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 2; tap(BTN_CROSS);
 	CHECK(generatedPlayers == 2 && s_soloPage == SOLO_BUSY);
+	jobState = AP_SOLO_JOB_FAILED; tap(0);
+	CHECK(s_soloPage == SOLO_GENERATION_ERROR);
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_REVIEW && !strcmp(s_soloExtraNames[0], "Polar"));
+	jobState = AP_SOLO_JOB_IDLE;
 	s_soloCount = 1;
 	boundRow = -1;
 	s_soloRoom.playerCount = 2;

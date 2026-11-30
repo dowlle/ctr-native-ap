@@ -86,6 +86,7 @@ enum SoloPage
 	SOLO_REVIEW,
 	SOLO_BUSY,
 	SOLO_SESSION,
+	SOLO_GENERATION_ERROR,
 	SOLO_MESSAGE,
 };
 
@@ -1631,6 +1632,11 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 			s_soloFromOptions = 3;
 			return;
 		}
+		if (s_soloBusyJob == SOLO_JOB_GENERATE && s_soloCount > 1)
+		{
+			MM_Solo_Go(SOLO_GENERATION_ERROR);
+			return;
+		}
 		if (s_soloBusyJob == SOLO_JOB_GENERATE && s_soloFromTracks)
 		{
 			/* For example a picked track was removed: list the tracks again. */
@@ -1712,7 +1718,8 @@ static void MM_Solo_PageMessage(uint32_t *ot, struct GamepadBuffer *pad)
 	if ((pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 	{
 		OtherFX_Play(2, 1);
-		if (s_soloFromOptions == 2 && !AP_Solo_TracksViaOptions(s_soloStart.isPreset))
+		if (s_soloPage == SOLO_GENERATION_ERROR) MM_Solo_Go(SOLO_REVIEW);
+		else if (s_soloFromOptions == 2 && !AP_Solo_TracksViaOptions(s_soloStart.isPreset))
 			MM_Solo_Go(SOLO_NEW);
 		else if (s_soloFromOptions == 2)
 		{
@@ -1744,7 +1751,7 @@ static void MM_Solo_Back(void)
 	switch (s_soloPage)
 	{
 	case SOLO_HOME: s_soloPage = SOLO_OFF; break;
-	case SOLO_PLAYERS: MM_Solo_Go(SOLO_REVIEW); break;
+	case SOLO_GENERATION_ERROR: case SOLO_PLAYERS: MM_Solo_Go(SOLO_REVIEW); break;
 	case SOLO_ROSTER: case SOLO_BIND: case SOLO_DETAILS: case SOLO_NEW: case SOLO_SESSION: MM_Solo_Refresh(); break;
 	case SOLO_OPTIONS:
 		if (s_soloList >= 0)
@@ -1827,7 +1834,7 @@ static int MM_Solo_Frame(uint32_t *ot, struct GamepadBuffer *pad)
 	case SOLO_REVIEW: MM_Solo_PageReview(ot, pad); break;
 	case SOLO_BUSY: MM_Solo_PageBusy(ot, pad); break;
 	case SOLO_SESSION: MM_Solo_PageSession(ot, pad); break;
-	case SOLO_MESSAGE: MM_Solo_PageMessage(ot, pad); break;
+	case SOLO_GENERATION_ERROR: case SOLO_MESSAGE: MM_Solo_PageMessage(ot, pad); break;
 	default: break;
 	}
 	MM_Solo_Panel(ot);
