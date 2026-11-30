@@ -225,6 +225,7 @@ tools/test-saphi-catalogue.cpp
 tools/test-seed-content.c
 tools/test-save-camera-production.py
 tools/test-save-room-settings.c
+tools/test-save-room-panel.py
 tools/test-save-room.cpp
 tools/test-slot-room-gate.c
 tools/test-seed-content-download-production.py
