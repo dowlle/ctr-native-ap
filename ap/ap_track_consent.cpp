@@ -8,7 +8,8 @@
 //    "authors": [{"saphi_author_id": 1, "name": "Boxic",
 //                 "client_listing": {"status": "granted", "scope": "all_saphi_tracks",
 //                                    "on": "2026-11-12", "evidence": "..."}}],
-//    "tracks":  [{"track_key": "some-track", "client_listing": {"status": "declined", ...}}]}
+//    "tracks":  [{"track_key": "some-track", "saphi_track_id": 123,
+//                 "client_listing": {"status": "withdrawn", ...}}]}
 // status granted, declined or withdrawn; absent or any other value is
 // unknown. An author grant counts only with scope "all_saphi_tracks"; a scope
 // this client does not know is unknown, never allow. A track entry is more
@@ -28,6 +29,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifdef _WIN32
@@ -45,6 +47,7 @@ struct ApTrackConsentList
 	std::unordered_map<int, int> by_author_id;
 	std::unordered_map<std::string, int> by_name;
 	std::unordered_map<std::string, int> by_track;
+	std::unordered_set<int> refused_tracks_by_saphi_id;
 };
 
 namespace
@@ -53,7 +56,7 @@ constexpr int kMaxDepth = 16;
 constexpr size_t kMaxAuthors = 4096;
 constexpr size_t kMaxTracks = 20000;
 constexpr size_t kNameMax = 80;
-constexpr long long kAuthorIdMax = 100000000LL;
+constexpr long long kSaphiIdMax = 100000000LL;
 
 struct LearnedTrack
 {
@@ -356,7 +359,7 @@ bool ap_track_consent_parse(const std::vector<unsigned char> &bytes, std::shared
 		const nlohmann::json *id = member(author, "saphi_author_id");
 		std::string name;
 		if (!status) continue;
-		if (id && id->is_number_integer() && id->get<long long>() > 0 && id->get<long long>() <= kAuthorIdMax)
+		if (id && id->is_number_integer() && *id > 0 && *id <= kSaphiIdMax)
 		{
 			const int key = static_cast<int>(id->get<long long>());
 			auto it = list->by_author_id.find(key);
@@ -372,6 +375,10 @@ bool ap_track_consent_parse(const std::vector<unsigned char> &bytes, std::shared
 			const int status = listing_status(member(track, "client_listing"), false);
 			if (!status || !plain_text(member(track, "track_key"), 64, key) || !track_key_ok(key)) continue;
 			merge(list->by_track, key, status);
+			const nlohmann::json *id = member(track, "saphi_track_id");
+			if (status == kRefused && id && id->is_number_integer() &&
+			    *id > 0 && *id <= kSaphiIdMax)
+				list->refused_tracks_by_saphi_id.insert(id->get<int>());
 		}
 	out = std::move(list);
 	return true;
@@ -511,6 +518,10 @@ extern "C" int ap_track_permission(int saphi_track_id, int saphi_author_id, int 
 			if (saphi_permission == AP_TRACK_PERMISSION_UNKNOWN) saphi_permission = it->second.saphi_permission;
 		}
 	}
+	// A track refusal is enough when Browse or a download knows only its
+	// Saphi id, even before the separate track registry has loaded.
+	if (list && list->refused_tracks_by_saphi_id.count(saphi_track_id))
+		return AP_TRACK_PERMISSION_DENY;
 	// The key the caller knows (a seed's folder may differ from the registry
 	// key) and the registry key for the Saphi track id. When the registry
 	// knows the Saphi id, its key decides; a different caller key can only

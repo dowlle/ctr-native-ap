@@ -92,8 +92,9 @@ int ap_track_consent_saphi_author(int saphi_track_id);
 
 // The permission check. Any argument may be unknown (0, or NULL/""): the
 // author id and Saphi value are then taken from what the catalogue taught,
-// the track key from the registry by Saphi track id. Returns an
-// AP_TRACK_PERMISSION_* value.
+// the track key from the registry by Saphi track id. A track refusal that
+// includes a Saphi track id also applies without the registry index.
+// Returns an AP_TRACK_PERMISSION_* value.
 int ap_track_permission(int saphi_track_id, int saphi_author_id, int saphi_permission, const char *track_key);
 
 // The Saphi track id at the end of ".../tracks/<id>/downloads" or
