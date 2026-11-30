@@ -1,4 +1,5 @@
 #include <platform/native_menu.h>
+#include "ap_save_room.h"
 #ifdef CTR_CUSTOM_PACKAGES
 #include <platform/native_track_credit.h>
 #include <platform/native_assets.h>
@@ -75,6 +76,7 @@ enum SoloPage
 	SOLO_OFF = 0,
 	SOLO_HOME,
 	SOLO_DETAILS,
+	SOLO_BIND,
 	SOLO_NEW,
 	SOLO_OPTIONS,
 	SOLO_TRACKS,
@@ -117,6 +119,8 @@ static int s_soloEditing;
 static int s_soloEditJustEnded;  /* the frame an edit resolved: no navigation */
 static int s_soloPadPrev;
 static struct APSoloRoomInfo s_soloRoom;
+static char s_soloOpenAfterList[sizeof s_soloRoom.roomId];
+static int s_soloConfirmRow = -1;
 static struct APSoloStartInfo s_soloStart;
 static char s_soloName[AP_SOLO_TEXT];
 static char s_soloNameBackup[AP_SOLO_TEXT];
@@ -333,7 +337,10 @@ static void MM_Solo_Refresh(void)
 	if (AP_Solo_ListStart())
 		MM_Solo_Busy(SOLO_JOB_LIST);
 	else
+	{
+		s_soloOpenAfterList[0] = 0;
 		MM_Solo_Go(SOLO_HOME);
+	}
 }
 
 /* Back closes Play Solo's own pages before leaving the Connection page. */
@@ -395,10 +402,56 @@ static void MM_Solo_PollPick(void)
 		MM_Solo_Busy(s_soloPickKind);
 }
 
+static void MM_Solo_PlayBound(int row)
+{
+	if (AP_SaveRoom_RequestPlay(row))
+		MM_Solo_Go(SOLO_OFF);
+	else
+		MM_Solo_Message("Could not open that Adventure save.");
+}
+
 static void MM_Solo_StartSession(const char *roomId)
 {
-	AP_Solo_SessionStart(roomId);
-	MM_Solo_Go(SOLO_SESSION);
+	const int row = AP_SaveRoom_FindSolo(roomId, s_soloRoom.slot);
+	if (row >= 0)
+		MM_Solo_PlayBound(row);
+	else
+	{
+		s_soloConfirmRow = -1;
+		MM_Solo_Go(SOLO_BIND);
+	}
+}
+
+static void MM_Solo_PageBind(uint32_t *ot, struct GamepadBuffer *pad)
+{
+	int i;
+	char line[220], room[160];
+	MM_Solo_Navigate(pad, 4);
+	if (s_soloSel != s_soloConfirmRow) s_soloConfirmRow = -1;
+	if (pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE))
+	{
+		if (s_soloConfirmRow == s_soloSel)
+		{
+			if (!AP_SaveRoom_BindSolo(s_soloSel, s_soloRoom.roomId, s_soloRoom.slot))
+				MM_Solo_Message("Could not save that room connection.");
+			else
+				MM_Solo_PlayBound(s_soloSel);
+			return;
+		}
+		s_soloConfirmRow = s_soloSel;
+	}
+	MM_Solo_Title("Choose an Adventure save", ot);
+	for (i = 0; i < 4; i++)
+	{
+		AP_SaveRoom_Describe(i, room, sizeof room);
+		snprintf(line, sizeof line, "Slot %d: %s", i + 1, room);
+		DecalFont_DrawLineBox(line, SOLO_ROW_X, SOLO_LIST_Y + i * SOLO_ROW_H, SOLO_ROW_W, FONT_SMALL,
+		    WHITE, i == s_soloSel ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_SOLO, ot);
+	}
+	MM_Solo_Highlight(SOLO_LIST_Y + s_soloSel * SOLO_ROW_H, ot);
+	snprintf(line, sizeof line, s_soloConfirmRow >= 0 ? "Use this save for %.110s? Press again to confirm." : "Choose a save for %.110s.", s_soloRoom.slot);
+	MM_Solo_Help(line, WHITE, ot);
+	MM_Solo_Footer(NativeMenu_Labels("*: SELECT   ^: BACK"), ot);
 }
 
 /* ---- pages ---- */
@@ -1320,6 +1373,7 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 	}
 	if (state == AP_SOLO_JOB_FAILED)
 	{
+		if (s_soloBusyJob == SOLO_JOB_LIST) s_soloOpenAfterList[0] = 0;
 		const char *option = AP_Solo_JobErrorOption();
 		snprintf(s_soloMsg, sizeof s_soloMsg, "%s", AP_Solo_JobErrorText());
 		AP_Solo_JobClear();
@@ -1357,6 +1411,20 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 	switch (s_soloBusyJob)
 	{
 	case SOLO_JOB_LIST:
+		if (s_soloOpenAfterList[0])
+		{
+			int i;
+			for (i = 0; i < AP_Solo_RoomCount(); i++)
+			{
+				if (AP_Solo_RoomGet(i, &s_soloRoom) && !strcmp(s_soloOpenAfterList, s_soloRoom.roomId))
+				{
+					s_soloOpenAfterList[0] = 0;
+					MM_Solo_StartSession(s_soloRoom.roomId);
+					return;
+				}
+			}
+			s_soloOpenAfterList[0] = 0;
+		}
 		MM_Solo_Go(SOLO_HOME);
 		break;
 	case SOLO_JOB_DESCRIBE:
@@ -1374,9 +1442,8 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 		break;
 	case SOLO_JOB_GENERATE:
 	{
-		char room[24];
-		snprintf(room, sizeof room, "%s", AP_Solo_JobResultRoom());
-		MM_Solo_StartSession(room);
+		snprintf(s_soloOpenAfterList, sizeof s_soloOpenAfterList, "%s", AP_Solo_JobResultRoom());
+		MM_Solo_Refresh();
 		break;
 	}
 	case SOLO_JOB_IMPORT_YAML:
@@ -1443,7 +1510,7 @@ static void MM_Solo_Back(void)
 	switch (s_soloPage)
 	{
 	case SOLO_HOME: s_soloPage = SOLO_OFF; break;
-	case SOLO_DETAILS: case SOLO_NEW: case SOLO_SESSION: MM_Solo_Refresh(); break;
+	case SOLO_BIND: case SOLO_DETAILS: case SOLO_NEW: case SOLO_SESSION: MM_Solo_Refresh(); break;
 	case SOLO_OPTIONS:
 		if (s_soloList >= 0)
 		{
@@ -1514,6 +1581,7 @@ static int MM_Solo_Frame(uint32_t *ot, struct GamepadBuffer *pad)
 	switch (s_soloPage)
 	{
 	case SOLO_HOME: MM_Solo_PageHome(ot, pad); break;
+	case SOLO_BIND: MM_Solo_PageBind(ot, pad); break;
 	case SOLO_DETAILS: MM_Solo_PageDetails(ot, pad); break;
 	case SOLO_NEW: MM_Solo_PageNew(ot, pad); break;
 	case SOLO_OPTIONS: MM_Solo_PageOptions(ot, pad); break;

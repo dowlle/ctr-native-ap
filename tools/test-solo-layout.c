@@ -184,6 +184,11 @@ int AP_Solo_StartGet(int i, struct APSoloStartInfo *o)
 }
 const char *AP_Solo_InboxPath(void) { return inbox; }
 int AP_Solo_RoomDelete(const char *r) { (void)r; return 1; }
+static int boundRow = -1, playRow = -1;
+int AP_SaveRoom_FindSolo(const char *room, const char *player) { (void)room; (void)player; return boundRow; }
+int AP_SaveRoom_RequestPlay(int row) { playRow = row; return 1; }
+int AP_SaveRoom_BindSolo(int row, const char *room, const char *player) { (void)room; (void)player; boundRow = row; return 1; }
+void AP_SaveRoom_Describe(int row, char *out, int capacity) { (void)row; snprintf(out, capacity, "No room"); }
 int AP_Solo_OptionCount(void) { return OPTS; }
 int AP_Solo_OptionGet(int i, struct APSoloOptionInfo *o)
 {
@@ -373,6 +378,19 @@ int main(void)
 
 	s_soloRoom.checksDone = 0;
 	AP_Solo_RoomGet(1, &s_soloRoom);
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_BIND && playRow == -1);
+	frame(0, "bind saves");
+	frame(BTN_CROSS, "confirm save");
+	CHECK(boundRow == -1);
+	frame(BTN_DOWN, "change save");
+	frame(BTN_CROSS, "confirm other save");
+	CHECK(boundRow == -1);
+	tap(BTN_CROSS);
+	CHECK(boundRow == 1 && playRow == 1 && s_soloPage == SOLO_OFF);
+	playRow = -1;
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(playRow == 1);
 	MM_Solo_Go(SOLO_DETAILS);
 	frame(0, "details");
 	MM_Solo_Go(SOLO_NEW);

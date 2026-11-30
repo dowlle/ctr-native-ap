@@ -46,7 +46,7 @@ struct Child {
         childArgs = a; return true;
     }
 };
-static struct { std::string roomId; Child child; int state, phaseStart; } g_session;
+static struct { std::string roomId, player; Child child; int state, phaseStart; } g_session;
 #define AP_SOLO_GETPID() 123
 static int SDL_GetTicks() { return 42; }
 static std::string SoloPath(const std::string& s) { return s; }

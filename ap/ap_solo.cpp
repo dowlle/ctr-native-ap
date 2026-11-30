@@ -5,6 +5,7 @@
 // AP_Solo_Shutdown at quit. A child is only ever ended through its own
 // SDL_Process handle, never by name or PID lookup.
 #include "ap_solo.h"
+#include "ap_save_room.h"
 #include "ap_solo_logic.hpp"
 #include "ap_solo_track_visibility.hpp"
 #include "ap_net.h"
@@ -3035,7 +3036,7 @@ extern "C" int AP_Solo_RoomDelete(const char *roomId)
 {
 	if (!roomId || !AP_SoloRoomIdValid(roomId))
 		return 0;
-	if (AP_Solo_SessionActive() && g_session.roomId == roomId)
+	if (AP_SaveRoom_CountSolo(roomId) != 0 || (AP_Solo_SessionActive() && g_session.roomId == roomId))
 		return 0;
 	std::error_code ec;
 	fs::path folder = fs::u8path(SoloPath(std::string("rooms/") + roomId));
