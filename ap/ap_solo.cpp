@@ -398,42 +398,47 @@ struct Lists
 std::vector<APSoloOption> g_options;
 std::vector<APSoloTrackInfo> g_tracks; // the custom-track step (decision 32)
 std::map<std::string, int> g_trackStarts; // original YAML picks, before edits
-std::string g_optionOverridesFile;
+std::string g_optionOverridesFile, g_playersFile;
 
 void ClearOptionOverrides()
 {
-	if (!g_optionOverridesFile.empty())
+	for (auto *file : {&g_optionOverridesFile, &g_playersFile})
 	{
+		if (file->empty()) continue;
 		std::error_code ec;
-		fs::remove(fs::u8path(g_optionOverridesFile), ec);
-		g_optionOverridesFile.clear();
+		fs::remove(fs::u8path(*file), ec);
+		file->clear();
 	}
 }
 
-bool AddOptionOverrides(const std::vector<std::string> &sets, std::vector<std::string> &args)
+bool AddJobFile(const std::string &data, const char *prefix, const char *option, std::string &ownedPath,
+                std::vector<std::string> &args)
 {
-	const std::string data = nlohmann::json(sets).dump();
-	if (data.size() <= 4096)
-	{
-		for (const auto &set : sets) { args.push_back("--set"); args.push_back(set); }
-		return true;
-	}
 	if (SoloRootIsLink()) return false;
 	static unsigned serial = 0;
 	for (int tries = 0; tries < 16; ++tries)
 	{
-		const std::string path = SoloPath("options-" + std::to_string(AP_SOLO_GETPID()) + "-" + std::to_string(++serial) + ".json");
+		const std::string path = SoloPath(std::string(prefix) + "-" + std::to_string(AP_SOLO_GETPID()) + "-" + std::to_string(++serial) + ".json");
 		const int wrote = WriteNewFile(fs::u8path(path), data);
 		if (!wrote) continue; // never replace someone else's file
-		g_optionOverridesFile = path;
+		ownedPath = path;
 		if (wrote != 1) { ClearOptionOverrides(); return false; }
-		args.push_back("--set-file"); args.push_back(path);
+		args.push_back(option); args.push_back(path);
 		return true;
 	}
 	return false;
 }
 
 // The folder the client loads custom tracks from (assets/tracks/<key>/original).
+bool AddOptionOverrides(const std::vector<std::string> &sets, std::vector<std::string> &args)
+{
+	const std::string data = nlohmann::json(sets).dump();
+	if (data.size() > 4096)
+		return AddJobFile(data, "options", "--set-file", g_optionOverridesFile, args);
+	for (const auto &set : sets) { args.push_back("--set"); args.push_back(set); }
+	return true;
+}
+
 std::string AssetsDir()
 {
 	const char *assets = NativeAssets_GetAssetDir();
@@ -458,6 +463,7 @@ struct Session
 	uint64_t retryAt = 0;      // a respawn waiting for an old server to exit
 	std::string pendingRoom;   // the next room, once this session has stopped
 	std::string pendingPlayer;
+	std::map<int, std::string> players;
 	bool reconnecting = false; // our own AP_Net_Reconnect call
 } g_session;
 
@@ -704,6 +710,26 @@ void ParseTracks(const nlohmann::json &r)
 	g_tracks = next;
 }
 
+static int ReadRoomPlayers(const nlohmann::json &slots, APSoloPlayer *players)
+{
+	if (!slots.is_array() || slots.empty() || slots.size() > AP_SOLO_MAX_PLAYERS) return 0;
+	int count = 0;
+	for (const auto &slot : slots)
+	{
+		auto &player = players[count];
+		if (!slot.is_object() || !CopyText(player.name, sizeof player.name, AP_SoloJsonString(slot, "name")) || !player.name[0]) return 0;
+		player.id = AP_SoloJsonInt(slot, "slot_id", 0);
+		if (player.id <= 0) return 0;
+		for (int i = 0; i < count; i++)
+			if (player.id == players[i].id || !std::strcmp(player.name, players[i].name)) return 0;
+		player.checksTotal = AP_SoloJsonInt(slot, "locations_total", 0);
+		player.checksDone = AP_SoloJsonInt(slot, "checks_done", -1);
+		player.goal = slot.contains("goal") && slot["goal"] == true;
+		count++;
+	}
+	return count;
+}
+
 void ParseList(const nlohmann::json &r)
 {
 	g_lists = Lists();
@@ -729,6 +755,12 @@ void ParseList(const nlohmann::json &r)
 			info.checksDone = room.contains("checks_done") && room["checks_done"].is_number_integer()
 			                      ? room["checks_done"].get<int>() : -1;
 			info.checksTotal = AP_SoloJsonInt(room, "locations_total", 0);
+			info.done = room.contains("done") && room["done"] == true;
+			if (room.contains("slots"))
+			{
+				info.playerCount = ReadRoomPlayers(room["slots"], info.players);
+				if (!info.playerCount) continue;
+			}
 			const std::string rv = AP_SoloJsonString(room, "room_world_version");
 			const std::string wv = AP_SoloJsonString(room, "world_version");
 			CopyText(info.worldVersion, sizeof info.worldVersion, rv.empty() ? wv : rv);
@@ -932,6 +964,23 @@ void TickSession()
 			std::snprintf(uri, sizeof uri, "ws://127.0.0.1:%d", ev.port);
 			const int players = AP_SoloJsonInt(ev.body, "player_count", 1);
 			const int slot = AP_SoloJsonInt(ev.body, "slot_id", 1);
+			if (players > 1)
+			{
+				APSoloPlayer roster[AP_SOLO_MAX_PLAYERS]{};
+				const auto entries = ev.body.find("slots");
+				if (entries == ev.body.end() || ReadRoomPlayers(*entries, roster) != players)
+				{
+					SessionFail("The solo runtime returned an incomplete player list.");
+					return;
+				}
+				for (int i = 0; i < players; i++) s.players.emplace(roster[i].id, roster[i].name);
+				auto found = s.players.find(slot);
+				if (found == s.players.end() || found->second != ev.slot)
+				{
+					SessionFail("The solo runtime returned a different player number.");
+					return;
+				}
+			}
 			if (players < 1 || players > 4 || slot < 1 || (players > 1 && !ev.body.contains("slot_id")))
 			{
 				SessionFail("The solo runtime returned invalid player information.");
@@ -1138,24 +1187,8 @@ extern "C" const char *AP_Solo_JobResultYaml(void)
 	return path.c_str();
 }
 
-extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+static int GenerateSeed(std::vector<std::string> args, int useOptions, bool shareTracks)
 {
-	if (!yamlPath || !*yamlPath || g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() ||
-	    StorePublicationBusy())
-		return 0;
-	std::vector<std::string> args = {"generate", "--yaml", yamlPath, "--assets", AssetsDir()};
-	if (slotName && *slotName)
-	{
-		args.push_back("--name");
-		args.push_back(slotName);
-	}
-	if (presetId && *presetId)
-	{
-		args.push_back("--preset");
-		args.push_back(presetId);
-		// A YAML this client builds from a preset says which versions made it.
-		args.push_back("--stamp-requires");
-	}
 	if (useOptions)
 	{
 		if (!AddOptionOverrides(AP_SoloSetArgs(g_options), args))
@@ -1175,7 +1208,7 @@ extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName,
 			picks.emplace_back(t.id, t.pick);
 			tracksChanged = tracksChanged || t.pick != g_trackStarts[t.id];
 		}
-	if (tracksChanged)
+	if (tracksChanged || shareTracks)
 		for (const std::string &arg : AP_SoloTrackArgs(picks))
 			args.push_back(arg);
 	const bool started = JobStart(JOB_GENERATE, args, kGenerateLimitMs);
@@ -1183,8 +1216,49 @@ extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName,
 	return started ? 1 : 0;
 }
 
-extern "C" int AP_Solo_JobState(void) { return g_job.state; }
+extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+{
+	if (!yamlPath || !*yamlPath || g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || StorePublicationBusy())
+		return 0;
+	std::vector<std::string> args = {"generate", "--yaml", yamlPath, "--assets", AssetsDir()};
+	if (slotName && *slotName) { args.push_back("--name"); args.push_back(slotName); }
+	if (presetId && *presetId)
+	{
+		args.push_back("--preset");
+		args.push_back(presetId);
+		args.push_back("--stamp-requires");
+	}
+	return GenerateSeed(std::move(args), useOptions, false);
+}
+
+extern "C" int AP_Solo_GeneratePlayers(const char *const *yamls, const char *const *names, int count, int useOptions)
+{
+	if (g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || StorePublicationBusy()) return 0;
+	if (!yamls || !names || count < 2 || count > AP_SOLO_MAX_PLAYERS) return 0;
+	auto players = nlohmann::json::array();
+	std::set<std::string> used;
+	for (int i = 0; i < count; ++i)
+	{
+		if (!names[i] || !*names[i] || !yamls[i] || !*yamls[i] || !used.insert(names[i]).second)
+		{
+			JobFail("player", "Enter a different name and choose a YAML for every player.", "");
+			return 1;
+		}
+		std::error_code ec;
+		const auto path = fs::absolute(fs::u8path(yamls[i]), ec);
+		if (ec) { JobFail("yaml", "Could not open the selected YAML.", ""); return 1; }
+		players.push_back({{"name", names[i]}, {"yaml", path.u8string()}});
+	}
+	std::vector<std::string> args = {"generate", "--assets", AssetsDir()};
+	if (!AddJobFile(players.dump(), "players", "--players-file", g_playersFile, args))
+	{
+		JobFail("player", "Could not save the player settings. Check free space and folder permissions.", "");
+		return 1;
+	}
+	return GenerateSeed(std::move(args), useOptions, true);
+}
 extern "C" const char *AP_Solo_JobPhase(void) { return g_job.phase.c_str(); }
+extern "C" int AP_Solo_JobState(void) { return g_job.state; }
 extern "C" const char *AP_Solo_JobErrorText(void) { return g_job.errorText.c_str(); }
 extern "C" const char *AP_Solo_JobErrorOption(void) { return g_job.errorOption.c_str(); }
 extern "C" const char *AP_Solo_JobResultRoom(void) { return g_job.resultRoom.c_str(); }
@@ -2963,6 +3037,18 @@ extern "C" int AP_Solo_TrackKeepLaps(int index)
 
 extern "C" int AP_Solo_RoomCount(void) { return (int)g_lists.rooms.size(); }
 
+extern "C" int AP_Solo_CachedRoomLabel(const char *roomId, char *out, int capacity)
+{
+	if (!roomId || !out || capacity <= 0) return 0;
+	for (const auto &room : g_lists.rooms)
+		if (!std::strcmp(roomId, room.roomId))
+		{
+			std::snprintf(out, capacity, "%s%s", room.seedName, room.done ? ", done" : "");
+			return 1;
+		}
+	return 0;
+}
+
 extern "C" int AP_Solo_RoomGet(int index, struct APSoloRoomInfo *out)
 {
 	if (index < 0 || index >= (int)g_lists.rooms.size() || !out)
@@ -3311,6 +3397,13 @@ extern "C" int AP_Solo_SessionStartPlayer(const char *roomId, const char *player
 extern "C" int AP_Solo_SessionState(void) { return g_session.state; }
 extern "C" const char *AP_Solo_SessionError(void) { return g_session.error.c_str(); }
 extern "C" const char *AP_Solo_SessionRoom(void) { return g_session.roomId.c_str(); }
+
+extern "C" int AP_Solo_RecipientSave(int playerId)
+{
+	if (g_session.state != AP_SOLO_SESSION_LIVE || g_session.players.size() < 2) return -1;
+	auto found = g_session.players.find(playerId);
+	return found == g_session.players.end() ? -1 : AP_SaveRoom_FindSolo(g_session.roomId.c_str(), found->second.c_str());
+}
 
 extern "C" int AP_Solo_SessionActive(void)
 {

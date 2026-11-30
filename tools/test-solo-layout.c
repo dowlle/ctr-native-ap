@@ -19,6 +19,7 @@
 #include <common.h>
 #include <platform/native_input.h>
 #include "ap_solo.h"
+#include "../ap/ap_save_room.h"
 struct sData sdata_static;
 struct Data data;
 NativeConfig g_config;
@@ -153,6 +154,14 @@ int AP_Solo_TracksStart(const char *y) { (void)y; return 0; }
 int AP_Solo_SaveRoomYamlStart(const char *name) { (void)name; return 0; }
 const char *AP_Solo_JobResultYaml(void) { return ""; }
 int AP_Solo_GenerateStart(const char *a, const char *b, const char *c, int d) { (void)a; (void)c; (void)d; snprintf(generatedName, sizeof generatedName, "%s", b); return 0; }
+static int generatedPlayers, assignedRows[4], assignments;
+int AP_Solo_GeneratePlayers(const char *const *yamls, const char *const *names, int count, int options)
+{
+	(void)options;
+	CHECK(!strcmp(names[0], "RenamedPlayer") && !strcmp(names[1], "Polar"));
+	CHECK(!strcmp(yamls[0], "source2") && !strcmp(yamls[1], "source0"));
+	generatedPlayers = count; return 1;
+}
 int AP_Solo_JobState(void) { return jobState; }
 const char *AP_Solo_JobPhase(void) { return "Filling the multiworld with items, this takes a few seconds"; }
 const char *AP_Solo_JobErrorText(void) { return ""; }
@@ -179,12 +188,20 @@ int AP_Solo_StartGet(int i, struct APSoloStartInfo *o)
 	memset(o, 0, sizeof *o);
 	snprintf(o->label, sizeof o->label, "%s", i == 0 ? "Full Adventure" : i == 1 ? "Standard" : "my-imported-yaml-with-a-long-name.yaml");
 	o->isPreset = i < 2;
+	snprintf(o->path, sizeof o->path, "source%d", i);
 	if (!o->isPreset) snprintf(o->name, sizeof o->name, "ImportedPlayer");
 	return 1;
 }
 const char *AP_Solo_InboxPath(void) { return inbox; }
 int AP_Solo_RoomDelete(const char *r) { (void)r; return 1; }
 static int boundRow = -1, playRow = -1;
+int AP_SaveRoom_Read(int row, APSaveRoom *room) { (void)row; memset(room, 0, sizeof *room); return 1; }
+int AP_SaveRoom_BindSoloMany(const int *rows, const char *const *players, int count, const char *roomId)
+{
+	(void)roomId;
+	CHECK(count == 2 && !strcmp(players[0], "Coco") && !strcmp(players[1], "Polar"));
+	memcpy(assignedRows, rows, count * sizeof(int)); assignments++; return 1;
+}
 int AP_SaveRoom_FindSolo(const char *room, const char *player) { (void)room; (void)player; return boundRow; }
 int AP_SaveRoom_RequestPlay(int row) { playRow = row; return 1; }
 int AP_SaveRoom_BindSolo(int row, const char *room, const char *player) { (void)room; (void)player; boundRow = row; return 1; }
@@ -420,6 +437,45 @@ int main(void)
 	snprintf(s_soloName, sizeof s_soloName, "RenamedPlayer");
 	tap(BTN_CROSS);
 	CHECK(strcmp(generatedName, "RenamedPlayer") == 0);
+	s_soloSel = 3;
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_PLAYERS);
+	frame(BTN_RIGHT, "add player");
+	CHECK(s_soloCount == 2 && s_soloSources[1] == s_soloSources[0]);
+	s_soloSel = 2;
+	frame(BTN_RIGHT, "second yaml");
+	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 2; tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_PLAYERS && s_soloSel == 2 && generatedPlayers == 0);
+	snprintf(s_soloExtraNames[0], sizeof s_soloExtraNames[0], "Polar");
+	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 2; tap(BTN_CROSS);
+	CHECK(generatedPlayers == 2 && s_soloPage == SOLO_BUSY);
+	s_soloCount = 1;
+	boundRow = -1;
+	s_soloRoom.playerCount = 2;
+	strcpy(s_soloRoom.players[0].name, "Coco"); strcpy(s_soloRoom.players[1].name, "Polar");
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	frame(BTN_CROSS, "assign first");
+	tap(BTN_CROSS);
+	CHECK(!assignments && s_soloBindPlayer == 1);
+	frame(BTN_CROSS, "reject reused save");
+	CHECK(!assignments && s_soloConfirmRow == -1);
+	frame(BTN_DOWN, "different save"); frame(BTN_CROSS, "assign second"); tap(BTN_CROSS);
+	CHECK(assignments == 1 && assignedRows[0] == 0 && assignedRows[1] == 1 && s_soloPage == SOLO_ROSTER);
+	s_soloSel = 1; tap(BTN_CROSS);
+	CHECK(playRow == 1 && s_soloPage == SOLO_OFF);
+	playRow = -1;
+	MM_Solo_OpenForSave(3); MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_ROSTER && !s_soloBindAll);
+	s_soloRows[0] = 2;
+	s_soloSel = 0; tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_ROSTER && playRow == -1);
+	s_soloSel = 1; tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_BIND);
+	frame(BTN_UP, "keep requested settings save"); CHECK(s_soloSel == 3);
+	frame(BTN_CROSS, "confirm selected settings save"); tap(BTN_CROSS);
+	CHECK(boundRow == 3 && playRow == -1 && s_soloPage == SOLO_OFF);
+	MM_Solo_Open();
+	s_soloRoom.playerCount = 0;
 	MM_Solo_Go(SOLO_NEW);
 
 	/* Options, first level: the groups and Continue. */
