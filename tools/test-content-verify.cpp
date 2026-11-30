@@ -381,9 +381,9 @@ static void sanity_versions() {
         expect(admit(supported, versioned_ids), "supported sanity rules version admitted");
     }
     for (const J &version : {J(0), J(8), J(true), J("1")}) {
-        J bad = legacy;
+        J bad = versioned;
         bad["content_plan"]["sanity"]["rules_version"] = version;
-        expect(!admit(bad, ids), "unsupported or noninteger sanity rules version refused");
+        expect(!admit(bad, versioned_ids), "unsupported or noninteger sanity rules version refused");
     }
 }
 
@@ -446,6 +446,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && std::string(argv[1]) == "--probe") probe(argv[2]);
     else { fixtures(); chain(); checked_is_not_reached(); first_race_won(); shop_key_budgets(); one_race_pad();
            probe("tools/fixtures/content-plan/sanity-verify.jsonl");
+           probe("tools/fixtures/content-plan/hot-air-skyway-crates.jsonl");
            probe("tools/fixtures/content-plan/oxide-pickups.jsonl");
            probe("tools/fixtures/content-plan/mask-verifier.jsonl");
            probe("tools/fixtures/content-plan/final-only-venue.jsonl"); sanity_versions(); markerless_finish_rules(); }
