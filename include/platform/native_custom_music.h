@@ -34,7 +34,6 @@ extern "C" {
 // SPU transfer ceiling the engine checks in Bank_AssignSpuAddrs (bytes). This
 // code exists only in the authoring build, which has the 1 MiB SPU memory.
 #include <platform/native_spu_memory.h>
-#include <namespace_Level.h>
 #define CTR_SCA_SPU_LIMIT CTR_SPU_WIDE_CEILING
 
 // The retail race level whose music a custom track without its own verified
@@ -56,7 +55,7 @@ static inline int CustomMusic_FallbackPick(uint64_t seed, const char *key)
 	int i;
 	if (key && !strncmp(key, cocoParkKey, sizeof cocoParkKey - 1) &&
 	    (key[sizeof cocoParkKey - 1] == '\0' || key[sizeof cocoParkKey - 1] == '/'))
-		return COCO_PARK;
+		return 14; // COCO_PARK in enum LevelID. This header also builds without engine types.
 	for (i = 0; i < 8; i++)
 	{
 		h ^= (unsigned char)(seed >> (8 * i));
