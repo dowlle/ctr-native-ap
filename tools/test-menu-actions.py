@@ -40,16 +40,30 @@ shop = r'''
 #include "ap/ap_wumpa_shop_menu.h"
 #include "ap/ap_trap_display_logic.h"
 #define AP_WSHOP_VISIBLE 9
-static struct { int open, buying, hub, cursor, top, msgFrames, hintsPending; char msg[48]; } ap_wshop;
+static struct {
+    int open, buying, hub, cursor, top, msgFrames, hintsPending;
+    unsigned int hintsRevision;
+    int hinted[5];
+    char msg[48];
+} ap_wshop;
 static struct { int slots, hints; } ctr_wumpa_shop = {3, 1};
 static struct { int shop_trap_items; } ctr_cfg;
 static struct MenuRow ap_wshop_green_rows[] = AP_WSHOP_GREEN_ROWS_INIT;
 static int buys, hints, hint_submitted = 1, connected = 1, scouts_ready;
+static unsigned int seed_revision = 1;
 int AP_WumpaShopRowShown(void) { return 1; }
 int AP_WumpaShopHubOfLevel(int level) { return 0; }
 int ap_net_is_connected(void) { return connected; }
 int ap_net_scouts_ready(void) { return scouts_ready; }
-int AP_WShopHint(int hub) { assert(hub == 0); hints++; return hint_submitted; }
+unsigned int ctr_cfg_parse_revision(void) { return seed_revision; }
+int AP_WShopHint(int hub)
+{
+    assert(hub == 0);
+    if (ap_wshop.hinted[hub]) return 1;
+    hints++;
+    ap_wshop.hinted[hub] = hint_submitted;
+    return hint_submitted;
+}
 int ap_net_wumpa_pending(void) { return 1; }
 int ap_net_wumpa_bought(int slot) { return 0; }
 void AP_WShopSay(const char *s) {}
@@ -98,11 +112,29 @@ static void shop_tests(void) {
     assert(AP_WumpaShopMenuFrame() && hints == 2 && !ap_wshop.hintsPending);
     assert(AP_WumpaShopMenuFrame() && hints == 2);
 
+    // The local send succeeded, but was lost before the server saw it.
+    // Reconnect to the same room while the shop remains open.
+    seed_revision++;
+    scouts_ready = 0;
+    assert(AP_WumpaShopMenuFrame() && hints == 2 && ap_wshop.hintsPending);
+    scouts_ready = 1;
+    assert(AP_WumpaShopMenuFrame() && hints == 3 && !ap_wshop.hintsPending);
+    assert(AP_WumpaShopMenuFrame() && hints == 3);
+
+    // Reconnect while the shop is closed, then reopen the same hub.
+    AP_WShopClose();
+    seed_revision++;
+    assert(AP_WumpaShopGreenMenuRow(&data.menuGreenLoadSave, AP_WSHOP_GREEN_SHOP) == AP_WSHOP_GREEN_HANDLED);
+    assert(AP_WumpaShopMenuFrame() && hints == 4 && !ap_wshop.hintsPending);
+
     ctr_cfg.shop_trap_items = AP_SHOP_TRAPS_OFF;
+    ap_wshop.hinted[0] = 0;
+    seed_revision++;
     scouts_ready = 0;
     assert(AP_WumpaShopGreenMenuRow(&data.menuGreenLoadSave, AP_WSHOP_GREEN_SHOP) == AP_WSHOP_GREEN_HANDLED);
-    assert(hints == 3 && !ap_wshop.hintsPending);
-    assert(AP_WumpaShopMenuFrame() && hints == 3);
+    assert(hints == 5 && !ap_wshop.hintsPending);
+    seed_revision++;
+    assert(AP_WumpaShopMenuFrame() && hints == 5);
 }
 '''
 

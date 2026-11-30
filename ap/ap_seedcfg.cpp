@@ -88,7 +88,7 @@ static const char *const s_box_track_names[CTR_CFG_BOX_TRACK_COUNT] = {
 	"SLIDE_COLISEUM", "TURBO_TRACK"
 };
 
-extern "C" unsigned int ctr_cfg_box_placement_revision(void)
+extern "C" unsigned int ctr_cfg_parse_revision(void)
 {
 	return s_seedcfg_parse_revision;
 }

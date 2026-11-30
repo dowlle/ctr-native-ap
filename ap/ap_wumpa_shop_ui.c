@@ -40,6 +40,7 @@ static struct
 	char msg[48];
 	long long buying;     // code of the purchase in flight, -1 none
 	int hintsPending;
+	unsigned int hintsRevision;
 	int hinted[AP_WUMPA_SHOP_HUBS];
 	char hintedSeed[108]; // the room, seed and slot the hinted flags belong to
 } ap_wshop = {.buying = -1};
@@ -421,6 +422,18 @@ int AP_WumpaShopMenuFrame(void)
 
 	// Wait for the complete scout response so opening early cannot leak a trap
 	// hint or require a second visit to hint the other shelves.
+	if (ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF)
+	{
+		unsigned int revision = ctr_cfg_parse_revision();
+		if (ap_wshop.hintsRevision != revision)
+		{
+			// A packet queued on the previous connection may have been lost.
+			// The server only announces new hints for create_as_hint=2.
+			ap_wshop.hintsRevision = revision;
+			memset(ap_wshop.hinted, 0, sizeof ap_wshop.hinted);
+			ap_wshop.hintsPending = ctr_wumpa_shop.hints;
+		}
+	}
 	if (ap_wshop.hintsPending && ap_net_is_connected() && ap_net_scouts_ready())
 		ap_wshop.hintsPending = !AP_WShopHint(ap_wshop.hub);
 
