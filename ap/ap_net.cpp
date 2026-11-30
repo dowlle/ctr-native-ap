@@ -2372,13 +2372,15 @@ extern "C" int ap_net_wumpa_buy(long long code, int price, int unlock)
 	return r;
 }
 // Hint the given shop codes to their owners (LocationScouts, create_as_hint 2:
-// only new hints are announced).
-extern "C" void ap_net_wumpa_hint(const long long *codes, int n)
+// only new hints are announced). Returns whether the client submitted them.
+extern "C" int ap_net_wumpa_hint(const long long *codes, int n)
 {
-	if (!g_ap || !g_connected || g_rejected || codes == nullptr || n <= 0) return;
+	if (!g_ap || !g_connected || g_rejected || codes == nullptr || n <= 0) return 0;
 	std::list<int64_t> locs;
 	for (int i = 0; i < n; ++i) locs.push_back((int64_t)codes[i]);
-	AP_NET_GUARD("wumpa_shop_hint", g_ap->LocationScouts(locs, 2));
+	int submitted = 0;
+	AP_NET_GUARD("wumpa_shop_hint", submitted = g_ap->LocationScouts(locs, 2));
+	return submitted;
 }
 
 // #124 Pad Approach Hints: hint the codes of open, unchecked locations of a

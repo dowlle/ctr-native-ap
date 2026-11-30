@@ -81,7 +81,8 @@ static void AP_WShopSay(const char *text)
 	ap_wshop.msgFrames = AP_WSHOP_MSG_FRAMES;
 }
 
-static void AP_WShopHint(int hub)
+// Returns 0 when an enabled disguise mode must retry a failed submission.
+static int AP_WShopHint(int hub)
 {
 	long long codes[AP_WUMPA_SHOP_MAX_SLOTS];
 	char seed[40], slot[24], room[32], id[sizeof ap_wshop.hintedSeed];
@@ -99,7 +100,7 @@ static void AP_WShopHint(int hub)
 	}
 	if (!ctr_wumpa_shop.hints || ap_wshop.hinted[hub] || !ap_net_is_connected() ||
 	    !AP_WumpaShopUsable(&ctr_wumpa_shop))
-		return;
+		return 1;
 	for (k = 0; k < ctr_wumpa_shop.slots; k++)
 	{
 		long long code = ctr_wumpa_shop.slot[hub][k].code;
@@ -114,13 +115,14 @@ static void AP_WShopHint(int hub)
 			continue;
 		keep = AP_HintFilter_Progression(ctr_cfg.shop_hints_progression_only, known, flags);
 		if (keep == AP_HINT_LATER)
-			return;
+			return 1;
 		if (keep == AP_HINT_KEEP)
 			codes[n++] = code;
 	}
+	if (n > 0 && !ap_net_wumpa_hint(codes, n) && ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF)
+		return 0;
 	ap_wshop.hinted[hub] = 1;
-	if (n > 0)
-		ap_net_wumpa_hint(codes, n);
+	return 1;
 }
 
 int AP_WumpaShopGreenMenuRow(struct RectMenu *menu, int row)
@@ -420,10 +422,7 @@ int AP_WumpaShopMenuFrame(void)
 	// Wait for the complete scout response so opening early cannot leak a trap
 	// hint or require a second visit to hint the other shelves.
 	if (ap_wshop.hintsPending && ap_net_is_connected() && ap_net_scouts_ready())
-	{
-		ap_wshop.hintsPending = 0;
-		AP_WShopHint(ap_wshop.hub);
-	}
+		ap_wshop.hintsPending = !AP_WShopHint(ap_wshop.hub);
 
 	// A purchase in flight settles when the room answers.
 	if (ap_wshop.buying >= 0 && !ap_net_wumpa_pending())

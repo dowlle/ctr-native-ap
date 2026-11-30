@@ -35,7 +35,7 @@ assert "AP_HintFilter_Progression(ctr_cfg.pad_hints_progression_only" in send
 assert send.index("ap_net_scout_known(codes[i]") < send.index("AP_HintFilter_Progression(")
 assert send.index("AP_HintFilter_Progression(") < send.index("ap_net_pad_approach_hint(")
 
-sh = body(shop, "static void AP_WShopHint(int hub)")
+sh = body(shop, "static int AP_WShopHint(int hub)")
 assert "AP_HintFilter_Progression(ctr_cfg.shop_hints_progression_only" in sh
 # An unscouted slot returns before the hub is marked hinted, so it is retried.
 assert "ap_net_scout_known(code, NULL, NULL, &flags), flags)" not in sh  # no argument-order dependence

@@ -44,12 +44,12 @@ static struct { int open, buying, hub, cursor, top, msgFrames, hintsPending; cha
 static struct { int slots, hints; } ctr_wumpa_shop = {3, 1};
 static struct { int shop_trap_items; } ctr_cfg;
 static struct MenuRow ap_wshop_green_rows[] = AP_WSHOP_GREEN_ROWS_INIT;
-static int buys, hints, connected = 1, scouts_ready;
+static int buys, hints, hint_submitted = 1, connected = 1, scouts_ready;
 int AP_WumpaShopRowShown(void) { return 1; }
 int AP_WumpaShopHubOfLevel(int level) { return 0; }
 int ap_net_is_connected(void) { return connected; }
 int ap_net_scouts_ready(void) { return scouts_ready; }
-void AP_WShopHint(int hub) { assert(hub == 0); hints++; }
+int AP_WShopHint(int hub) { assert(hub == 0); hints++; return hint_submitted; }
 int ap_net_wumpa_pending(void) { return 1; }
 int ap_net_wumpa_bought(int slot) { return 0; }
 void AP_WShopSay(const char *s) {}
@@ -89,14 +89,20 @@ static void shop_tests(void) {
     scouts_ready = 1;
     assert(AP_WumpaShopMenuFrame() && hints == 0);
     connected = 1;
-    assert(AP_WumpaShopMenuFrame() && hints == 1);
-    assert(AP_WumpaShopMenuFrame() && hints == 1);
+    hint_submitted = 0;
+    assert(AP_WumpaShopMenuFrame() && hints == 1 && ap_wshop.hintsPending);
+    connected = 0;
+    assert(AP_WumpaShopMenuFrame() && hints == 1 && ap_wshop.hintsPending);
+    connected = 1;
+    hint_submitted = 1;
+    assert(AP_WumpaShopMenuFrame() && hints == 2 && !ap_wshop.hintsPending);
+    assert(AP_WumpaShopMenuFrame() && hints == 2);
 
     ctr_cfg.shop_trap_items = AP_SHOP_TRAPS_OFF;
     scouts_ready = 0;
     assert(AP_WumpaShopGreenMenuRow(&data.menuGreenLoadSave, AP_WSHOP_GREEN_SHOP) == AP_WSHOP_GREEN_HANDLED);
-    assert(hints == 2 && !ap_wshop.hintsPending);
-    assert(AP_WumpaShopMenuFrame() && hints == 2);
+    assert(hints == 3 && !ap_wshop.hintsPending);
+    assert(AP_WumpaShopMenuFrame() && hints == 3);
 }
 '''
 

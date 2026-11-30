@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 source = (root / 'ap/ap_wumpa_shop_ui.c').read_text()
 start = source.index('static int AP_WShopTextWidth(')
 row = source[start:source.index('static void AP_WShopDraw(void)', start)]
-hint_start = source.index('static void AP_WShopHint(')
+hint_start = source.index('static int AP_WShopHint(')
 hint = source[hint_start:source.index('int AP_WumpaShopGreenMenuRow(', hint_start)]
 prelude = r'''
 #include <assert.h>
@@ -39,7 +39,7 @@ static struct { char hintedSeed[108]; int hinted[AP_WUMPA_SHOP_HUBS]; } ap_wshop
 static int known = 1, text_known = 1, owner = 1, state = AP_WUMPA_SLOT_FOR_SALE;
 static long long unknown_hint, sold_hint, bought_hint, trap_hint, useful_hint;
 static long long hinted[AP_WUMPA_SHOP_MAX_SLOTS];
-static int hint_count;
+static int hint_count, hint_submitted = 1;
 static unsigned real_flags = AP_ITEM_FLAG_TRAP;
 static char drawn[128];
 static int drawn_color;
@@ -51,8 +51,13 @@ static void ap_net_slot_name(char *s, int n) { snprintf(s, n, "slot"); }
 static void ap_net_room_endpoint(char *s, int n) { snprintf(s, n, "room"); }
 static int ap_net_location_checked(long long code) { return code == sold_hint; }
 static int ap_net_wumpa_bought(long long code) { return code == bought_hint; }
-static void ap_net_wumpa_hint(const long long *codes, int n)
-{ hint_count = n; memcpy(hinted, codes, n * sizeof *codes); }
+static int ap_net_wumpa_hint(const long long *codes, int n)
+{
+    if (!hint_submitted) return 0;
+    hint_count = n;
+    memcpy(hinted, codes, n * sizeof *codes);
+    return 1;
+}
 static int ap_net_scout_known(long long code, long long *item, int *player, unsigned *flags)
 {
     if (item) *item = 35010212;
@@ -225,7 +230,10 @@ int main(void)
     unknown_hint = useful_hint = 35028601;
     sold_hint = 35028603;
     bought_hint = 35028604;
-    AP_WShopHint(0);
+    hint_submitted = 0;
+    assert(!AP_WShopHint(0) && !ap_wshop.hinted[0]);
+    hint_submitted = 1;
+    assert(AP_WShopHint(0) && ap_wshop.hinted[0]);
     assert(hint_count == 1 && hinted[0] == 35028602);
     unknown_hint = 0;
     ap_wshop.hinted[0] = 0;
