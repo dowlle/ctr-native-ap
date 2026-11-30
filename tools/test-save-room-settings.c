@@ -10,7 +10,7 @@ typedef struct { int x,y,w,h; } RECT;
 struct RectMenu { int rowSelected; };
 struct GamepadBuffer { int buttonsTapped; };
 enum { BTN_UP=1, BTN_DOWN=2, BTN_CROSS=4, BTN_CIRCLE=8, BTN_LEFT=16, BTN_RIGHT=32 };
-enum {CFG_STRING, CONN_ROW_START_Y, CONN_ROW_SPACING, CONN_ROW_X, CONN_ROW_W, CONN_ROW_H};
+enum {CFG_STRING, CONN_ROW_START_Y=0x3c, CONN_ROW_SPACING=0x0e, CONN_ROW_X=0x30, CONN_ROW_W=0x1b0, CONN_ROW_H=0x0c};
 enum {FONT_SMALL, FONT_BIG, ORANGE, WHITE, JUSTIFY_CENTER, TEXT_ELLIPSIS, TEXT_MARQUEE, TEXT_SLOT_CONNECTION, TRANS_50_DECAL};
 static int s_settingsRoomRow=-1, s_roomEditing, s_connEditing, s_numSections=1, s_currentSection;
 static char s_connBackup[128];
@@ -19,11 +19,13 @@ static const char *s_sectionName[]={"Connection"};
 static struct RectMenu *s_roomReturn;
 static APSaveRoom rooms[4];
 static int show=1, active=1, connects, resolved, choose=-1, failWrite;
+static int labelRight[8], valueWidth[8], valueMode[8];
+static char rowValue[8][256];
 int AP_SaveRoom_Read(int r, APSaveRoom *out) { *out=rooms[r]; return 1; }
 int AP_SaveRoom_Write(int r,const APSaveRoom *room) { if (failWrite) return 0; rooms[r]=*room; return 1; }
 int AP_SaveRoom_ShowAddress(void) {return show;}
 int AP_SaveRoom_SetShowAddress(int value) {show=value; return 1;}
-void AP_SaveRoom_Describe(int row,char *out,int size) {snprintf(out,size,"Slot %d",row);}
+void AP_SaveRoom_Describe(int row,char *out,int size) {snprintf(out,size,"Solo: 85261738388321277533 (Player %d)",row+1);}
 int SelectProfile_ActiveRoomRow(void) {return active;}
 void SelectProfile_RoomProfileLabel(int r,char *out,int size) {(void)r; snprintf(out,size,"Empty");}
 static void TextEdit_Begin(const ConfigEntry *e,int row,int y) {
@@ -47,9 +49,37 @@ static void MM_Solo_OpenForSave(int row) { choose=row; }
 #define TextEdit_DrawHint(...) ((void)0)
 #define MM_ConfigOpen(...) ((void)0)
 #define BuildSectionMap() ((void)0)
-#define DecalFont_DrawLineOT(...) ((void)0)
-#define DecalFont_DrawLineBox(...) ((void)0)
-#define DecalFont_GetLineWidth(...) 0
+static int DecalFont_GetLineWidthStrlen(const char *text, int count, int font) {
+	(void)font;
+	int width = 0;
+	for (int i=0; text[i] && (count<0 || i<count); ++i)
+		width += (text[i]==':' || text[i]=='.') ? 7 : 13;
+	return width;
+}
+#define DecalFont_GetLineWidth(text,font) DecalFont_GetLineWidthStrlen(text,-1,font)
+static int DecalFont_LineBoxPrefixLen(const char *text,int width,int font) {
+	int prefix=0;
+	while(text[prefix] && DecalFont_GetLineWidthStrlen(text,prefix+1,font)+21<=width) ++prefix;
+	return prefix;
+}
+static void DecalFont_DrawLineOT(char *text,int x,int y,int font,int flags,uint32_t *ot) {
+	(void)flags; (void)ot;
+	if (font!=FONT_SMALL || y<CONN_ROW_START_Y || (y-CONN_ROW_START_Y)%CONN_ROW_SPACING) return;
+	int row=(y-CONN_ROW_START_Y)/CONN_ROW_SPACING;
+	if(row>=8)return;
+	assert(x >= CONN_ROW_X+8);
+	labelRight[row]=x+DecalFont_GetLineWidth(text,font);
+	assert(labelRight[row] <= CONN_ROW_X+CONN_ROW_W-8);
+}
+static void DecalFont_DrawLineBox(const char *text,int x,int y,int width,int font,int flags,int mode,int slot,uint32_t *ot) {
+	(void)font; (void)flags; (void)slot; (void)ot;
+	int row=(y-CONN_ROW_START_Y)/CONN_ROW_SPACING;
+	assert(row>=0 && row<8 && x>=labelRight[row]+12 && width>0);
+	assert(x+width==CONN_ROW_X+CONN_ROW_W-8);
+	valueWidth[row]=width;
+	valueMode[row]=mode;
+	snprintf(rowValue[row],sizeof rowValue[row],"%s",text);
+}
 #define DecalFont_LineBoxOffset(...) 0
 #define DecalFont_ResetLineBox(...) ((void)0)
 #define Conn_DrawSlotCaseMarks(...) ((void)0)
@@ -64,14 +94,23 @@ static void frame(int row, int buttons) {
 }
 int main(void) {
 	rooms[1].kind=AP_SAVE_ROOM_HOSTED;
-	strcpy(rooms[1].server,"server"); strcpy(rooms[1].player,"PlayerB"); strcpy(rooms[1].password,"pw");
+	strcpy(rooms[1].server,"ws://localhost:38281"); strcpy(rooms[1].player,"PlayerB"); strcpy(rooms[1].password,"pw");
 	frame(0,0); assert(s_settingsRoomRow==1);
+	assert(DecalFont_GetLineWidth(rowValue[2],FONT_SMALL)<=valueWidth[2]);
+	assert(!strcmp(rowValue[7],"Yes") && DecalFont_GetLineWidth(rowValue[7],FONT_SMALL)<=valueWidth[7]);
+	frame(2,BTN_CROSS);
+	strcpy(s_roomDraft.server,"ws://a-very-long-hostname-for-testing.example:38281");
+	frame(2,0);
+	assert(valueMode[2]==TEXT_ELLIPSIS && DecalFont_GetLineWidth(rowValue[2],FONT_SMALL)<=valueWidth[2]);
+	assert(strstr(rowValue[2],":38281"));
+	resolved=1; frame(2,0);
+	assert(!strcmp(rowValue[2],s_roomDraft.server) && valueMode[2]==TEXT_MARQUEE);
 	frame(5,BTN_CROSS); assert(connects==1);
 	frame(0,BTN_RIGHT); assert(s_settingsRoomRow==2);
 	frame(5,BTN_CROSS); assert(connects==1);
 	frame(2,BTN_CROSS); assert(s_connEditing);
 	strcpy(s_roomDraft.server,"other"); resolved=1; frame(2,0);
-	assert(!strcmp(rooms[2].server,"other") && !strcmp(rooms[1].server,"server"));
+	assert(!strcmp(rooms[2].server,"other") && strstr(rooms[1].server,"a-very-long-hostname"));
 	failWrite=1;
 	frame(2,BTN_CROSS); strcpy(s_roomDraft.server,"unsaved"); resolved=1; frame(2,0);
 	assert(!strcmp(s_roomDraft.server,"other") && s_roomNotice);
@@ -79,6 +118,8 @@ int main(void) {
 	frame(6,BTN_CROSS); assert(rooms[2].kind==AP_SAVE_ROOM_HOSTED);
 	frame(6,BTN_CROSS); assert(rooms[2].kind==AP_SAVE_ROOM_NONE);
 	frame(7,BTN_CROSS); assert(!show);
-	frame(1,BTN_RIGHT); frame(2,BTN_CROSS); assert(choose==2 && connects==1);
+	frame(1,BTN_RIGHT); frame(2,0);
+	assert(valueMode[2]==TEXT_MARQUEE && strstr(rowValue[2],"Player 3"));
+	frame(2,BTN_CROSS); assert(choose==2 && connects==1);
 	puts("PASS per-save settings, failed edit recovery, clear confirmation and loaded-only reconnect");
 }
