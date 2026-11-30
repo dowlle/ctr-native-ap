@@ -11,6 +11,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import sys
 import tempfile
 import uuid
@@ -59,11 +60,52 @@ def matches_bundled_cortex(entry):
     except (AttributeError, ValueError, KeyError, IndexError, TypeError):
         return False
 
+def repair_legacy_cortex(doc):
+    section = scope['_section'](doc)
+    entries = section.get('custom_tracks')
+    if not isinstance(entries, list):
+        return doc
+    candidates = [d for d in entries if isinstance(d, dict) and
+                  d.get('track_key', d.get('content_id')) == 'cortex-vortex']
+    if not candidates:
+        return doc
+    vortex = scope['_world_module']('cortex_vortex')
+    lev = getattr(vortex, 'CORTEX_RELIC_LEV_SHA256', None)
+    vrm = getattr(vortex, 'CORTEX_RELIC_VRM_SHA256', None)
+    if not lev or not vrm:
+        return doc
+    relic_only = []
+    for entry in candidates:
+        files = entry.get('files')
+        if isinstance(files, list) and all(isinstance(pin, dict) for pin in files):
+            if [(pin.get('role'), pin.get('sha256')) for pin in files] == [('lev', lev), ('vrm', vrm)]:
+                relic_only.append(entry)
+    if not relic_only:
+        return doc
+    names = set().union(*(yaml_names(entry, entries) for entry in relic_only))
+    doc = copy.deepcopy(doc)
+    section = scope['_section'](doc)
+    remaining = [entry for entry in section['custom_tracks'] if entry not in relic_only]
+    if remaining:
+        section['custom_tracks'] = remaining
+    else:
+        section.pop('custom_tracks')
+    required = section.get('required_entries')
+    if isinstance(required, list) and any(isinstance(name, str) and name in names for name in required):
+        section['required_entries'] = [name for name in required if not isinstance(name, str) or name not in names]
+        section['cortex_vortex_track'] = 'own_pad'
+    elif not scope['_cortex_pick'](section):
+        section['cortex_vortex_track'] = 'in_pool'
+    modes = section.get('track_modes')
+    if isinstance(modes, dict):
+        scope['_world_module']('content_plan').move_bundled_cortex_modes(modes, names)
+    return doc
+
 def apply_visible_tracks(paths, doc, assets, picked, guaranteed, page=False):
     section = scope['_section'](doc)
+    remove_bundle = page and scope.get('CORTEX_ID') not in picked and scope['_cortex_pick'](section)
     descriptors = section.get('custom_tracks')
     if isinstance(descriptors, list):
-        remove_bundle = page and scope.get('CORTEX_ID') not in picked and scope['_cortex_pick'](section)
         removed = [d for d in descriptors if is_hidden(d) or (remove_bundle and matches_bundled_cortex(d))]
         if removed:
             kept = [d for d in descriptors if d not in removed]
@@ -74,7 +116,7 @@ def apply_visible_tracks(paths, doc, assets, picked, guaranteed, page=False):
                 arenas = set(plan.arena_content.ARENAS.values())
                 required_names = required_names | enabled_names(section.get('crystal_arenas'), arenas)
             mode_names = {'default'} | retail
-            if scope['_cortex_pick'](section) and not remove_bundle:
+            if scope['_cortex_pick'](section):
                 mode_names.add('Cortex Vortex')
             shared_names = set()
             for d in kept:
@@ -96,10 +138,19 @@ def apply_visible_tracks(paths, doc, assets, picked, guaranteed, page=False):
             if isinstance(section.get('track_modes'), dict):
                 for name in names - mode_names:
                     section['track_modes'].pop(name, None)
-    return apply_tracks(paths, doc, assets, picked, guaranteed, page)
+    doc = apply_tracks(paths, doc, assets, picked, guaranteed, page)
+    modes = scope['_section'](doc).get('track_modes')
+    if remove_bundle and isinstance(modes, dict) and 'Cortex Vortex' in modes:
+        remaining = scope['_custom_tracks'](doc)
+        if not any(isinstance(d, dict) and 'Cortex Vortex' in yaml_names(d, remaining) for d in remaining):
+            modes.pop('Cortex Vortex')
+    return doc
 
 scope['_descriptor_sources'] = visible_sources
 scope['apply_tracks'] = apply_visible_tracks
+if 'read_player_yaml' in scope:
+    original_read_yaml = scope['read_player_yaml']
+    scope['read_player_yaml'] = lambda path: repair_legacy_cortex(original_read_yaml(path))
 
 def publish_yaml(staging, path):
     if os.name == 'nt':
@@ -188,6 +239,16 @@ def bundled_cortex(assets, targets, cortex):
                 capabilities=dict(arcade=True, time_trial=True, ctr_tokens=True, relic=True, wumpa=True),
                 files=pins[:2], relic_files=pins[2:], relic_revision='1.1.6', relic_targets=targets, evidence=[])
 
+def relic_pair_ready(assets, entry):
+    root = os.path.join(assets, 'tracks')
+    files = entry['relic_files']
+    revision = entry.get('relic_revision', entry['revision'])
+    if revision in scope['_installed_versions_by_pins'](root, files):
+        return True
+    keys = scope['_world_module']('destinations').equivalent_track_keys(entry['content_id'])
+    folders = [os.path.join(root, folder, 'original') for key in keys for folder in (key, f'{key}-{revision}')]
+    return all(scope['_pinned_file'](folders, pin) for pin in files)
+
 def save_ready_tracks(paths, assets, picked, guaranteed, name):
     vortex = require_export_runtime()
     world_module = scope['_world_module']
@@ -230,6 +291,10 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: no Adventure mode or public source")
             continue
+        if 'relic_files' in entry and not relic_pair_ready(assets, entry):
+            omitted += 1
+            scope['_note'](f"{row['display_name']} {row['revision']}: the Relic pair is missing or differs from its pins")
+            continue
         try:
             packages.admit_all([*entries, entry])
         except ValueError as error:
@@ -251,6 +316,20 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
 # Use the bundled wrapper's parser, version check and isolated world bootstrap.
 # The native client owns the export commands, so the same apworld can generate
 # the output through Archipelago without carrying any new generator code.
+export_home = None
+startup_folder = os.getcwd()
+if sys.argv[1:2] in (['export-room-yaml'], ['export-ready-yaml']) and 'bootstrap_core' in scope:
+    original_bootstrap = scope['bootstrap_core']
+
+    def bootstrap_export(paths, load_worlds):
+        global export_home
+        # Keep two clients from sharing the wrapper's ctr.apworld.tmp.
+        export_home = tempfile.mkdtemp(prefix='export-world-', dir=paths.tmp)
+        paths.ap_home = export_home
+        return original_bootstrap(paths, load_worlds)
+
+    scope['bootstrap_core'] = bootstrap_export
+
 if sys.argv[1:2] == ['export-room-yaml']:
     sys.argv[1] = 'generate'
     scope['generate'] = save_current_setup
@@ -259,7 +338,12 @@ elif sys.argv[1:2] == ['export-ready-yaml']:
     track_source_file = sys.argv.pop(2)
     sys.argv[1] = 'save-room-yaml'
     scope['save_room_yaml'] = save_ready_tracks
-sys.exit(main())
+try:
+    sys.exit(main())
+finally:
+    if export_home:
+        os.chdir(startup_folder)
+        shutil.rmtree(export_home, ignore_errors=True)
 )PY";
 
 #endif

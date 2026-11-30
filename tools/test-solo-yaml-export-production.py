@@ -60,6 +60,8 @@ def _world_module(name):
                                CORTEX_RELIC_LEV_SHA256=pins[2], CORTEX_RELIC_VRM_SHA256=pins[3])
     if name == "content_plan":
         return SimpleNamespace(PACKAGES=[], CORTEX_LAPS=3)
+    if name == "destinations":
+        return SimpleNamespace(equivalent_track_keys=lambda key: [key])
     if name == "custom_packages":
         def admit_all(entries):
             if len({row["content_id"] for row in entries}) != len(entries):
@@ -78,6 +80,7 @@ def installed_tracks(paths, assets):
             ("registry-only", "1.0.0", False, "local", True),
             ("size-conflict", "1.0.0", False, "saphi", True),
             ("orphan-relic", "1.0.0", True, "saphi", True),
+            ("missing-relic", "1.0.0", True, "saphi", True),
             ("patch", "1.0.0", False, "patch", True),
             ("known-patch", "1.0.0", False, "local", True),
             ("local", "1.0.0", False, "local", True),
@@ -91,6 +94,12 @@ def installed_tracks(paths, assets):
 
 def _note(text):
     print(text, file=sys.stderr)
+
+def _installed_versions_by_pins(root, files):
+    return {"1.0.0"} if files[0]["sha256"].startswith("split/") else set()
+
+def _pinned_file(folders, pin):
+    return None
 
 def read_player_yaml(path):
     return json.loads(Path(path).read_text())
@@ -162,7 +171,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if key == "known-patch":
             patches[main] = {"kind": "xdelta", "patch_sha256": "a" * 64, "bigfile_index": 12,
                              "source_url": "https://example.invalid/known-patch", "patch_name": "known.xdelta"}
-        if key == "split" and "relic_files" in entry:
+        if key in ("split", "missing-relic") and "relic_files" in entry:
             fallback.append(":".join(pin["sha256"] for pin in entry["relic_files"]))
     snapshot = temp / "sources.json"
     snapshot.write_text(json.dumps(dict(fallback=fallback, registry=registry, patches=patches)))
@@ -186,7 +195,7 @@ with tempfile.TemporaryDirectory() as tmp:
     first, first_path, bulk = export(*bulk_args)
     second, second_path, repeated = export(*bulk_args)
     assert first_path.parent == temp / "exports" and first_path != second_path and bulk == repeated
-    assert first["exported"] == second["exported"] == 7 and first["omitted"] == 6
+    assert first["exported"] == second["exported"] == 7 and first["omitted"] == 7
     tracks = {entry["track_key"]: entry for entry in bulk["Crash Team Racing"]["custom_tracks"]}
     assert "relic_files" in tracks["split"] and tracks["split"]["revision"] == "1.0.0"
     assert tracks["normal"]["revision"] == "1.10.0" and tracks["legacy"]["revision"] == "1.0"
@@ -195,6 +204,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert tracks["patch"]["locator"]["source_url"].endswith("/patch")
     assert tracks["known-patch"]["locator"]["bigfile_index"] == 12
     assert "registry-only" in tracks and "size-conflict" not in tracks and "orphan-relic" not in tracks
+    assert "missing-relic" not in tracks
     assert bulk["Crash Team Racing"]["cortex_vortex_track"] == "in_pool"
     _, room_path, room = export("export-room-yaml")
     assert room_path.parent == temp / "yamls" and room["name"] == "RoomPlayer"
