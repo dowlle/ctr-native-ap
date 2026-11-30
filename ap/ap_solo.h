@@ -138,8 +138,10 @@ int AP_Solo_ImportYamlStart(const char *path);
 /* Installed custom tracks from the shared package store or a legacy room
    folder. Picks survive a new list for the tracks still listed. */
 int AP_Solo_TracksStart(const char *yamlPath);
-int AP_Solo_SaveRoomYamlStart(const char *slotName);
+int AP_Solo_SaveRoomYamlStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions);
 const char *AP_Solo_JobResultYaml(void);
+int AP_Solo_ExportReadyYamlStart(void);
+void AP_Solo_ExportReadyYamlResult(char *out, size_t size);
 struct CustomTrackLibraryEntry;
 int AP_Solo_ExportTrackYaml(const struct CustomTrackLibraryEntry *entry, int save,
                            char *out, size_t size);

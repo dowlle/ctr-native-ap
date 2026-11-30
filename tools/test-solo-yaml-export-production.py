@@ -1,0 +1,154 @@
+"""Exercise the native client's embedded YAML export adapter."""
+
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+adapter = (root / "ap/ap_solo_track_visibility.hpp").read_text().split('R"PY(', 1)[1].split(')PY"', 1)[0]
+wrapper = r'''
+import hashlib
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+GAME = "Crash Team Racing"
+CORTEX_FOLDER = "cortex-vortex"
+CORTEX_FILES = ("race.lev", "race.vrm", "relic.lev", "relic.vrm")
+
+def sha256_file(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+def _descriptor_sources(paths):
+    return []
+
+def _custom_tracks(doc):
+    return doc[GAME].get("custom_tracks", [])
+
+def _section(doc):
+    return doc[GAME]
+
+def descriptor(key, revision, merged=False):
+    entry = {"content_id": key, "revision": revision, "files": [{"sha256": "sample"}]}
+    if merged:
+        entry["relic_files"] = [{"sha256": "relic"}]
+    return entry
+
+def _world_module(name):
+    if name == "cortex_vortex":
+        pins = [hashlib.sha256(filename.encode()).hexdigest() for filename in CORTEX_FILES]
+        return SimpleNamespace(CORTEX_TRACK_KEY="cortex-vortex", CORTEX_VORTEX="Cortex Vortex",
+                               CORTEX_LEV_SHA256=pins[0], CORTEX_VRM_SHA256=pins[1],
+                               CORTEX_RELIC_LEV_SHA256=pins[2], CORTEX_RELIC_VRM_SHA256=pins[3])
+    if name == "content_plan":
+        return SimpleNamespace(PACKAGES=[], CORTEX_LAPS=3)
+    if name == "custom_packages":
+        def admit_all(entries):
+            if len({row["content_id"] for row in entries}) != len(entries):
+                raise ValueError("duplicate key")
+        return SimpleNamespace(admit_all=admit_all)
+    raise AssertionError(name)
+
+def installed_tracks(paths, assets):
+    rows = []
+    for key, revision, merged, origin, usable in [
+            ("split", "1.0.0", True, "saphi", True),
+            ("split", "2.0.0", False, "saphi", True),
+            ("normal", "1.2.0", False, "saphi", True),
+            ("normal", "1.10.0", False, "saphi", True),
+            ("legacy", "1.0", False, "saphi", True),
+            ("patch", "1.0.0", False, "patch", True),
+            ("local", "1.0.0", False, "local", True),
+            ("tt-only", "1.0.0", False, "saphi", False)]:
+        entry = descriptor(key, revision, merged)
+        if origin == "patch":
+            entry["locator"] = {"source_url": "https://example.invalid/patch"}
+        rows.append(dict(id=key + revision, display_name=key, revision=revision, descriptor=entry,
+                         origin={"kind": origin}, seed_usable=usable))
+    return rows
+
+def _note(text):
+    print(text, file=sys.stderr)
+
+def read_player_yaml(path):
+    return json.loads(Path(path).read_text())
+
+def apply_overrides(doc, name, settings):
+    if name:
+        doc["name"] = name
+    for item in settings:
+        key, value = item.split("=", 1)
+        doc[GAME][key] = json.loads(value)
+    return doc
+
+def apply_tracks(paths, doc, assets, picked, guaranteed, page=False):
+    if page:
+        doc[GAME]["custom_tracks"] = [descriptor(key, "1.0.0", True) for key in picked]
+        doc[GAME]["required_entries"] = guaranteed
+    return doc
+
+def stamp_requires(doc):
+    doc.setdefault("requires", {"version": "0.6.7"})
+    return doc
+
+def dump_yaml(doc, path):
+    Path(path).write_text(json.dumps(doc))
+
+def main():
+    command, base = sys.argv[1:3]
+    folder = Path(base)
+    paths = SimpleNamespace(solo=base, yamls=str(folder / "yamls"), check_one=lambda f: None)
+    if command == "generate":
+        result = generate(paths, folder / "source.yaml", "RoomPlayer", ["goal_wumpa=800"], True,
+                          None, None, "", {"assets": base, "picked": ["new-track"],
+                                           "guaranteed": ["new-track"], "page": True})
+    else:
+        result = save_room_yaml(paths, base, [], [], "RoomPlayer")
+    print(json.dumps(result))
+    return 0
+'''
+
+with tempfile.TemporaryDirectory() as tmp:
+    temp = Path(tmp)
+    script = temp / "ctr_solo.py"
+    script.write_text(wrapper)
+    original = {"name": {"Old": 1}, "game": "Crash Team Racing",
+                "Crash Team Racing": {"death_link": "on", "custom_tracks": [{"content_id": "old-track"}]}}
+    source = temp / "source.yaml"
+    source.write_text(json.dumps(original))
+    cortex = temp / "tracks/cortex-vortex"
+    cortex.mkdir(parents=True)
+    for filename in ("race.lev", "race.vrm", "relic.lev", "relic.vrm"):
+        (cortex / filename).write_bytes(filename.encode())
+
+    def export(command, *extra):
+        run = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                              command, *extra, tmp], check=True, capture_output=True, text=True)
+        result = json.loads(run.stdout)
+        path = Path(result["yaml_path"])
+        return result, path, json.loads(path.read_text())
+
+    first, first_path, bulk = export("export-ready-yaml", "[300,200,100]")
+    second, second_path, repeated = export("export-ready-yaml", "[300,200,100]")
+    assert first_path.parent == temp / "exports" and first_path != second_path and bulk == repeated
+    assert first["exported"] == second["exported"] == 5 and first["omitted"] == 4
+    tracks = {entry["track_key"]: entry for entry in bulk["Crash Team Racing"]["custom_tracks"]}
+    assert "relic_files" in tracks["split"] and tracks["split"]["revision"] == "1.0.0"
+    assert tracks["normal"]["revision"] == "1.10.0" and tracks["legacy"]["revision"] == "1.0"
+    assert [pin["role"] for pin in tracks["cortex-vortex"]["relic_files"]] == ["lev", "vrm"]
+    assert tracks["cortex-vortex"]["relic_targets"] == {"sapphire": 300, "gold": 200, "platinum": 100}
+    assert tracks["patch"]["locator"]["source_url"].endswith("/patch")
+    _, room_path, room = export("export-room-yaml")
+    assert room_path.parent == temp / "yamls" and room["name"] == "RoomPlayer"
+    assert room["requires"] == {"version": "0.6.7"} and json.loads(source.read_text()) == original
+    settings = room["Crash Team Racing"]
+    assert settings["death_link"] == "on" and settings["goal_wumpa"] == 800
+    assert settings["required_entries"] == ["new-track"]
+    assert settings["custom_tracks"] == [{"track_key": "new-track", "revision": "1.0.0",
+                                          "files": [{"sha256": "sample"}],
+                                          "relic_files": [{"sha256": "relic"}]}]
+
+print("Production YAML export checks passed")

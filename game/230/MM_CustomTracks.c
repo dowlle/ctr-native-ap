@@ -1224,6 +1224,8 @@ static void CT_LibraryVersions(int trackID, size_t *rows, int *count)
         if (CustomSaphi_Row(s_saphiCatalogue, i)->trackID == trackID) rows[(*count)++] = i;
 }
 
+static int s_ctExporting;
+
 static void CT_LibraryFrame(int tapped, uint32_t *ot)
 {
     static size_t versions[CTR_LIBRARY_MAX];
@@ -1250,11 +1252,32 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
     else if (s_ctFocus == CT_FOCUS_ACTIONS || s_ctFocus == CT_FOCUS_SUB) { s_ctFocus = CT_FOCUS_LIST; s_ctSub = CT_SUB_NONE; }
     CT_LibraryMarqueeOwner(item, item ? &v : NULL);
 
-    /* Page controls: Filter, Search, Refresh catalogue, Rescan local files. */
+    /* Page controls apply to the entire Library, regardless of its filter. */
     if (s_ctFocus == CT_FOCUS_CONTROLS)
     {
         int *c = &s_ctControlSel[CT_TAB_LIBRARY];
-        *c = CT_Step(*c, 4, tapped);
+        if (s_ctExporting)
+        {
+            int state = AP_Solo_JobState();
+            if (state == AP_SOLO_JOB_RUNNING && (tapped & (BTN_TRIANGLE | BTN_START)))
+            {
+                AP_Solo_JobCancel();
+                CT_SetMessage("Export cancelled.");
+                s_ctExporting = 0;
+            }
+            else if (state != AP_SOLO_JOB_RUNNING)
+            {
+                if (state == AP_SOLO_JOB_DONE)
+                    AP_Solo_ExportReadyYamlResult(s_ctMessage, sizeof s_ctMessage);
+                else
+                    CT_SetMessage(AP_Solo_JobErrorText());
+                AP_Solo_JobClear();
+                s_ctPageClock = 0;
+                s_ctExporting = 0;
+            }
+            tapped = 0;
+        }
+        *c = CT_Step(*c, 5, tapped);
         if (*c == 0 && (tapped & (BTN_LEFT | BTN_RIGHT)))
         {
             s_ctFilter = (s_ctFilter + ((tapped & BTN_LEFT) ? CT_FILTER_COUNT - 1 : 1)) % CT_FILTER_COUNT;
@@ -1281,11 +1304,18 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
                     CT_SetMessage(s_saphiRefreshBusy ? "Refreshing the Project Saphi catalogue..." : "Could not refresh the catalogue.");
                 }
             }
-            else
+            else if (*c == 3)
             {
                 s_contentStoreWanted = 1;
                 CT_SetMessage("Rescanning the installed track files...");
             }
+            else if (CT_JobsBusy()) CT_SetMessage("Wait for the Custom Tracks job to finish, then export.");
+            else if (AP_Solo_ExportReadyYamlStart())
+            {
+                s_ctExporting = 1;
+                CT_SetMessage("Verifying installed tracks and writing YAML...");
+            }
+            else CT_SetMessage("Could not start the export. Check that the Play Solo runtime is installed and idle.");
         }
         if (tapped & (BTN_TRIANGLE | BTN_START)) { s_ctFocus = CT_FOCUS_TABS; OtherFX_Play(2, 1); }
         else if (tapped & BTN_SQUARE) { s_ctFocus = CT_FOCUS_LIST; OtherFX_Play(0, 1); }
@@ -1368,12 +1398,13 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
     /* Draw. */
     if (s_ctFocus == CT_FOCUS_CONTROLS)
     {
-        static const char *const help[4] = {
+        static const char *const help[5] = {
             "Left/Right or Confirm changes the filter. All lists installed tracks and the catalogue; "
             "Installed only the track store; Browse the Project Saphi catalogue.",
             "Search titles, authors and installed versions. Back on the keyboard keeps the old search.",
             "Load the Project Saphi catalogue again. Installed tracks stay listed if it fails.",
-            "Check the installed track files again. Rooms, Play Solo and Arcade use the same copies."};
+            "Check the installed track files again. Rooms, Play Solo and Arcade use the same copies.",
+            "Save a player YAML for all installed tracks that can be shared in a room."};
         const int c = s_ctControlSel[CT_TAB_LIBRARY];
         snprintf(line, sizeof line, "Filter: %s", s_ctFilterNames[s_ctFilter]);
         CT_Row(0, line, c == 0, WHITE, ot);
@@ -1381,9 +1412,11 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         CT_Row(1, line, c == 1, WHITE, ot);
         CT_Row(2, "Refresh catalogue", c == 2, WHITE, ot);
         CT_Row(3, "Rescan local files", c == 3, WHITE, ot);
+        CT_Row(4, "Export Ready YAML", c == 4, WHITE, ot);
         CT_DrawPaged(help[c], CT_DETAIL_X, 70, CT_DETAIL_W, 4, WHITE, ot);
         {
-            const char *state = s_contentStoreMessage[0] ? s_contentStoreMessage :
+            const char *state = c == 4 && s_ctMessage[0] ? s_ctMessage :
+                s_contentStoreMessage[0] ? s_contentStoreMessage :
                 s_ctMessage[0] ? s_ctMessage : s_saphiRefreshBusy ? "Catalogue: loading..." :
                 !s_saphiCatalogue ? "Catalogue: unavailable. Installed tracks still listed." :
                 s_saphiRefreshFailed ? "Catalogue: offline, showing the last copy loaded." : "Catalogue: loaded.";
@@ -1860,7 +1893,8 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
     }
 
     /* A patch dropped on the window opens Import with it, unless a job runs. */
-    if (!s_contentSearchEditing && !CT_JobsBusy() && s_ctSub != CT_SUB_RELIC && MM_CustomImport_TakeDrop())
+    if (s_ctExporting) tapped &= BTN_TRIANGLE | BTN_START;
+    if (!s_ctExporting && !s_contentSearchEditing && !CT_JobsBusy() && s_ctSub != CT_SUB_RELIC && MM_CustomImport_TakeDrop())
     {
         s_ctTab = CT_TAB_IMPORT; s_ctFocus = CT_FOCUS_LIST; s_ctSub = CT_SUB_NONE;
         tapped = 0;

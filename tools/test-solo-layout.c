@@ -150,7 +150,13 @@ int AP_Solo_DescribeStart(const char *y) { (void)y; describes++; return 1; }
 int AP_Solo_ImportRoomStart(const char *p) { (void)p; return 0; }
 int AP_Solo_ImportYamlStart(const char *p) { (void)p; return 0; }
 int AP_Solo_TracksStart(const char *y) { (void)y; return 0; }
-int AP_Solo_SaveRoomYamlStart(const char *name) { (void)name; return 0; }
+static int yamlStarts;
+int AP_Solo_SaveRoomYamlStart(const char *path, const char *name, const char *preset, int useOptions)
+{
+	(void)path; (void)name; (void)preset; (void)useOptions;
+	yamlStarts++;
+	return 0;
+}
 const char *AP_Solo_JobResultYaml(void) { return ""; }
 int AP_Solo_GenerateStart(const char *a, const char *b, const char *c, int d) { (void)a; (void)c; (void)d; snprintf(generatedName, sizeof generatedName, "%s", b); return 0; }
 int AP_Solo_JobState(void) { return jobState; }
@@ -322,10 +328,13 @@ static void frame(int buttons, const char *where)
 	CHECKM(panels == 1, where);
 	CHECKM(s_soloPage == SOLO_BUSY || strstr(drawn, "BACK") || strstr(drawn, "OK") || strstr(drawn, "CANCEL"), where);
 	/* Same draw-record format as the Custom Tracks screen harness. */
-	if (getenv("CT_SHOT_DIR") && (!strcmp(where, "home empty") || !strcmp(where, "missing apworld")))
+	if (getenv("CT_SHOT_DIR") && (!strcmp(where, "home empty") || !strcmp(where, "missing apworld") ||
+	                            !strcmp(where, "review save room yaml")))
 	{
 		char path[1024];
-		snprintf(path, sizeof path, "%s/%s", getenv("CT_SHOT_DIR"), !strcmp(where, "home empty") ? "solo-home.txt" : "solo-missing-apworld.txt");
+		const char *file = !strcmp(where, "home empty") ? "solo-home.txt" :
+		                   !strcmp(where, "missing apworld") ? "solo-missing-apworld.txt" : "solo-save-room-yaml.txt";
+		snprintf(path, sizeof path, "%s/%s", getenv("CT_SHOT_DIR"), file);
 		FILE *f = fopen(path, "w");
 		if (f)
 		{
@@ -385,6 +394,12 @@ int main(void)
 	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 2;
 	tap(BTN_CROSS);
 	CHECK(generatedName[0] == 0); /* preserve the source name expression */
+	s_soloSel = 3;
+	frame(0, "review save room yaml");
+	CHECK(strstr(drawn, "Save YAML for a room") != NULL);
+	tap(BTN_CROSS);
+	CHECK(yamlStarts == 1 && generatedName[0] == 0);
+	s_soloSel = 2;
 	snprintf(s_soloName, sizeof s_soloName, "RenamedPlayer");
 	tap(BTN_CROSS);
 	CHECK(strcmp(generatedName, "RenamedPlayer") == 0);

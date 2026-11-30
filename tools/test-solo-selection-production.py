@@ -31,7 +31,8 @@ static bool TrackPublicationBusy() { return false; }
 static bool StorePublicationBusy() { return false; }
 static bool SoloRootIsLink() { return false; }
 static void JobFail(const char*, const char*, const char*) { assert(false); }
-static const int JOB_GENERATE = 1, kGenerateLimitMs = 120000;
+enum JobKind { JOB_GENERATE, JOB_SAVE_ROOM_YAML };
+static const int kGenerateLimitMs = 120000, kQuickLimitMs = 60000;
 static std::string g_sessionPassword;
 static bool active;
 extern "C" int AP_Solo_SessionActive(void) { return active; }
@@ -54,7 +55,9 @@ static std::string SoloPath(const std::string& s) { return s; }
 for signature in ('int WriteNewFile(', 'void ClearOptionOverrides()', 'bool AddOptionOverrides(',
                   'static bool SameTrackForPicks(',  # PS2: one copy of a track per seed
                   'extern "C" void AP_Solo_TrackCycle(int index)',
+                  'static int StartSoloSetupJob(',
                   'extern "C" int AP_Solo_GenerateStart(',
+                  'extern "C" int AP_Solo_SaveRoomYamlStart(',
                   'extern "C" int AP_Solo_SetPassword(const char *password)',
                   'bool SessionSpawn()'):
     fixture += function(signature)
@@ -118,6 +121,9 @@ int main() {
     g_tracks[0].pick = AP_SOLO_TRACK_OFF;
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.back() == "--tracks-page");
+    assert(AP_Solo_SaveRoomYamlStart("imported.yaml", "ImportedPlayer", "", 1));
+    assert(childArgs.front() == "export-room-yaml" && childArgs.back() == "--tracks-page");
+    assert(childArgs[8] == "goal_wumpa=200");
     // Returning every row to its initial pick restores the untouched path.
     g_tracks[0].pick = AP_SOLO_TRACK_POOL;
     g_options[0].value = g_options[0].initial;

@@ -102,6 +102,7 @@ static int s_soloTop;
 static int s_soloBusyJob;
 static int s_soloDeleteArmed;
 static int s_soloFromOptions;   /* the Review page came from the Options page */
+static int s_soloYamlReturnPage;
 static int s_soloFromTracks;    /* ... by way of the Tracks page */
 static int s_soloHighlight = -1; /* option row to highlight after an option error */
 static int s_soloHelpRow;
@@ -295,6 +296,7 @@ static void MM_Solo_Navigate(struct GamepadBuffer *pad, int count)
 static void MM_Solo_Go(int page)
 {
 	s_soloResetRow = -1;
+	s_soloYamlReturnPage = 0;
 	/* A message that was to return to Options or Custom Tracks is gone once
 	   any page is chosen another way (for example Back to the seed list). */
 	if (s_soloFromOptions > 1)
@@ -308,6 +310,22 @@ static void MM_Solo_Go(int page)
 		s_soloGroup = -1;
 		s_soloList = -1;
 	}
+}
+
+static void MM_Solo_Busy(int job);
+
+static void MM_Solo_SaveRoomYaml(int fromReview)
+{
+	const char *name = !s_soloStart.isPreset && !strcmp(s_soloName, s_soloNameInitial) ? "" : s_soloName;
+	const char *preset = s_soloStart.isPreset ? s_soloStart.presetId : "";
+	if (AP_Solo_SaveRoomYamlStart(s_soloStart.path, name, preset, s_soloFromOptions))
+	{
+		s_soloYamlReturnPage = fromReview ? SOLO_REVIEW : SOLO_TRACKS;
+		OtherFX_Play(1, 1);
+		MM_Solo_Busy(SOLO_JOB_SAVE_ROOM_YAML);
+	}
+	else
+		OtherFX_Play(5, 1);
 }
 
 /* 1 while the message on screen stopped Play Solo from opening (a missing
@@ -1076,13 +1094,9 @@ static void MM_Solo_PageTracks(uint32_t *ot, struct GamepadBuffer *pad)
 	}
 	else if (s_soloSel == rows && (pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 	{
-		if (AP_Solo_SaveRoomYamlStart(s_soloName))
-		{
-			OtherFX_Play(1, 1);
-			MM_Solo_Busy(SOLO_JOB_SAVE_ROOM_YAML);
+		MM_Solo_SaveRoomYaml(0);
+		if (s_soloPage == SOLO_BUSY)
 			return;
-		}
-		OtherFX_Play(5, 1);
 	}
 	else if (s_soloSel == rows + 1 && (pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 	{
@@ -1251,9 +1265,14 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 	char line[160], fit[160];
 	if (!s_soloEditing && !s_soloEditJustEnded)
 	{
-		MM_Solo_Navigate(pad, 3);
+		MM_Solo_Navigate(pad, 4);
 		if ((pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 		{
+			if (s_soloSel == 3)
+			{
+				MM_Solo_SaveRoomYaml(1);
+				return;
+			}
 			OtherFX_Play(1, 1);
 			if (s_soloSel == 0)
 			{
@@ -1291,6 +1310,7 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 	MM_Solo_Fit(line, fit, sizeof fit, SOLO_ROW_W);
 	DecalFont_DrawLineOT(fit, SOLO_ROW_X, SOLO_REVIEW_NAME_Y + SOLO_ROW_H, FONT_SMALL, WHITE, ot);
 	DecalFont_DrawLineOT("Generate", SOLO_ROW_X, SOLO_REVIEW_NAME_Y + 2 * SOLO_ROW_H, FONT_SMALL, ORANGE, ot);
+	DecalFont_DrawLineOT("Save YAML for a room", SOLO_ROW_X, SOLO_REVIEW_NAME_Y + 3 * SOLO_ROW_H, FONT_SMALL, ORANGE, ot);
 	if (!s_soloEditing)
 		MM_Solo_Highlight(SOLO_REVIEW_NAME_Y + s_soloSel * SOLO_ROW_H, ot);
 	if (!s_soloStart.isPreset)
@@ -1340,7 +1360,6 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 		if (s_soloBusyJob == SOLO_JOB_SAVE_ROOM_YAML)
 		{
 			s_soloPage = SOLO_MESSAGE;
-			s_soloFromOptions = 3;
 			return;
 		}
 		if (s_soloBusyJob == SOLO_JOB_GENERATE && s_soloFromTracks)
@@ -1370,7 +1389,6 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 	case SOLO_JOB_SAVE_ROOM_YAML:
 		snprintf(s_soloMsg, sizeof s_soloMsg, "Saved to: %.245s", AP_Solo_JobResultYaml());
 		s_soloPage = SOLO_MESSAGE;
-		s_soloFromOptions = 3;
 		break;
 	case SOLO_JOB_GENERATE:
 	{
@@ -1411,7 +1429,9 @@ static void MM_Solo_PageMessage(uint32_t *ot, struct GamepadBuffer *pad)
 	if ((pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 	{
 		OtherFX_Play(2, 1);
-		if (s_soloFromOptions == 2 && !AP_Solo_TracksViaOptions(s_soloStart.isPreset))
+		if (s_soloYamlReturnPage)
+			MM_Solo_Go(s_soloYamlReturnPage);
+		else if (s_soloFromOptions == 2 && !AP_Solo_TracksViaOptions(s_soloStart.isPreset))
 			MM_Solo_Go(SOLO_NEW);
 		else if (s_soloFromOptions == 2)
 		{
@@ -1479,7 +1499,10 @@ static void MM_Solo_Back(void)
 		else
 			MM_Solo_Go(SOLO_NEW);
 		break;
-	case SOLO_MESSAGE: MM_Solo_Go(!s_soloMsgLeaves && AP_Solo_RuntimePresent() ? SOLO_HOME : SOLO_OFF); break;
+	case SOLO_MESSAGE:
+		MM_Solo_Go(s_soloYamlReturnPage ? s_soloYamlReturnPage :
+		           !s_soloMsgLeaves && AP_Solo_RuntimePresent() ? SOLO_HOME : SOLO_OFF);
+		break;
 	default: break; /* Busy: Triangle/Start cancels generation. */
 	}
 }

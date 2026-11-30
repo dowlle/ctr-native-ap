@@ -14,6 +14,7 @@
 #include <platform/native_custom_package.h>
 #include <platform/native_custom_track_library.h>
 #include <platform/native_track_credit.h>
+#include "ap_cortex_track.h"
 #include "ap_track_registry.h"
 #include "ap_content_registry.hpp"
 #endif
@@ -767,7 +768,7 @@ void ParseList(const nlohmann::json &r)
 bool TrackPublicationBusy();
 bool StorePublicationBusy();
 bool TickTrackPublication();
-bool StartTrackPublication(const std::vector<std::string> &args);
+bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind = JOB_TRACKS);
 void CancelTrackPublication();
 void FinishTrackPublication();
 
@@ -1081,21 +1082,6 @@ extern "C" int AP_Solo_TracksStart(const char *yamlPath)
 	return StartTrackPublication(args) ? 1 : 0;
 }
 
-extern "C" int AP_Solo_SaveRoomYamlStart(const char *slotName)
-{
-	if (TrackPublicationBusy() || StorePublicationBusy())
-		return 0;
-	std::vector<std::string> args = {"save-room-yaml", "--assets", AssetsDir(), std::string("--name=") + slotName};
-	std::vector<std::pair<std::string, int>> picks;
-	for (const APSoloTrackInfo &track : g_tracks)
-		if (!track.needsLaps)
-			picks.emplace_back(track.id, track.pick);
-	for (const auto &arg : AP_SoloTrackArgs(picks))
-		if (arg != "--tracks-page")
-			args.push_back(arg);
-	return JobStart(JOB_SAVE_ROOM_YAML, args, kQuickLimitMs) ? 1 : 0;
-}
-
 extern "C" const char *AP_Solo_JobResultYaml(void)
 {
 	static std::string path;
@@ -1103,12 +1089,13 @@ extern "C" const char *AP_Solo_JobResultYaml(void)
 	return path.c_str();
 }
 
-extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+static int StartSoloSetupJob(JobKind kind, const char *command, const char *yamlPath, const char *slotName,
+                             const char *presetId, int useOptions)
 {
 	if (!yamlPath || !*yamlPath || g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() ||
 	    StorePublicationBusy())
 		return 0;
-	std::vector<std::string> args = {"generate", "--yaml", yamlPath, "--assets", AssetsDir()};
+	std::vector<std::string> args = {command, "--yaml", yamlPath, "--assets", AssetsDir()};
 	if (slotName && *slotName)
 	{
 		args.push_back("--name");
@@ -1143,9 +1130,36 @@ extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName,
 	if (tracksChanged)
 		for (const std::string &arg : AP_SoloTrackArgs(picks))
 			args.push_back(arg);
-	const bool started = JobStart(JOB_GENERATE, args, kGenerateLimitMs);
+	const bool started = JobStart(kind, args, kind == JOB_GENERATE ? kGenerateLimitMs : kQuickLimitMs);
 	if (!started) ClearOptionOverrides();
 	return started ? 1 : 0;
+}
+
+extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+{
+	return StartSoloSetupJob(JOB_GENERATE, "generate", yamlPath, slotName, presetId, useOptions);
+}
+
+extern "C" int AP_Solo_SaveRoomYamlStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+{
+	return StartSoloSetupJob(JOB_SAVE_ROOM_YAML, "export-room-yaml", yamlPath, slotName, presetId, useOptions);
+}
+
+extern "C" int AP_Solo_ExportReadyYamlStart(void)
+{
+#ifdef CTR_CUSTOM_PACKAGES
+	const auto targets = nlohmann::json(AP_CORTEX_RELIC_TARGETS.time);
+	return StartTrackPublication({"export-ready-yaml", targets.dump(), "--assets", AssetsDir()},
+	                             JOB_SAVE_ROOM_YAML) ? 1 : 0;
+#else
+	return 0;
+#endif
+}
+
+extern "C" void AP_Solo_ExportReadyYamlResult(char *out, size_t size)
+{
+	std::snprintf(out, size, "Exported %d tracks, %d omitted. Saved to: %s",
+	              g_job.result.value("exported", 0), g_job.result.value("omitted", 0), AP_Solo_JobResultYaml());
 }
 
 extern "C" int AP_Solo_JobState(void) { return g_job.state; }
@@ -2691,13 +2705,13 @@ bool TrackPublicationBusy()
 #endif
 }
 
-bool StartTrackPublication(const std::vector<std::string> &args)
+bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind)
 {
 #ifdef CTR_CUSTOM_PACKAGES
 	if (g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || !AP_Solo_RuntimePresent())
 		return false;
 	g_job.child.release();
-	g_job.kind = JOB_TRACKS;
+	g_job.kind = kind;
 	g_job.state = AP_SOLO_JOB_RUNNING;
 	g_job.phase = "Verifying installed tracks";
 	g_job.errorText.clear(); g_job.errorOption.clear(); g_job.resultRoom.clear();
@@ -2720,7 +2734,7 @@ bool StartTrackPublication(const std::vector<std::string> &args)
 	catch (const std::exception &e) { JobFail("publish", e.what(), ""); }
 	return true;
 #else
-	return JobStart(JOB_TRACKS, args, kQuickLimitMs);
+	return JobStart(kind, args, kQuickLimitMs);
 #endif
 }
 
@@ -2780,10 +2794,9 @@ bool TickTrackPublication()
 			return true;
 		}
 		g_job.state = AP_SOLO_JOB_IDLE;
-		if (!JobStart(JOB_TRACKS, g_trackPublicationArgs, kQuickLimitMs))
+		if (!JobStart(g_job.kind, g_trackPublicationArgs, kQuickLimitMs))
 		{
 			// The menu is already busy on this job; an idle state would read as success.
-			g_job.kind = JOB_TRACKS;
 			JobFail("start", "the runtime is missing", "");
 		}
 		return true;

@@ -30,7 +30,8 @@ fixture = r'''
 #include "ap/ap_solo.h"
 #include "ap/ap_solo_logic.hpp"
 #define CTR_CUSTOM_PACKAGES
-enum JobKind { JOB_NONE, JOB_TRACKS };
+enum JobKind { JOB_NONE, JOB_TRACKS, JOB_SAVE_ROOM_YAML };
+bool StartTrackPublication(const std::vector<std::string>& args, JobKind kind = JOB_TRACKS);
 static const uint64_t kQuickLimitMs = 60000;
 struct Child { void release() {} void kill() {} };
 static struct {
@@ -53,7 +54,7 @@ static int spawned, applied;
 static std::vector<std::string> childArgs;
 static bool JobStart(JobKind kind, const std::vector<std::string>& args, uint64_t limit) {
     assert(!TrackPublicationBusy() && g_job.state == AP_SOLO_JOB_IDLE);
-    assert(kind == JOB_TRACKS && limit == kQuickLimitMs);
+    assert(kind == g_job.kind && limit == kQuickLimitMs);
     childArgs = args; spawned++; g_job.state = AP_SOLO_JOB_RUNNING;
     return true;
 }
@@ -88,7 +89,7 @@ static bool ApplyStoreDescriptor(const StorePublication::Descriptor& d, const St
 '''
 for signature in ("void ClearOptionOverrides()", "bool StorePublicationBusy()", "void StartStoreWorker()",
                   "void SupersedeStorePublication(bool owe = false)", "void TickStorePublication()",
-                  "bool TrackPublicationBusy()", "bool StartTrackPublication(const std::vector<std::string> &args)",
+                  "bool TrackPublicationBusy()", "bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind)",
                   "bool TickTrackPublication()", "void CancelTrackPublication()", "void FinishTrackPublication()",
                   'extern "C" int AP_Solo_TracksStart(const char *yamlPath)',
                   'extern "C" void AP_Solo_JobCancel(void)',
