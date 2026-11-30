@@ -9,6 +9,7 @@
 #include "../ap/ap_net.h"
 #include "../ap/ap_hub_name_entry.h"
 #include <text_box.h>
+#include <platform/native_menu.h>
 #include <platform/native_memcard.h>
 enum RoomGate {
 	ROOM_GATE_IDLE, ROOM_GATE_NONE, ROOM_GATE_REPLACE, ROOM_GATE_CONNECTING,
@@ -955,9 +956,20 @@ static void SelectProfile_ApplyRoom(struct RectMenu *menu)
 static int SelectProfile_RoomFrame(struct RectMenu *menu)
 {
 	if (s_roomGate == ROOM_GATE_IDLE) return 0;
+	// The grid reveals these persistent screenspace models as each row draws.
+	// A room prompt takes over before DrawAll can hide them for the next frame.
+	struct SelectProfileLoadSaveObj *obj = (struct SelectProfileLoadSaveObj *)sdata->ptrLoadSaveObj;
+	if (obj)
+	{
+		for (int i = 0; i < 12; ++i)
+		{
+			struct Instance *inst = obj->icons[i].inst;
+			if (inst) inst->flags |= HIDE_MODEL;
+		}
+	}
 	unsigned tap = sdata->buttonTapPerPlayer[0];
 	int confirm = (tap & BTN_CROSS_one) != 0;
-	const char *prompt = "", *options = "Circle: Back";
+	const char *prompt = "", *options = "@: Back";
 	char message[256];
 	if (tap & (BTN_CIRCLE | BTN_TRIANGLE))
 	{
@@ -976,12 +988,12 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		snprintf(message, sizeof message, "Delete Slot %d (%.*s)?", s_roomRow + 1,
 			(int)sizeof sdata->advProgress.name, SelectProfile_MemcardProfile()->advProgress[s_roomRow].name);
 		prompt = message;
-		options = "Cross: Delete save   Circle: Keep";
+		options = "*: Delete save   @: Keep";
 		if (confirm) SelectProfile_DeleteRoomRow();
 		break;
 	case ROOM_GATE_REMOVE_SEED:
 		prompt = "Last linked save deleted. Delete the local seed and server progress too?";
-		options = "Cross: Delete files   Circle: Keep files";
+		options = "*: Delete files   @: Keep files";
 		if (confirm)
 			s_roomGate = AP_Solo_RoomDelete(s_pendingBinding.roomId) ? ROOM_GATE_IDLE : ROOM_GATE_STORAGE;
 		break;
@@ -989,7 +1001,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		snprintf(message, sizeof message, "Start a new Adventure in Slot %d (%.*s)?", s_roomRow + 1,
 			(int)sizeof sdata->advProgress.name, SelectProfile_MemcardProfile()->advProgress[s_roomRow].name);
 		prompt = message;
-		options = "Cross: Continue   Circle: Back";
+		options = "*: Continue   @: Back";
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
 		break;
 	case ROOM_GATE_COPY:
@@ -997,7 +1009,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		snprintf(message, sizeof message, s_roomGate == ROOM_GATE_COPY ?
 			"Copy this save to Slot %d? It will use the same room." : "Replace the existing Adventure in Slot %d?", s_roomRow + 1);
 		prompt = message;
-		options = "Cross: Confirm   Circle: Back";
+		options = "*: Confirm   @: Back";
 		if (confirm)
 		{
 			if (s_roomGate == ROOM_GATE_COPY && SelectProfile_AdvProfileOccupied(s_roomRow))
@@ -1015,7 +1027,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		return 1;
 	case ROOM_GATE_NONE:
 		prompt = "This save has no room.";
-		options = "Cross: Set up   Square: Play offline   Circle: Back";
+		options = "*: Set up   [: Play offline   @: Back";
 		if (confirm)
 		{
 			s_roomGate = ROOM_GATE_EDIT;
@@ -1047,7 +1059,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		prompt = strcmp(s_pickedRoom.seed, s_roomSeed) && s_pickedRoom.seed[0]
 		             ? "The room seed changed. Use this save here?"
 		             : "This save changed outside the game. Load it here?";
-		options = "Cross: Load   Circle: Back";
+		options = "*: Load   @: Back";
 		if (confirm) SelectProfile_ApplyRoom(menu);
 		break;
 	case ROOM_GATE_FAILED:
@@ -1058,7 +1070,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 				!s_pickedRoom.server[0] || !s_pickedRoom.player[0] ? "Server and player name are required." :
 				ap_net_status() == AP_NET_STATUS_ERROR ? ap_net_last_error() : "No answer.");
 		prompt = message[0] ? message : "Could not open this room.";
-		options = "Cross: Retry   Square: Edit   Circle: Back";
+		options = "*: Retry   [: Edit   @: Back";
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
 		else if (tap & BTN_SQUARE_one)
 		{
@@ -1072,7 +1084,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 	case ROOM_GATE_IDLE: break;
 	}
 	DecalFont_DrawMultiLine((char *)prompt, 0x100, 0x50, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | ORANGE);
-	DecalFont_DrawMultiLine((char *)options, 0x100, 0x85, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | WHITE);
+	DecalFont_DrawMultiLine(NativeMenu_Labels(options), 0x100, 0x85, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | WHITE);
 	return 1;
 }
 #endif
