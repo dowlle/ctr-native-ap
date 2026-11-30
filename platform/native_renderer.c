@@ -2029,13 +2029,16 @@ int NativeRenderer_DisplayRectToWindow(int x, int y, int w, int h, int *outX, in
 		return 0;
 	}
 
-	// Fractional scaling can round the drawable's width and height independently.
-	const double scaleX = (double)windowWidth / g_windowWidth;
-	const double scaleY = (double)windowHeight / g_windowHeight;
-	const int windowLeft = (int)SDL_floor((s_presentViewport.x + ((double)left * s_presentViewport.w) / displayW) * scaleX);
-	const int windowTop = (int)SDL_floor((s_presentViewport.y + ((double)top * s_presentViewport.h) / displayH) * scaleY);
-	const int windowRight = (int)SDL_ceil((s_presentViewport.x + ((double)right * s_presentViewport.w) / displayW) * scaleX);
-	const int windowBottom = (int)SDL_ceil((s_presentViewport.y + ((double)bottom * s_presentViewport.h) / displayH) * scaleY);
+	// Convert each axis separately and divide once at the end, so an edge
+	// that lands on an exact window coordinate stays there when rounded.
+	const double width = (double)displayW * g_windowWidth;
+	const double height = (double)displayH * g_windowHeight;
+	const double originX = (double)s_presentViewport.x * displayW;
+	const double originY = (double)s_presentViewport.y * displayH;
+	const int windowLeft = (int)SDL_floor((originX + (double)left * s_presentViewport.w) * windowWidth / width);
+	const int windowTop = (int)SDL_floor((originY + (double)top * s_presentViewport.h) * windowHeight / height);
+	const int windowRight = (int)SDL_ceil((originX + (double)right * s_presentViewport.w) * windowWidth / width);
+	const int windowBottom = (int)SDL_ceil((originY + (double)bottom * s_presentViewport.h) * windowHeight / height);
 
 	if (outX != NULL)
 	{
