@@ -378,4 +378,5 @@ tools/test-hub-backdrop-pads.c
 tools/test-hub-name-entry-production.py
 tools/test-garage-open-notice-production.py
 tools/test-lap-upload-endpoint.py
+tools/test-lap-upload-config.c
 tools/test-lap-upload.cpp skip compiled and run by test-lap-upload-endpoint.py with the real HTTPS transport

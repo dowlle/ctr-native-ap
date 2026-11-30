@@ -77,23 +77,24 @@ bool ReadRecording(const std::string &path, std::vector<unsigned char> &recordin
 bool UploadKey(std::string &key)
 {
 	key = NativeConfig_LapUploadKey();
-	if (!key.empty())
-		return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string::npos;
-	unsigned char random[32];
-	if (RAND_bytes(random, sizeof random) != 1)
-		return false;
-	char encoded[65];
-	constexpr char hex[] = "0123456789abcdef";
-	for (size_t i = 0; i < sizeof random; ++i)
+	if (key.empty())
 	{
-		encoded[2 * i] = hex[random[i] >> 4];
-		encoded[2 * i + 1] = hex[random[i] & 15];
+		unsigned char random[32];
+		if (RAND_bytes(random, sizeof random) != 1)
+			return false;
+		char encoded[65];
+		constexpr char hex[] = "0123456789abcdef";
+		for (size_t i = 0; i < sizeof random; ++i)
+		{
+			encoded[2 * i] = hex[random[i] >> 4];
+			encoded[2 * i + 1] = hex[random[i] & 15];
+		}
+		encoded[64] = '\0';
+		if (!NativeConfig_SetLapUploadKey(encoded))
+			return false;
+		key = NativeConfig_LapUploadKey();
 	}
-	encoded[64] = '\0';
-	if (!NativeConfig_SetLapUploadKey(encoded))
-		return false;
-	key = encoded;
-	return true;
+	return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
 bool Confirm(const LapSet &set)
