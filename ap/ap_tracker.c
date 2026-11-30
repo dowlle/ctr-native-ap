@@ -1086,12 +1086,19 @@ static void AP_TrackerDrawCheckRow(const AP_TrackerReward *row, const ctr_conten
 static void AP_TrackerActivityReason(const AP_TrackerNode *n, const ctr_content_pad *pad, int reason,
                                      char *out, size_t size);
 
+static void AP_TrackerAppendLock(const AP_TrackerNode *n, const ctr_content_pad *pad,
+                                 int reason, const char *prefix, char *out, size_t size)
+{
+	size_t used = strlen(out);
+	int added = snprintf(out + used, size - used, "%s%s", used ? "\r" : "", prefix);
+	if (added >= 0 && (size_t)added < size - used)
+		AP_TrackerActivityReason(n, pad, reason, out + used + added, size - used - added);
+}
+
 /* Show pad progress on the read-only Checks page even with tracker starts off. */
 static const char *AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_content_pad *pad,
                                       char *detail, size_t size)
 {
-	const char *label = "PAD LOCKED";
-	int reason;
 	detail[0] = '\0';
 	int hubKeys = AP_PadActivityHubKeys(ap_tracker.hub, n->physical);
 	if (n->kind == 3) {
@@ -1105,38 +1112,31 @@ static const char *AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_conte
 		}
 		if (AP_GateCount(AP_IDX_KEY) < hubKeys)
 		{
-			size_t len = strlen(detail);
-			if (len && len + 1 < size) detail[len++] = '\r';
-			AP_TrackerActivityReason(n, pad, AP_PADACT_LOCK_HUB, detail + len, size - len);
+			AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_HUB, "", detail, size);
 			locked = 1;
 		}
 		if (!strcmp("BOSS LOCKED", detail)) detail[0] = '\0';
 		return locked ? "BOSS LOCKED" : NULL;
-	} else {
-		if (!pad || !pad->occupied) return NULL;
-		if (pad->has_rule && AP_ContentPadRuleOwned(pad) < pad->rule_count)
-			reason = AP_PADACT_LOCK_PAD;
-		else if (AP_GateCount(AP_IDX_KEY) < pad->keys || AP_GateCount(AP_IDX_KEY) < hubKeys)
-			reason = AP_PADACT_LOCK_HUB;
-		else if (!AP_ContentPadRacerMet(pad))
-			reason = AP_PADACT_LOCK_RACER;
-		else {
-			int itemsShort = pad->has_stage2 && AP_ContentStage2Owned(pad) < pad->stage2_count;
-			int firstShort = !ap_content_first_race_won(pad, AP_ContentCodeChecked);
-			if (!itemsShort && !firstShort) return NULL;
-			if (itemsShort) AP_TrackerActivityReason(n, pad, AP_PADACT_LOCK_STAGE2, detail, size);
-			if (firstShort) {
-				size_t len = strlen(detail);
-				const char *first = pad->modes[0] == AP_CONTENT_MODE_RELIC ? "WIN RELIC RACE FIRST" :
-					ap_content_pad_ctr_first(pad) ? "FINISH CTR CHALLENGE FIRST" : "WIN TROPHY RACE FIRST";
-				snprintf(detail + len, size - len, "%s%s", len ? "\r" : "", first);
-			}
-			return itemsShort ? "STAGE 2 LOCKED" : "LATER MODES LOCKED";
-		}
 	}
-	AP_TrackerActivityReason(n, pad, reason, detail, size);
-	if (!strcmp(label, detail)) detail[0] = '\0';
-	return label;
+	if (!pad || !pad->occupied) return NULL;
+	if (pad->has_rule && AP_ContentPadRuleOwned(pad) < pad->rule_count)
+		AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_PAD, "", detail, size);
+	int keys = AP_GateCount(AP_IDX_KEY);
+	if (keys < pad->keys || keys < hubKeys)
+		AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_HUB, "", detail, size);
+	if (!AP_ContentPadRacerMet(pad))
+		AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_RACER, "", detail, size);
+
+	int entryShort = detail[0] != '\0';
+	int itemsShort = pad->has_stage2 && AP_ContentStage2Owned(pad) < pad->stage2_count;
+	int firstShort = !ap_content_first_race_won(pad, AP_ContentCodeChecked);
+	if (itemsShort)
+		AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_STAGE2, entryShort ? "STAGE 2   " : "", detail, size);
+	if (firstShort)
+		AP_TrackerAppendLock(n, pad, AP_PADACT_LOCK_TROPHY, "", detail, size);
+	if (entryShort) return "PAD LOCKED";
+	if (itemsShort) return "STAGE 2 LOCKED";
+	return firstShort ? "LATER MODES LOCKED" : NULL;
 }
 
 static void AP_TrackerDrawChecks(void)
@@ -1264,6 +1264,14 @@ static void AP_TrackerActivityReason(const AP_TrackerNode *n, const ctr_content_
 	} else if (reason == AP_PADACT_LOCK_STAGE2 && pad && pad->has_stage2) {
 		AP_TrackerRequirementProgress(pad->stage2_mask, AP_ContentStage2Owned(pad),
 			pad->stage2_count, 0, out, size);
+	} else if ((reason == AP_PADACT_LOCK_TROPHY || reason == AP_PADACT_LOCK_CTRCHAL) &&
+	           pad && pad->mode_count > 0) {
+		const char *first = "WIN TROPHY RACE FIRST";
+		if (pad->modes[0] == AP_CONTENT_MODE_CTR)
+			first = ap_content_pad_ctr_first(pad) ? "PLACE FIRST IN CTR CHALLENGE" : "WIN CTR CHALLENGE FIRST";
+		else if (pad->modes[0] == AP_CONTENT_MODE_RELIC)
+			first = "EARN A RELIC FIRST";
+		snprintf(out, size, "%s", first);
 	} else if (reason == AP_PADACT_LOCK_BOSS) {
 		AP_BossGateTrackerAdvert(ap_tracker.hub ? ap_tracker.hub - 1 : 4, -1, out, (int)size);
 	}
