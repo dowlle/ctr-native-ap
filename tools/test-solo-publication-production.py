@@ -40,7 +40,7 @@ static struct {
 } g_job;
 static bool runtime = true, link = false;
 namespace fs = std::filesystem;
-static std::string g_optionOverridesFile;
+static std::string g_optionOverridesFile, g_playersFile;
 extern "C" int AP_Solo_RuntimePresent(void) { return runtime; }
 static bool SoloRootIsLink() { return link; }
 static std::string AssetsDir() { return "test-assets"; }

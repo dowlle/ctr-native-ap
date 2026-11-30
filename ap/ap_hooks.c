@@ -7,6 +7,8 @@
 
 #include <stdlib.h> // realloc: the #299 held-effect list
 #include "ap_hooks.h"
+#include "ap_save_room.h"
+#include <platform/native_memcard.h>
 #include "ap_content_plan.h"
 #include "ap_deathlink.h" // AP_RaceAttemptIsForcedLoss: #286 result-producer latch
 #include "ap_win_logic.h" // #449 received-items-by-id tally for the race stakes

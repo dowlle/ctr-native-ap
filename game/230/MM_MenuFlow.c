@@ -201,9 +201,15 @@ void MM_MenuProc_Main(struct RectMenu *mainMenu)
 		gGT->gameMode1 |= ADVENTURE_MODE;
 		gGT->gameMode2 &= ~(CHEAT_WUMPA | CHEAT_MASK | CHEAT_TURBO | CHEAT_ENGINE | CHEAT_BOMBS);
 
-		// menu for new/load
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+		// Continue or start over after choosing the Adventure save.
+		mainMenu->state &= ~ONLY_DRAW_TITLE;
+		D230.desiredMenuIndex = 1;
+		D230.MM_State = 2;
+#else
 		mainMenu->ptrNextBox_InHierarchy = &D230.menuAdventure;
 		mainMenu->state |= DRAW_NEXT_MENU_IN_HIERARCHY;
+#endif
 		return;
 	}
 

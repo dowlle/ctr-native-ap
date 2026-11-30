@@ -21,7 +21,7 @@ CTR-Archipelago/
 
 The image must be the common single-track raw PSX BIN layout (MODE2/2352 sectors, data track starting at byte 0). A 2048-byte `.iso` will not work: it strips the sector data needed for audio and video.
 
-**3. Connect to your room.** Run the executable, go to **OPTIONS → Connection**, type your server address (for example `archipelago.gg:38281`), slot name, and password, and select **Connect**. Settings persist in `config.ini` next to the executable and the game dials automatically on later launches. A startup dial that cannot reach the room stops after a few automatic attempts instead of retrying forever; the Connection screen then says automatic attempts stopped, and selecting **Connect** retries. If the connection drops mid-session after you have connected once, the client keeps recovering in the background so you are not stranded away from the menu. Secure connections (`wss://`, for archipelago.gg rooms) are used automatically. Prefer a text file? Copy [`ap-config.example.txt`](ap-config.example.txt) to `ap-config.txt` instead; see [SETUP.md](SETUP.md).
+**3. Connect an Adventure save.** Open **Options → Connection**, choose one of the four Adventure slots on card 1, and select **Hosted room**. Enter the server address (for example `archipelago.gg:38281`), case-sensitive AP player name, and password if needed. Start or load that Adventure to connect. When upgrading, Slot 1 inherits your previous hosted connection. For local seeds, select **Play Solo** on the title screen. See [SETUP.md](SETUP.md).
 
 ## Creating or joining a multiworld
 

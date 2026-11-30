@@ -5,10 +5,8 @@
 //
 // Carries out what the pure handoff (platform/native_link_handoff.h) decides:
 // claims requests from the per-install store, raises the "request waiting"
-// notice, draws the "Connect to <host>:<port>, slot <name>?" prompt on the
-// settled main menu, and on acceptance saves the connection and re-dials
-// through AP_Net_Reconnect. Nothing is written and no socket is touched for a request
-// that is declined, expires or matches the session already running.
+// notice and asks which Adventure save should use the invite. Confirmation
+// saves the binding and hands that row to the normal Adventure loader.
 
 #include <stdint.h>
 
@@ -27,10 +25,6 @@ void AP_LinkAttach(int primary);
 // A request from this process's own command line, taken at boot before the
 // first dial.
 void AP_LinkSetBootRequest(const NativeLaunchRequest *request);
-
-// Boot dial (AP_NetTick, first frame). 1 when a request was admitted and the
-// client is already dialing it, so the saved connection must not be dialed.
-int AP_LinkBootAdmit(void);
 
 // Every frame from AP_OnFrame: poll the store, expire, notices.
 void AP_LinkTick(struct GameTracker *gGT);

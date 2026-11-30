@@ -316,13 +316,13 @@ internal int Lm_H(s64 value, int sf)
 	return value_12;
 }
 
-internal int GTE_RotTransPers(int idx, int lm)
+internal int GTE_RotTransPersInput(s32 vx, s32 vy, s32 vz, int lm)
 {
 	int h_over_sz3;
 
-	C2_MAC1 = A1(/*int44*/ (s64)((s64)C2_TRX << 12) + (C2_R11 * VX(idx)) + (C2_R12 * VY(idx)) + (C2_R13 * VZ(idx)));
-	C2_MAC2 = A2(/*int44*/ (s64)((s64)C2_TRY << 12) + (C2_R21 * VX(idx)) + (C2_R22 * VY(idx)) + (C2_R23 * VZ(idx)));
-	C2_MAC3 = A3(/*int44*/ (s64)((s64)C2_TRZ << 12) + (C2_R31 * VX(idx)) + (C2_R32 * VY(idx)) + (C2_R33 * VZ(idx)));
+	C2_MAC1 = A1((s64)C2_TRX * 4096 + (s64)C2_R11 * vx + (s64)C2_R12 * vy + (s64)C2_R13 * vz);
+	C2_MAC2 = A2((s64)C2_TRY * 4096 + (s64)C2_R21 * vx + (s64)C2_R22 * vy + (s64)C2_R23 * vz);
+	C2_MAC3 = A3((s64)C2_TRZ * 4096 + (s64)C2_R31 * vx + (s64)C2_R32 * vy + (s64)C2_R33 * vz);
 	C2_IR1 = Lm_B1(C2_MAC1, lm);
 	C2_IR2 = Lm_B2(C2_MAC2, lm);
 	C2_IR3 = Lm_B3_sf(m_mac3, m_sf, lm);
@@ -337,6 +337,22 @@ internal int GTE_RotTransPers(int idx, int lm)
 	C2_SY2 = Lm_G2(F((s64)C2_OFY + ((s64)C2_IR2 * h_over_sz3)) >> 16);
 
 	return h_over_sz3;
+}
+
+internal int GTE_RotTransPers(int idx, int lm)
+{
+	return GTE_RotTransPersInput(VX(idx), VY(idx), VZ(idx), lm);
+}
+
+void NativeGte_ProjectWide(s32 x, s32 y, s32 z)
+{
+	// Native geometry can exceed V0's signed-16-bit range. Keep the full input
+	// through rotation, then use the same projection and depth FIFO.
+	m_sf = 1;
+	C2_FLAG = 0;
+	int h_over_sz3 = GTE_RotTransPersInput(x, y, z, 0);
+	C2_MAC0 = (int)F((s64)C2_DQB + (s64)C2_DQA * h_over_sz3);
+	C2_IR0 = Lm_H(m_mac0, 1);
 }
 
 int GTE_operator(int op)

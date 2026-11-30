@@ -255,7 +255,10 @@ link = r'''
 #include <platform/native_link_handoff.h>
 static NativeLinkHandoff ap_link;
 static int ap_link_prompting, ap_link_ready=1, appliedLinks;
+static int ap_link_write_error, ap_link_row, ap_link_confirm;
+enum { AP_SAVE_ROOM_COUNT = 4 };
 static NativeLinkFrameInput linkInput;
+void DecalFont_DrawLineOT(char *str, int x, int y, s16 font, int flags, uint32_t *ot) {}
 int AP_LinkSafe(struct GameTracker *gt) { return 1; }
 void AP_LinkPoll(void) {}
 int AP_LinkSessionLive(void) { return 1; }
@@ -277,6 +280,11 @@ static void link_tests(void) {
     const int confirms[]={BTN_CROSS,BTN_CIRCLE}, backs[]={BTN_TRIANGLE,BTN_START};
     for (int i=0;i<2;i++) {
         sdata->buttonTapPerPlayer[0]=confirms[i]; int before=appliedLinks;
+        assert(AP_LinkMenuFrame() && appliedLinks==before && !linkInput.acceptTapped);
+        sdata->buttonTapPerPlayer[0]=BTN_RIGHT;
+        assert(AP_LinkMenuFrame() && appliedLinks==before);
+        sdata->buttonTapPerPlayer[0]=confirms[i];
+        assert(AP_LinkMenuFrame() && appliedLinks==before && !linkInput.acceptTapped && ap_link_confirm);
         assert(AP_LinkMenuFrame() && appliedLinks==before+1 && linkInput.acceptTapped && !linkInput.declineTapped);
         sdata->buttonTapPerPlayer[0]=backs[i]; before=appliedLinks;
         assert(AP_LinkMenuFrame() && appliedLinks==before && !linkInput.acceptTapped && linkInput.declineTapped);

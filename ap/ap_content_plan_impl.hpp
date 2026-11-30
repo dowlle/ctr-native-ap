@@ -241,6 +241,7 @@ static void fill_position(const J &pos, int16_t (&xyz)[3]) {
         xyz[axis] = (int16_t)number(pos[axis], -32768, 32767);
 }
 
+// The apworld's TRACK_KEY: lowercase words joined by single hyphens, at most 64.
 static bool authored_fill_source(const std::string &value) {
     if (value.empty() || value.size() > 64 || value.front() == '-' || value.back() == '-') return false;
     for (size_t i = 0; i < value.size(); ++i) {
@@ -260,7 +261,8 @@ static void fill_record(const J &fill, const J &lev, const J &vrm, int laps, con
     const bool authored = fill.is_object() && fill.contains("donors") && fill.at("donors") == J::array();
     const bool pinned_vrm = fill.contains("vrm_sha256");
     J shape = fill;
-    if (authored) shape.erase("source");
+    if (authored)
+        need(shape.erase("source") == 1, "unsupported or incomplete record fields");
     if (pinned_vrm) shape.erase("vrm_sha256");
     fields(shape, {"schema", "lev_sha256", "generator", "donors", "families",
                    "counts", "relic_targets", "fill_sha256"});
@@ -374,7 +376,8 @@ static void fill_record(const J &fill, const J &lev, const J &vrm, int laps, con
         need((source == "donor_ruling" || source == "start_ground" || source == "default_usf") &&
              (source != "start_ground" || item.rank == 0) && (source != "default_usf" || item.rank == 2),
              "invalid track fill weapon crate rank");
-        need(!authored || source != "donor_ruling", "an authored fill requires weapon crate ranks on the target");
+        need(!authored || source != "donor_ruling",
+             "an authored track fill requires weapon crates ranked on the target alone");
         need(weapon_positions.insert({item.pos[0], item.pos[1], item.pos[2]}).second,
              "track fill weapon crates repeat a position");
         weapons_out.push_back(item);
@@ -386,7 +389,7 @@ static void fill_record(const J &fill, const J &lev, const J &vrm, int laps, con
     need(!has_ruled_donor || (donors.size() == 1 && crates.empty() && letters.empty() && fruit.empty() && grid.is_null()),
          "a ruled weak donor requires a weapon-only fill");
     need(!authored || (crates.empty() && letters.empty() && grid.is_null()),
-         "an authored fill requires weapon or Wumpa crate placements on the target");
+         "an authored track fill requires weapon crates ranked on the target alone or Wumpa crate placements");
     const int count = (int)crates.size();
     number(counts.at("time_crates"), count, count);
     out.reserve(count);

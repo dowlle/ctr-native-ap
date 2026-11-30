@@ -69,14 +69,14 @@ static void server_state(APClient *m, const std::set<int64_t> &checked)
 	m->test_set_missing(missing);
 }
 
-static APClient *start(const std::string &seed)
+static APClient *start(const std::string &seed, const char *player = "Harness")
 {
 	ap_net_shutdown();
 	ap_mock_seed() = seed;
-	ap_mock_slot() = "Harness";
+	ap_mock_slot() = player;
 	if (ap_net_init("ctr-native", "Crash Team Racing", "ws://127.0.0.1:1") != 0)
 		return nullptr;
-	ap_net_connect_slot("Harness", "");
+	ap_net_connect_slot(player, "");
 	if (g_ap)
 		server_state(g_ap, {});
 	return g_ap;
@@ -177,6 +177,30 @@ static void test_confirmed_before_drop(void)
 	ap_net_shutdown();
 }
 
+static void test_persisted_check()
+{
+	ap_net_set_save_card_directory("custom-card");
+	auto *m = start("restart");
+	m->emit_slot_connected(g_fixture);
+	ap_net_send_location(g_code_a);
+	expect(ap_net_location_checked(g_code_a) != 0, "outbound check is visible immediately");
+	expect(std::filesystem::exists("custom-card/ap-pending-checks"), "journal follows selected card directory");
+	ap_net_shutdown();
+	g_held_checks = APHeldChecks{}; // New process has no retained memory.
+
+	m = start("restart", "Another Player");
+	m->emit_slot_connected(g_fixture);
+	expect(sends_of(m, g_code_a) == 0, "other player's connection cannot replay the check");
+	m = start("restart");
+	m->emit_slot_connected(g_fixture);
+	expect(sends_of(m, g_code_a) == 1, "restart recovers the unacknowledged hosted check");
+	m->emit_room_update_checked({g_code_a});
+	std::vector<int64_t> remaining;
+	expect(g_hosted_journal.outstanding(remaining) && remaining.empty(),
+	       "server receipt clears on-disk check");
+	ap_net_shutdown();
+}
+
 int main(int argc, char **argv)
 {
 	const char *path = argc > 1 ? argv[1] : "tools/fixtures/content-plan/global-checks.json";
@@ -204,9 +228,19 @@ int main(int argc, char **argv)
 	g_code_a = *ids.begin();
 	g_code_b = *std::next(ids.begin());
 
+	// Each run models a fresh install and leaves the caller's card untouched.
+	const auto original = std::filesystem::current_path();
+	const auto scratch = std::filesystem::temp_directory_path() /
+	    ("ctr-hosted-checks-" + std::to_string(std::random_device{}()));
+	if (!std::filesystem::create_directory(scratch))
+		return 2;
+	std::filesystem::current_path(scratch);
 	test_dead_socket_auto_reconnect();
 	test_dead_socket_manual_connect();
 	test_confirmed_before_drop();
+	test_persisted_check();
+	std::filesystem::current_path(original);
+	std::filesystem::remove_all(scratch);
 
 	std::printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

@@ -35,7 +35,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "ap/ap_custom_track_download.cpp").read_text(encoding="utf-8")
 part_a = source[source.index("namespace\n{\n"):source.index("#ifdef _WIN32\nstd::wstring widen_ascii")]
-start_b = source.index("bool hash_matches(")
+start_b = source.index("// One allow-listed GET")
 part_b = source[start_b:source.index("#ifdef CTR_CUSTOM_PACKAGES\n// Track Manager", start_b)]
 start_c = source.index("#ifdef CTR_CUSTOM_PACKAGES\n// Track Manager", start_b)
 part_c = source[start_c:source.index("#endif // CTR_CUSTOM_PACKAGES", start_c) + len("#endif // CTR_CUSTOM_PACKAGES")]
@@ -94,8 +94,11 @@ stub = r'''
 std::map<std::string, std::vector<unsigned char>> served;
 std::vector<std::string> requested;
 std::mutex served_mutex;
-bool https_get(const std::string &path, size_t max_bytes, std::vector<unsigned char> &body, std::string &error)
+bool https_get_host(const std::string &, const std::string &path, size_t max_bytes,
+                    std::vector<unsigned char> &body, std::string &error, HttpOutcome &,
+                    const TrackDownloadPermission *permission)
 {
+	if (!track_request_allowed(permission, error)) return false;
 	std::lock_guard<std::mutex> lock(served_mutex);
 	requested.push_back(path);
 	auto it = served.find(path);

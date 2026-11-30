@@ -11,6 +11,7 @@ enum NativeMemcardResult
 
 enum NativeMemcardResult NativeMemcard_SetRoot(const char *root_path);
 void NativeMemcard_ClearRoot(void);
+int NativeMemcard_FirstCardDirectory(char *out, int capacity);
 enum NativeMemcardResult NativeMemcard_CloneRoot(const char *src_root, const char *dst_root);
 enum NativeMemcardResult NativeMemcard_CloneCurrentRoot(const char *dst_root);
 enum NativeMemcardResult NativeMemcard_RemoveRoot(const char *root_path);

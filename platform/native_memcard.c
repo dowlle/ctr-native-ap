@@ -145,6 +145,11 @@ internal int NativeMemcard_PathExists(const char *path)
 #endif
 }
 
+int NativeMemcard_FirstCardDirectory(char *out, int capacity)
+{
+	return NativeMemcard_BuildSlotRoot(out, capacity, NativeMemcard_ActiveRoot(), 0);
+}
+
 internal int NativeMemcard_PathIsDirectory(const char *path)
 {
 #if defined(_WIN32)
@@ -468,7 +473,9 @@ internal void NativeMemcard_AddFoundName(const char *name)
 	int i;
 	int insert;
 
-	if (s_memcardFind.count >= NATIVE_MEMCARD_MAX_FOUND_FILES)
+	/* AP room settings and transaction files are not retail card entries. */
+	if (strncmp(name, "BASCUS-94426-SLOTS.ap.json", sizeof("BASCUS-94426-SLOTS.ap.json") - 1) == 0 ||
+	    s_memcardFind.count >= NATIVE_MEMCARD_MAX_FOUND_FILES)
 	{
 		return;
 	}
