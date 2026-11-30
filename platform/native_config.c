@@ -82,7 +82,14 @@ NativeConfig g_config = {
 #endif
 };
 
+#ifdef CTR_AP_LAP_UPLOAD
+static char g_lapUploadKey[66];
+#endif
+
 const ConfigEntry g_configEntries[] = {
+#ifdef CTR_AP_LAP_UPLOAD
+	{"Lap Upload", "lap_upload_key", "", CFG_STRING, g_lapUploadKey, 0, sizeof g_lapUploadKey, 0},
+#endif
 #ifdef CTR_AP
 	{"Video & QoL", "device_aware_labels", "Button Prompts", CFG_BOOL, &g_config.deviceAwareLabels},
 #endif
@@ -410,7 +417,7 @@ static void WriteEntryLine(FILE *f, const ConfigEntry *e)
 		fprintf(f, "%s = %d\n", e->key, *(int *)e->valuePtr);
 }
 
-void NativeConfig_Save(void)
+static bool NativeConfig_WriteIni(FILE *replacement)
 {
 	// Read the existing file first (before truncating it): NativeConfig_Save must
 	// carry through any section or key this build's entry table does not own.
@@ -437,11 +444,11 @@ void NativeConfig_Save(void)
 		fclose(rf);
 	}
 
-	FILE *f = fopen("config.ini", "w");
+	FILE *f = replacement ? replacement : fopen("config.ini", "w");
 	if (!f)
 	{
 		free(existing);
-		return;
+		return false;
 	}
 
 	// Writing the file marks config.ini as authoritative from here on, so the AP
@@ -464,12 +471,11 @@ void NativeConfig_Save(void)
 			}
 			WriteEntryLine(f, e);
 		}
-		fclose(f);
-		return;
+		const bool ok = !ferror(f) && (!replacement || NativeFs_FlushToDisk(f));
+		return fclose(f) == 0 && ok;
 	}
 
-	// Generously sized flag per owned entry; the entry table is small.
-	bool written[64] = {false};
+	bool written[sizeof g_configEntries / sizeof g_configEntries[0]] = {false};
 
 	char section[64] = "";
 	char *cursor = existing;
@@ -516,8 +522,7 @@ void NativeConfig_Save(void)
 				if (FindConfigEntry(section, key, &idx))
 				{
 					WriteEntryLine(f, &g_configEntries[idx]); // owned: current value
-					if (idx < (int)(sizeof(written) / sizeof(written[0])))
-						written[idx] = true;
+					written[idx] = true;
 				}
 				else
 				{
@@ -544,7 +549,7 @@ void NativeConfig_Save(void)
 	const char *lastSection = NULL;
 	for (int i = 0; i < g_numConfigEntries; i++)
 	{
-		if (i < (int)(sizeof(written) / sizeof(written[0])) && written[i])
+		if (written[i])
 			continue;
 		const ConfigEntry *e = &g_configEntries[i];
 		if (lastSection == NULL || strcmp(e->section, lastSection) != 0)
@@ -555,5 +560,67 @@ void NativeConfig_Save(void)
 		WriteEntryLine(f, e);
 	}
 
-	fclose(f);
+	const bool ok = !ferror(f) && (!replacement || NativeFs_FlushToDisk(f));
+	return fclose(f) == 0 && ok;
 }
+
+#ifdef CTR_AP_LAP_UPLOAD
+// A key already submitted to the service must survive a failed config write.
+static bool NativeConfig_WriteUploadIni(void)
+{
+	char path[72];
+	FILE *file = NULL;
+	const unsigned long long stamp = (unsigned long long)SDL_GetTicksNS();
+	for (int attempt = 0; !file && attempt < 8; attempt++)
+	{
+		snprintf(path, sizeof path, "config.ini.lap-upload-%llx-%d.tmp", stamp, attempt);
+		file = NativeFs_CreateExclusive(path);
+	}
+	if (!file)
+		return false;
+#ifndef _WIN32
+	if (fchmod(fileno(file), S_IRUSR | S_IWUSR) != 0)
+	{
+		fclose(file);
+		NativeFs_Delete(path);
+		return false;
+	}
+#endif
+	if (!NativeConfig_WriteIni(file) || !NativeFs_Replace(path, "config.ini"))
+	{
+		NativeFs_Delete(path);
+		return false;
+	}
+	NativeFs_FlushDirectory(".");
+	return true;
+}
+#endif
+
+void NativeConfig_Save(void)
+{
+#ifdef CTR_AP_LAP_UPLOAD
+	if (g_lapUploadKey[0])
+	{
+		NativeConfig_WriteUploadIni();
+		return;
+	}
+#endif
+	NativeConfig_WriteIni(NULL);
+}
+
+#ifdef CTR_AP_LAP_UPLOAD
+const char *NativeConfig_LapUploadKey(void)
+{
+	return g_lapUploadKey;
+}
+
+bool NativeConfig_SetLapUploadKey(const char key[65])
+{
+	memcpy(g_lapUploadKey, key, 65);
+	g_lapUploadKey[65] = '\0';
+	if (NativeConfig_WriteUploadIni())
+		return true;
+	g_lapUploadKey[0] = '\0';
+	return false;
+}
+#endif

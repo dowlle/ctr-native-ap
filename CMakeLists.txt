@@ -12,6 +12,7 @@ set(CTR_NATIVE_VERSION "0.1.0-beta.6.1")
 # Build mod:    cmake -S . -B build-ap -DCTR_AP=ON   (outputs ctr_native_ap.exe)
 option(CTR_AP "Build with Archipelago integration" OFF)
 option(CTR_AP_CHARACTER_LOOKS "Enable the experimental character look hooks" OFF)
+option(CTR_AP_LAP_UPLOAD "Enable the experimental AI lap upload action" OFF)
 # CI release packaging (tools/ci/build-clients.sh) sets this ON so the window
 # title is the plain version. Local builds leave it OFF and keep the dev
 # marker "| Internal" in the title. Title only; no other behaviour changes.
@@ -326,6 +327,10 @@ if(CTR_AP)
     # SDL3's process API, so the library sees SDL's headers.
     target_sources(ap_net PRIVATE ap/ap_solo.cpp)
     target_link_libraries(ap_net PRIVATE SDL3::SDL3)
+    if(CTR_AP_LAP_UPLOAD)
+        target_sources(ap_net PRIVATE ap/ap_lap_upload.cpp ap/ap_lap_upload_http.cpp)
+        target_compile_definitions(ctr_native PRIVATE CTR_AP_LAP_UPLOAD)
+    endif()
     if(CTR_CUSTOM_TRACKS)
         target_sources(ap_net PRIVATE ap/ap_custom_track_download.cpp ap/ap_track_registry.cpp ap/ap_track_consent.cpp)
         target_compile_definitions(ap_net PRIVATE CTR_CUSTOM_TRACKS)
@@ -395,7 +400,7 @@ if(CTR_AP)
     if(WIN32)
         target_link_libraries(ctr_native ws2_32 crypt32)
         # WinHTTP: the custom-track downloader and the signed updater (#301).
-        if(CTR_CUSTOM_TRACKS OR NOT CTR_AP_AUTHORING)
+        if(CTR_CUSTOM_TRACKS OR CTR_AP_LAP_UPLOAD OR NOT CTR_AP_AUTHORING)
             target_link_libraries(ctr_native winhttp)
         endif()
     else()

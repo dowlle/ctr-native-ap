@@ -1,0 +1,23 @@
+#ifndef AP_LAP_UPLOAD_HTTP_H
+#define AP_LAP_UPLOAD_HTTP_H
+
+#include <string>
+#include <vector>
+
+namespace ap_lap_upload
+{
+struct Endpoint
+{
+	const char *host;
+	const char *port;
+};
+
+inline constexpr char kPath[] = "/api/ctr/lap-uploads/v1";
+inline constexpr char kMediaType[] = "application/vnd.ctr.lap-upload";
+inline constexpr char kConsent[] = "1";
+
+// Returns the HTTP status, or zero if no trusted response was received.
+int Post(const Endpoint &endpoint, const std::string &key, const std::vector<unsigned char> &body);
+}
+
+#endif
