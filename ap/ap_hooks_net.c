@@ -46,6 +46,11 @@ static void AP_NetTick(struct GameTracker *gGT)
 			snprintf(pass, sizeof pass, "%s", g_config.password);
 		}
 
+		char cardDir[1024];
+		if (!NativeMemcard_FirstCardDirectory(cardDir, sizeof cardDir) ||
+		    !AP_SaveRoom_Init(cardDir, uri, slot, pass))
+			AP_AppendLog("[AP] Cannot read Adventure save room settings.\n");
+
 		// Approved startup change: with NEITHER a config.ini [Connection] uri NOR an
 		// ap-config.txt present, do NOT auto-dial the localhost default. Skip the dial
 		// and surface a hint (log + the menu's status line show "not connected"); the

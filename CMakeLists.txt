@@ -324,7 +324,7 @@ if(CTR_AP)
     endif()
     # #89 solo mode: bundled runtime jobs and the private solo server. It uses
     # SDL3's process API, so the library sees SDL's headers.
-    target_sources(ap_net PRIVATE ap/ap_solo.cpp)
+    target_sources(ap_net PRIVATE ap/ap_solo.cpp ap/ap_save_room.cpp)
     target_link_libraries(ap_net PRIVATE SDL3::SDL3)
     if(CTR_CUSTOM_TRACKS)
         target_sources(ap_net PRIVATE ap/ap_custom_track_download.cpp ap/ap_track_registry.cpp ap/ap_track_consent.cpp)
