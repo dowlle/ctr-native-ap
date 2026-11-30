@@ -186,7 +186,7 @@ static int readyYamlState, readyYamlStarts;
 int AP_Solo_ExportReadyYamlStart(void) { readyYamlStarts++; readyYamlState = AP_SOLO_JOB_RUNNING; return 1; }
 void AP_Solo_ExportReadyYamlResult(char *out, size_t size)
 {
-    snprintf(out, size, "Exported 21 tracks, 2 omitted. Saved to: solo/exports/ready-tracks-example.yaml");
+    snprintf(out, size, "Exported 21 tracks, 2 omitted. Saved to: solo/exports/ready-tracks-17ac.yaml");
 }
 int AP_Solo_JobState(void) { return readyYamlState; }
 const char *AP_Solo_JobErrorText(void) { return "Could not save the YAML."; }
@@ -566,7 +566,9 @@ int main(void)
     frame(BTN_CROSS, NULL); CHECK(readyYamlStarts == 1 && s_ctExporting);
     frame(BTN_R1, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctExporting);
     readyYamlState = AP_SOLO_JOB_DONE;
-    frame(0, "library-bulk-export-saved"); CHECK(!s_ctExporting && has("Exported 21 tracks"));
+    frame(0, NULL); CHECK(!s_ctExporting && s_ctSub == CT_SUB_INFO);
+    frame(0, "library-bulk-export-saved"); CHECK(has("Exported 21 tracks") && has("ready-tracks-17ac.yaml"));
+    frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_CONTROLS);
     frame(BTN_UP, NULL);
     /* Search: the keyboard opens; cancel restores the old query. */
     frame(BTN_UP, NULL); frame(BTN_UP, NULL); CHECK(s_ctControlSel[0] == 1);

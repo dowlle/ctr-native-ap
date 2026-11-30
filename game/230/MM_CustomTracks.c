@@ -1267,13 +1267,18 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
             }
             else if (state != AP_SOLO_JOB_RUNNING)
             {
+                char result[CT_TEXT_MAX];
                 if (state == AP_SOLO_JOB_DONE)
-                    AP_Solo_ExportReadyYamlResult(s_ctMessage, sizeof s_ctMessage);
+                {
+                    AP_Solo_ExportReadyYamlResult(result, sizeof result);
+                    CT_Info("Export Ready YAML", result);
+                }
                 else
-                    CT_SetMessage(AP_Solo_JobErrorText());
+                    CT_Info("Could not export YAML", AP_Solo_JobErrorText());
                 AP_Solo_JobClear();
-                s_ctPageClock = 0;
                 s_ctExporting = 0;
+                s_ctMessage[0] = 0;
+                return;
             }
             tapped = 0;
         }
