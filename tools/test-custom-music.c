@@ -288,8 +288,15 @@ int main(int argc, char **argv)
 	// deterministic retail race level per key, stable for one room and track.
 	CHECK(CTR_CUSTOM_MUSIC_FALLBACK_TRACKS == 18);
 	CHECK(CustomMusic_FallbackPick(0, "coco-park-2025") == 14);
-	CHECK(CustomMusic_FallbackPick(0x123456789abcdef0ULL, "coco-park-2025/1.0.0") == 14);
-	CHECK(CustomMusic_FallbackPick(7, "coco-park-2025/1.1.0") == 14);
+	CHECK(CustomMusic_FallbackPick(0x123456789abcdef0ULL, "custom/coco-park-2025/1.0.0") == 14);
+	CHECK(CustomMusic_FallbackPick(7, "package/coco-park-2025/1.1.0") == 14);
+	CHECK(CustomMusic_FallbackPick(7, "custom/release-st-patrick-adventure-slot-55/1.1.0") == 14);
+	CHECK(CustomMusic_FallbackPick(7, "package/release-st-patrick-adventure-slot-55/1.1.0") == 14);
+	CHECK(CustomMusic_FallbackPick(7, "custom/crash-30anniversary-adventure-track-26/1.0.0") == 14);
+	CHECK(CustomMusic_FallbackPick(7, "package/release-st-patrick-adventure-track-10/1.0.0") == 14);
+	CHECK(CustomMusic_FallbackPick(7, "custom/coco-park-2025-night/1.1.0") ==
+	      CustomMusic_FallbackPick(7, "coco-park-2025-night/1.1.0"));
+	CHECK(!CustomMusic_IsCocoParkKey("coco-park-2025-night/1.1.0"));
 	for (i = 0; i < 64; i++)
 	{
 		char key[16];
