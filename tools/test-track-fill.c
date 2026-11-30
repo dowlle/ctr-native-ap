@@ -18,7 +18,7 @@ static struct Driver driver;
 static struct Instance instances[AP_CONTENT_MAX_FILL_CRATES], kart;
 static struct Thread threads[8], kart_thread;
 static struct Crate crate_objects[8];
-static struct Model models[3], weapon_model;
+static struct Model models[3], weapon_model, fruit_model;
 static struct BigHeader bigfile;
 static struct CustomTrackRaceContext context;
 static ctr_content_pad pad;
@@ -67,6 +67,7 @@ void RB_Fruit_GetScreenCoords(struct PushBuffer *pb, struct Instance *i, s16 *xy
 static int sanity_pickups;
 int AP_SanityPickup(struct Instance *inst, struct Driver *d) { (void)inst; assert(d == &driver); return ++sanity_pickups; }
 int AP_TrapSuppressCrateReward(struct Driver *d) { (void)d; return 0; }
+int MixRNG_Scramble(void) { return 2; }
 void AP_TiziOnWeaponBoxHit(struct Driver *d, struct Instance *inst) { (void)d; (void)inst; }
 int OtherFX_Play(u32 id, int flags) { assert(id == 0x5d); (void)flags; return 0; }
 u16 INSTANCE_GetNumAnimFrames(struct Instance *inst, int index) { (void)inst; (void)index; return 0; }
@@ -91,7 +92,7 @@ struct Thread *PROC_BirthWithObject(int flags, void *tick, const char *name, str
 struct Instance *INSTANCE_Birth3D(struct Model *model, const char *name, struct Thread *t)
 {
 	assert(born < AP_CONTENT_MAX_FILL_CRATES && t == NULL &&
-	       (strcmp(name, "ap-fill-crate") == 0 || strcmp(name, "ap-fill-weapon") == 0));
+	       (!strcmp(name, "ap-fill-crate") || !strcmp(name, "ap-fill-weapon") || !strcmp(name, "ap-fill-fruit")));
 	struct Instance *inst = &instances[born++];
 	memset(inst, 0, sizeof *inst);
 	memset(inst->matrix.m, 0x7a, sizeof inst->matrix.m);
@@ -209,7 +210,7 @@ static int break_with(const struct Instance *inst, int modelID, struct Thread *b
 int main(void)
 {
 	const ctr_content_fill_crate crates[] = {
-		{{1000, 0, 0}, 1}, {{2000, 0, 0}, 2}, {{3000, 0, 0}, 3},
+		{{1000, 0, 0}, 1, {0}}, {{2000, 0, 0}, 2, {0}}, {{3000, 0, 0}, 3, {0}},
 	};
 	sdata_static.gGT = &tracker;
 	sdata_static.ptrBigfile1 = &bigfile;
@@ -248,9 +249,12 @@ int main(void)
 					assert((apFillCrateModels[model]->headers[header].ptrTexLayout[i]->tpage &
 					        AP_TPAGE_SIDELOAD_MASK) == AP_TPAGE_TIME_CRATE_BITS);
 		assert(apFillWeaponModel->id == PU_RANDOM_CRATE && !strcmp(apFillWeaponModel->name, "crate_question"));
+		assert(apFillFruitModel->id == PU_FRUIT_CRATE && !strcmp(apFillFruitModel->name, "crate_fruit"));
 		for (int header = 0; header < 2; ++header)
 			for (int i = 0; i < (header ? 2 : 20); ++i) {
 				const struct TextureLayout *layout = apFillWeaponModel->headers[header].ptrTexLayout[i];
+				assert((layout->tpage & AP_TPAGE_SIDELOAD_MASK) == AP_TPAGE_TIME_CRATE_BITS && layout->v0 >= 128);
+				layout = apFillFruitModel->headers[header].ptrTexLayout[i];
 				assert((layout->tpage & AP_TPAGE_SIDELOAD_MASK) == AP_TPAGE_TIME_CRATE_BITS && layout->v0 >= 128);
 			}
 		printf("retail weapon crate hitbox: flag %04x radius %d squared %d lift %d\n", apFillWeaponHitboxTemplate.flag,
@@ -268,6 +272,8 @@ int main(void)
 			apFillCrateModels[i] = &models[i];
 		weapon_model.id = PU_RANDOM_CRATE;
 		apFillWeaponModel = &weapon_model;
+		fruit_model.id = PU_FRUIT_CRATE;
+		apFillFruitModel = &fruit_model;
 		apFillWeaponHitboxTemplate = retail_weapon_hitbox;
 		apFillWeaponHitboxLift = 48;
 		apFillWeaponHitboxReady = 1;
@@ -477,9 +483,37 @@ int main(void)
 		context.mode = AP_CONTENT_MODE_RELIC;
 	}
 
+	// An ordinary Wumpa crate uses the same search and keeps its own model ID.
+	born = thread_count = 0;
+	tracker.JitPools.instance.taken.first = NULL;
+	tracker.JitPools.instance.free.count = 1;
+	tracker.gameMode1 = 0;
+	context.mode = AP_CONTENT_MODE_TROPHY;
+	package.fill_fruit_count = 1;
+	package.fill_fruit[0] = (ctr_content_fill_fruit){{8000, 12, 0}, {0, -4, 0}};
+	AP_TrackFillWeaponSpawn(&tracker);
+	assert(born == 1 && !AP_TrackFillWeaponCount(&tracker));
+	assert(instances[0].model == apFillFruitModel && instances[0].matrix.t[0] == 8000);
+	struct BSP *fruit_hit = weapon_hitbox(&instances[0], COLL_FIXED_BSPLEAF_TestInstance, 0, 1);
+	assert(fruit_hit && fruit_hit->data.hitbox.instDef->modelID == PU_FRUIT_CRATE);
+	struct ScratchpadStruct fruit_collision = {0};
+	fruit_collision.Input1.modelID = DYNAMIC_PLAYER;
+	assert(RB_CrateFruit_LInC(&instances[0], &kart_thread, &fruit_collision) == 1);
+	assert(instances[0].scale.x == 0 && driver.PickupWumpaHUD.numCollected == 7);
+	struct Thread *fruit_grow = instances[0].thread;
+	for (int frame = 0; frame < 60 && instances[0].thread; ++frame)
+		RB_CrateAny_ThTick_Grow(fruit_grow);
+	assert(instances[0].scale.x == 0x1000 && !instances[0].thread);
+	puts("PASS: Wumpa crate hitbox, fruit reward and regrowth");
+	package.fill_fruit_count = 0;
+	born = thread_count = 0;
+	tracker.JitPools.instance.taken.first = NULL;
+	tracker.gameMode1 = RELIC_RACE;
+	context.mode = AP_CONTENT_MODE_RELIC;
+
 	const char *positions = getenv("CTR_TEST_FILL_POSITIONS");
 	if (positions) {
-		ctr_content_fill_crate parsed[AP_CONTENT_MAX_FILL_CRATES];
+		ctr_content_fill_crate parsed[AP_CONTENT_MAX_FILL_CRATES] = {0};
 		int count;
 		FILE *input = fopen(positions, "r");
 		assert(input && fscanf(input, "%d", &count) == 1 && count > 0 && count <= AP_CONTENT_MAX_FILL_CRATES);

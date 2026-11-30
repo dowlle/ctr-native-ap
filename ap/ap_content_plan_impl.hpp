@@ -236,11 +236,29 @@ static void fill_position(const J &pos, int16_t (&xyz)[3]) {
         xyz[axis] = (int16_t)number(pos[axis], -32768, 32767);
 }
 
+static bool authored_fill_source(const std::string &value) {
+    if (value.empty() || value.size() > 64 || value.front() == '-' || value.back() == '-') return false;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const char c = value[i];
+        if (c == '-') {
+            if (value[i - 1] == '-') return false;
+        } else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void fill_record(const J &fill, const J &lev, int laps, const int (&targets)[3],
                         std::vector<ctr_content_fill_crate> &out, std::vector<ctr_content_fill_weapon> &weapons_out,
                         ctr_content_package &package) {
-    fields(fill, {"schema", "lev_sha256", "generator", "donors", "families",
-                  "counts", "relic_targets", "fill_sha256"});
+    const bool authored = fill.is_object() && fill.contains("donors") && fill.at("donors") == J::array();
+    if (authored)
+        fields(fill, {"schema", "lev_sha256", "generator", "donors", "families",
+                      "counts", "relic_targets", "fill_sha256", "source"});
+    else
+        fields(fill, {"schema", "lev_sha256", "generator", "donors", "families",
+                      "counts", "relic_targets", "fill_sha256"});
     number(fill.at("schema"), 1, 1);
     need(fill.at("lev_sha256") == lev, "track fill LEV hash differs from the package pin");
     const auto &generator = fill.at("generator");
@@ -248,7 +266,15 @@ static void fill_record(const J &fill, const J &lev, int laps, const int (&targe
     need(generator.at("name") == "ctr-track-fill", "unsupported track fill generator");
     number(generator.at("version"), 1, 1);
     const auto &donors = fill.at("donors");
-    need(donors.is_array() && !donors.empty() && donors.size() <= 2, "track fill donor count");
+    if (authored) {
+        const auto &source = fill.at("source");
+        fields(source, {"kind", "provenance"});
+        const auto &provenance = source.at("provenance");
+        need(source.at("kind") == "authored" && provenance.is_string() &&
+             authored_fill_source(provenance.get_ref<const std::string &>()), "invalid authored track fill source");
+    } else {
+        need(donors.is_array() && !donors.empty() && donors.size() <= 2, "track fill donor count");
+    }
     std::set<std::string> seen{lev.get<std::string>()};
     bool has_ruled_donor = false;
     for (const auto &donor : donors) {
@@ -335,6 +361,7 @@ static void fill_record(const J &fill, const J &lev, int laps, const int (&targe
         need((source == "donor_ruling" || source == "start_ground" || source == "default_usf") &&
              (source != "start_ground" || item.rank == 0) && (source != "default_usf" || item.rank == 2),
              "invalid track fill weapon crate rank");
+        need(!authored || source != "donor_ruling", "an authored fill requires weapon crate ranks on the target");
         need(weapon_positions.insert({item.pos[0], item.pos[1], item.pos[2]}).second,
              "track fill weapon crates repeat a position");
         weapons_out.push_back(item);
@@ -345,6 +372,8 @@ static void fill_record(const J &fill, const J &lev, int laps, const int (&targe
          "track fill time crate count");
     need(!has_ruled_donor || (donors.size() == 1 && crates.empty() && letters.empty() && fruit.empty() && grid.is_null()),
          "a ruled weak donor requires a weapon-only fill");
+    need(!authored || (crates.empty() && letters.empty() && grid.is_null()),
+         "an authored fill requires weapon or Wumpa crate placements on the target");
     const int count = (int)crates.size();
     number(counts.at("time_crates"), count, count);
     out.reserve(count);
