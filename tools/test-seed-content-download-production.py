@@ -31,7 +31,9 @@ Cases, each checked against the file system afterwards:
      after publish; and the fallback without O_TMPFILE, including a file
      swapped onto its fresh name before the link, and a failed fsync. None writes outside
      tracks, through a link, or over or away another program's file, none
-     reports success with other bytes, and no temporary name is left.
+     reports success with other bytes, and no temporary name is left,
+ 12. a track withdrawal prevents the first request with no registry index;
+     a withdrawal received after the LEV prevents the VRM request.
 """
 from pathlib import Path
 import subprocess
@@ -40,7 +42,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "ap/ap_custom_track_download.cpp").read_text(encoding="utf-8")
 part_a = source[source.index("namespace\n{\n"):source.index("#ifdef _WIN32\nstd::wstring widen_ascii")]
-start_b = source.index("bool hash_matches(")
+start_b = source.index("// One allow-listed GET")
 part_b = source[start_b:source.index("#ifdef CTR_CUSTOM_PACKAGES\n// Track Manager", start_b)]
 
 prelude = r'''
@@ -53,6 +55,7 @@ prelude = r'''
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -121,18 +124,43 @@ extern "C" int mkdirat(int dir, const char *name, mode_t mode)
 	return real(dir, name, mode);
 }
 #include "ap_track_consent.h"
-// The track author permission check (A4-74): the real resolver is
-// ap/ap_track_consent.cpp (tools/test-track-consent.cpp). Here it allows,
-// unless a case sets g_permission, and records which Saphi track was asked.
-static int g_permission = AP_TRACK_PERMISSION_ALLOW, g_permission_track = -1;
-extern "C" int ap_track_permission(int track, int author, int saphi, const char *key)
-{ (void)author; (void)saphi; (void)key; g_permission_track = track; return g_permission; }
-extern "C" const char *ap_track_permission_text(void) { return "The author has not allowed in-game download."; }
-extern "C" int ap_track_consent_saphi_author(int track) { return track == 121 ? 12 : 0; }
-extern "C" int ap_track_saphi_id_from_url(const char *url)
+#include "ap_track_registry.h"
+
+static std::atomic<bool> withdrawn{false};
+bool ap_https_get(const char *host, const std::string &path, size_t max_bytes,
+                  std::vector<unsigned char> &body, std::string &error)
 {
-	const char *at = url ? std::strstr(url, "/tracks/") : nullptr;
-	return at ? std::atoi(at + 8) : 0;
+	if (std::strcmp(host, AP_TRACK_CONSENT_HOST) || path != AP_TRACK_CONSENT_PATH)
+	{
+		error = "unexpected registry or consent request";
+		return false;
+	}
+	using nlohmann::json;
+	json consent = {{"format", 1}, {"authors", json::array({
+		{{"saphi_author_id", 4}, {"name", "Fixture Author"},
+		 {"client_listing", {{"status", "granted"}, {"scope", "all_saphi_tracks"}}}}})},
+		{"tracks", json::array()}};
+	if (withdrawn)
+		consent["tracks"].push_back({{"track_key", "fixture-withdrawn"}, {"saphi_track_id", 101},
+		                              {"client_listing", {{"status", "withdrawn"}}}});
+	const std::string text = consent.dump();
+	body.assign(text.begin(), text.end());
+	return body.size() <= max_bytes;
+}
+
+static bool refresh_consent(bool withdraw)
+{
+	withdrawn = withdraw;
+	if (!ap_track_consent_refresh("")) return false;
+	for (int i = 0; i < 2000; i++)
+	{
+		int source = AP_TRACK_CONSENT_SOURCE_NONE;
+		const int state = ap_track_consent_status(&source, nullptr, 0);
+		if (state != AP_TRACK_CONSENT_LOADING)
+			return state == AP_TRACK_CONSENT_DONE && source == AP_TRACK_CONSENT_SOURCE_LIVE;
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	return false;
 }
 '''
 
@@ -141,7 +169,9 @@ stub = r'''
 std::map<std::string, std::vector<unsigned char>> served;
 std::vector<std::string> requested;
 std::mutex served_mutex;
-bool https_get(const std::string &path, size_t max_bytes, std::vector<unsigned char> &body, std::string &error)
+bool withdraw_after_lev = false;
+bool https_get_host(const std::string &, const std::string &path, size_t max_bytes,
+                    std::vector<unsigned char> &body, std::string &error, HttpOutcome &)
 {
 	std::lock_guard<std::mutex> lock(served_mutex);
 	requested.push_back(path);
@@ -149,6 +179,11 @@ bool https_get(const std::string &path, size_t max_bytes, std::vector<unsigned c
 	if (it == served.end()) { error = "Could not reach Project Saphi: stub network failure"; return false; }
 	if (it->second.size() > max_bytes) { error = "too large"; return false; }
 	body = it->second;
+	if (withdraw_after_lev && path == "/api/v2/tracks/101/downloads/1" && !refresh_consent(true))
+	{
+		error = "fixture consent refresh failed";
+		return false;
+	}
 	return true;
 }
 '''
@@ -231,6 +266,22 @@ int main()
 	const std::string ls = sha(lev), vs = sha(vrm);
 	const uint32_t lb = (uint32_t)lev.size(), vb = (uint32_t)vrm.size();
 	std::string detail;
+
+	// Consent is available even though the separate identity index has not loaded.
+	serve(lb, vb);
+	ap_track_consent_note_saphi(101, 4, AP_TRACK_PERMISSION_ALLOW);
+	expect(ap_track_registry_status(nullptr, nullptr, 0) == AP_TRACK_REGISTRY_IDLE &&
+	       refresh_consent(true), "track-specific withdrawal loaded independently of the registry");
+	expect(!ap_custom_track_download_start_pinned(tracks.c_str(), pkg.c_str(), api, "1.0.2", ls.c_str(), lb, vs.c_str(), vb) &&
+	       requests() == 0 && !exists(pkg), "withdrawn track starts no request despite the author's and Saphi's grants");
+	expect(refresh_consent(false), "load the earlier grant");
+	withdraw_after_lev = true;
+	expect(ap_custom_track_download_start_pinned(tracks.c_str(), pkg.c_str(), api, "1.0.2", ls.c_str(), lb, vs.c_str(), vb),
+	       "a transfer can start with the grant present");
+	expect(finish(detail) == AP_CT_DOWNLOAD_FAILED && requests() == 2 && !exists(pkg) &&
+	       detail.find("has not allowed") != std::string::npos, "withdrawal after LEV prevents VRM and leaves no files");
+	withdraw_after_lev = false;
+	expect(refresh_consent(false), "restore the grant for the other download cases");
 
 	// 1. Unsafe roots.
 	serve(lb, vb);
@@ -471,8 +522,10 @@ with tempfile.TemporaryDirectory() as tmp:
     src, exe = Path(tmp) / "seed_download.cpp", Path(tmp) / "seed_download"
     src.write_text(prelude + part_a + stub + part_b + tests, encoding="utf-8")
     subprocess.run(["g++", "-m32", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                    "-I" + str(root / "ap"), "-I" + str(root / "ap/vendor/json/include"),
-                    str(src), "-o", str(exe), "-lcrypto", "-pthread", "-ldl"], check=True, cwd=root)
+                    "-I" + str(root / "ap"), "-I" + str(root / "include"),
+                    "-I" + str(root / "ap/vendor/json/include"), str(src),
+                    "ap/ap_track_consent.cpp", "ap/ap_track_registry.cpp",
+                    "-o", str(exe), "-lcrypto", "-pthread", "-ldl"], check=True, cwd=root)
     subprocess.run([str(exe)], check=True, cwd=root)
 print("PASS: Current Seed download: unsafe roots, size pins, network failures, hash mismatches, links and an existing "
       "different file all refuse with no folder or file changed; a failed VRM keeps only the verified LEV; races never "
