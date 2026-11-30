@@ -16,6 +16,7 @@ enum RoomGate {
 	ROOM_GATE_DELETE, ROOM_GATE_REMOVE_SEED, ROOM_GATE_COPY, ROOM_GATE_OVERWRITE_COPY
 };
 static enum RoomGate s_roomGate;
+static int s_soloRoomLabelsRequested;
 static APSaveRoom s_pickedRoom;
 static int s_roomRow, s_newAdventure, s_boundRow = -1, s_activeRoomRow = -1;
 static int s_firstSaveRow = -1, s_pendingWriteRow = -1, s_pendingDelete, s_deleteFromLoad;
@@ -424,6 +425,9 @@ void SelectProfile_Init(u16 flags)
 void SelectProfile_Destroy(void)
 {
 	struct SelectProfileLoadSaveObj *obj;
+#ifdef CTR_AP
+	s_soloRoomLabelsRequested = 0;
+#endif
 
 	obj = (struct SelectProfileLoadSaveObj *)sdata->ptrLoadSaveObj;
 	if (obj != NULL)
@@ -1275,7 +1279,19 @@ static void SelectProfile_DrawAdvRows(struct RectMenu *menu, int color)
 		if (sdata->memcardSlot == 0)
 		{
 			char label[256];
-			AP_SaveRoom_Describe(i, label, sizeof label);
+			APSaveRoom room;
+			int hasLabel = 0;
+			if (AP_SaveRoom_Read(i, &room) && room.kind == AP_SAVE_ROOM_SOLO)
+			{
+				if (!s_soloRoomLabelsRequested && AP_Solo_SessionState() != AP_SOLO_SESSION_STOPPING &&
+				    AP_Solo_JobState() != AP_SOLO_JOB_RUNNING)
+				{
+					s_soloRoomLabelsRequested = 1;
+					AP_Solo_ListStart();
+				}
+				hasLabel = AP_Solo_CachedRoomLabel(room.roomId, room.player, label, sizeof label);
+			}
+			if (!hasLabel) AP_SaveRoom_Describe(i, label, sizeof label);
 			DecalFont_DrawLineBox(label, x + 5, y + 0x36, 0xd2, FONT_SMALL, WHITE,
 				i == menu->rowSelected ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_CONNECTION,
 				sdata->gGT->backBuffer->otMem.uiOT);

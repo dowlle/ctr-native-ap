@@ -339,7 +339,7 @@ saves, solo seeds and the disc image are never touched by an update.
 
 ## Playing solo, without a server
 
-From 0.3.0 the client can make and host a single-player seed itself. Choose
+Play Solo can host one to four CTR players on your computer. Choose
 **PLAY SOLO** on the title screen, or choose **Play Solo seed → Choose seed**
 for a save in **Options → Connection**.
 
@@ -350,7 +350,7 @@ for a save in **Options → Connection**.
   Arenas, Bosses and so on). Cross opens a group, Left and Right change a
   value, Square shows what an option does, and Continue goes on. Settings that
   are lists, such as the track and weapon pools, are not on the screen; set
-  them in a YAML. DeathLink is off in solo, because nobody else is in the room.
+  them in a YAML. DeathLink is off for every local player.
 - When custom tracks are installed, a preset or a YAML then shows **Custom
   Tracks**, with Cortex Vortex once its files are installed. Cross on a track
   cycles: not used, **In pool** (the seed may use it) and **Own pad** (it gets
@@ -364,10 +364,21 @@ for a save in **Options → Connection**.
   its descriptor: from a room that used the track, or a descriptor file in the
   `solo/tracks` folder.
 - **Import YAML file** takes a YAML you made with the YAML Builder.
-- **Import room file** takes a one-player CTR room (`.archipelago` or
-  `AP_*.zip`) generated elsewhere.
-- Your solo seeds are listed with their progress. Cross resumes one; Square shows
-  its details and lets you delete it.
+- **Import room file** accepts a generated `.archipelago` or `AP_*.zip`
+  with one to four players, all playing Crash Team Racing.
+- To create a local multiworld, open **Players** on the **Review** screen.
+  Set the count, then select each player and enter their AP name. Left and
+  Right on a player change their preset or YAML. Custom-track picks and
+  option edits apply to everyone. Return to Review and choose **Generate**.
+- When starting the seed from the title screen, **Which save slots join?**
+  asks for a different Adventure save on memory card 1 for every player.
+  Check each save's existing room and confirm your choices. Then choose the
+  player you want to play. From Options, you can bind one available player
+  to the selected save.
+- Loading a linked save connects as that player. Items and traps sent to
+  another local player wait for that player to load their save. Reaching your
+  goal releases your remaining items. The seed list shows **Done** once every
+  player has reached their goal. Square opens the seed details.
 
 The client starts a private Archipelago server on your own computer
 (127.0.0.1, ports 38301 to 38320) and connects to it; nothing goes over the
