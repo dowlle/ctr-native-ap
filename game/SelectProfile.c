@@ -12,13 +12,18 @@
 #include <platform/native_menu.h>
 #include <platform/native_memcard.h>
 enum RoomGate {
-	ROOM_GATE_IDLE, ROOM_GATE_NONE, ROOM_GATE_SLOT_ACTION, ROOM_GATE_REPLACE, ROOM_GATE_CONNECTING,
+	ROOM_GATE_IDLE, ROOM_GATE_NONE, ROOM_GATE_SLOT_ACTION, ROOM_GATE_CONNECTION_CHOICE,
+	ROOM_GATE_DRAFT_EDIT, ROOM_GATE_REPLACE, ROOM_GATE_SAVE_RETRY, ROOM_GATE_RESTORE, ROOM_GATE_CONNECTING,
 	ROOM_GATE_CHANGED, ROOM_GATE_FAILED, ROOM_GATE_STORAGE, ROOM_GATE_EDIT,
 	ROOM_GATE_DELETE, ROOM_GATE_REMOVE_SEED, ROOM_GATE_COPY, ROOM_GATE_OVERWRITE_COPY
 };
 static enum RoomGate s_roomGate;
 static int s_soloRoomLabelsRequested;
 static APSaveRoom s_pickedRoom;
+static APSaveRoom s_originalRoom, s_overwriteDraft;
+static int s_usingOverwriteDraft, s_overwriteSaveRow = -1;
+/* Native SLOTS file: 0x100-byte icon, then RefreshCard_QueueMainSave's 0x1680 bytes. */
+static unsigned char s_overwriteBackup[0x100 + 0x1680];
 static int s_roomRow, s_newAdventure, s_boundRow = -1, s_activeRoomRow = -1;
 static int s_firstSaveRow = -1, s_pendingWriteRow = -1, s_pendingDelete, s_deleteFromLoad;
 static int s_detachedHubRow = -1, s_restoringHub;
@@ -60,11 +65,14 @@ static void SelectProfile_LeaveRoom(void)
 {
 	AP_Net_LeaveSave();
 	s_activeRoomRow = -1;
+	s_overwriteSaveRow = -1;
 }
 
 static void SelectProfile_OpenAdventureRows(int row)
 {
 	s_newAdventure = 0;
+	s_usingOverwriteDraft = 0;
+	s_overwriteSaveRow = -1;
 	s_detachedHubRow = -1;
 	s_restoringHub = 0;
 	s_firstSaveRow = -1;
@@ -796,6 +804,27 @@ static void SelectProfile_SaveAdvProfile(int slot)
 {
 	struct MemcardProfile *memcard = SelectProfile_MemcardProfile();
 
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+	if (s_overwriteSaveRow >= 0)
+	{
+		const int offset = 0x100 + OFFSETOF(struct MemcardProfile, advProgress) + slot * sizeof(struct AdvProgress);
+		char fingerprint[17];
+		if (slot != s_overwriteSaveRow || !AP_SaveRoom_CanCommitBinding(slot, &s_overwriteDraft) ||
+		    NativeMemcard_ReadSaveData("bu00:BASCUS-94426-SLOTS", s_overwriteBackup, sizeof s_overwriteBackup, 0) != NATIVE_MEMCARD_OK)
+		{
+			s_roomGate = ROOM_GATE_SAVE_RETRY;
+			return;
+		}
+		AP_SaveRoom_Fingerprint(s_overwriteBackup + offset, sizeof(struct AdvProgress), fingerprint);
+		if (strcmp(fingerprint, s_roomFingerprint) ||
+		    memcmp(s_overwriteBackup + 0x100 + OFFSETOF(struct MemcardProfile, advProgress),
+		           memcard->advProgress, sizeof memcard->advProgress))
+		{
+			s_roomGate = ROOM_GATE_SAVE_RETRY;
+			return;
+		}
+	}
+#endif
 	sdata->unk_8008d73C_relatedToRowHighlighted = slot;
 	SelectProfile_CopyGameProgressToCard();
 	memcard->advProgress[slot] = sdata->advProgress;
@@ -803,7 +832,9 @@ static void SelectProfile_SaveAdvProfile(int slot)
 	if (sdata->memcardSlot == 0 && s_activeRoomRow >= 0)
 	{
 		s_pendingDelete = 0;
-		if (AP_SaveRoom_Read(s_activeRoomRow, &s_pendingBinding))
+		if (s_overwriteSaveRow == slot)
+			s_pendingBinding = s_overwriteDraft;
+		if (s_overwriteSaveRow == slot || AP_SaveRoom_Read(s_activeRoomRow, &s_pendingBinding))
 		{
 			s_pendingWriteRow = slot;
 			AP_SaveRoom_Fingerprint(&memcard->advProgress[slot], sizeof sdata->advProgress, s_pendingBinding.fingerprint);
@@ -817,21 +848,38 @@ static void SelectProfile_SaveAdvProfile(int slot)
 }
 
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+static int SelectProfile_RestoreOverwrite(void)
+{
+	if (NativeMemcard_WriteSaveData("bu00:BASCUS-94426-SLOTS", s_overwriteBackup, 0x100,
+	                               s_overwriteBackup + 0x100, 0x1680) != NATIVE_MEMCARD_OK) return 0;
+	memcpy(sdata->ptrToMemcardBuffer2, s_overwriteBackup + 0x100, 0x1680);
+	return 1;
+}
+
 /* RefreshCard calls this only for the actual native card write, before it
    reports the result to the menu. A failed card write leaves bindings alone. */
 void SelectProfile_RoomCardWritten(int ok)
 {
 	int row = s_pendingWriteRow;
 	s_pendingWriteRow = -1;
-	if (row < 0 || !ok) return;
+	if (row < 0) return;
 	APSaveRoom empty = {0};
-	if (!AP_SaveRoom_Write(row, s_pendingDelete ? &empty : &s_pendingBinding))
+	int committingOverwrite = !s_pendingDelete && row == s_overwriteSaveRow;
+	if (!ok && !committingOverwrite) return;
+	int written = committingOverwrite ? ok && AP_SaveRoom_CommitBinding(row, &s_pendingBinding) :
+		AP_SaveRoom_Write(row, s_pendingDelete ? &empty : &s_pendingBinding);
+	if (!written)
 	{
 		s_roomGate = ROOM_GATE_STORAGE;
+		if (committingOverwrite)
+			s_roomGate = SelectProfile_RestoreOverwrite() ? ROOM_GATE_SAVE_RETRY : ROOM_GATE_RESTORE;
 		return;
 	}
 	if (!s_pendingDelete)
+	{
 		s_activeRoomRow = row;
+		if (committingOverwrite) s_overwriteSaveRow = -1;
+	}
 	else
 	{
 		if (row == s_activeRoomRow) SelectProfile_LeaveRoom();
@@ -865,7 +913,9 @@ static void SelectProfile_BeginRoom(int row)
 	s_roomSeed[0] = 0;
 	s_waitForDataSince = 0;
 	SelectProfile_LeaveRoom();
-	if (!AP_SaveRoom_Read(row, &s_pickedRoom))
+	if (s_usingOverwriteDraft)
+		s_pickedRoom = s_overwriteDraft;
+	else if (!AP_SaveRoom_Read(row, &s_pickedRoom))
 	{
 		s_roomGate = ROOM_GATE_STORAGE;
 		return;
@@ -915,7 +965,7 @@ static void SelectProfile_ApplyRoom(struct RectMenu *menu)
 		snprintf(s_pickedRoom.seed, sizeof s_pickedRoom.seed, "%s", s_roomSeed);
 		if (!s_newAdventure)
 			snprintf(s_pickedRoom.fingerprint, sizeof s_pickedRoom.fingerprint, "%s", s_roomFingerprint);
-		if (!AP_SaveRoom_Write(s_roomRow, &s_pickedRoom))
+		if (!s_usingOverwriteDraft && !AP_SaveRoom_Write(s_roomRow, &s_pickedRoom))
 		{
 			SelectProfile_LeaveRoom();
 			s_roomGate = ROOM_GATE_STORAGE;
@@ -939,6 +989,12 @@ static void SelectProfile_ApplyRoom(struct RectMenu *menu)
 	}
 	if (s_newAdventure)
 	{
+		if (s_usingOverwriteDraft)
+		{
+			s_overwriteDraft = s_pickedRoom;
+			s_overwriteSaveRow = s_roomRow;
+			s_usingOverwriteDraft = 0;
+		}
 		s_newAdventure = 0;
 		SelectProfile_InitAndDestroy();
 		RefreshCard_StopMemcardAction();
@@ -954,6 +1010,30 @@ static void SelectProfile_ApplyRoom(struct RectMenu *menu)
 	*SelectProfile_AllProfiles_ActionActive() = 1;
 	*SelectProfile_AllProfiles_ActionDone() = 1;
 	sdata->boolError = 1;
+}
+
+void SelectProfile_OverwriteDraftResult(const APSaveRoom *room)
+{
+	if (s_roomGate != ROOM_GATE_DRAFT_EDIT) return;
+	if (room) s_overwriteDraft = *room;
+	s_roomGate = room ? ROOM_GATE_REPLACE : ROOM_GATE_CONNECTION_CHOICE;
+}
+
+static void SelectProfile_DrawOverwriteIdentity(const APSaveRoom *room)
+{
+	char player[96], detail[384] = "";
+	if (room->kind == AP_SAVE_ROOM_NONE)
+		snprintf(player, sizeof player, "Play offline");
+	else
+		snprintf(player, sizeof player, "%s: %s", room->kind == AP_SAVE_ROOM_SOLO ? "Solo" : "Online", room->player);
+	if (room->kind == AP_SAVE_ROOM_HOSTED && AP_SaveRoom_ShowAddress())
+		snprintf(detail, sizeof detail, "%s", room->server);
+	if (room->kind == AP_SAVE_ROOM_SOLO && !AP_Solo_CachedRoomLabel(room->roomId, room->player, detail, sizeof detail))
+		snprintf(detail, sizeof detail, "%s", room->seed[0] ? room->seed : room->roomId);
+	unsigned int *ot = sdata->gGT->backBuffer->otMem.uiOT;
+	DecalFont_DrawLineBox(player, 256, 99, 464, FONT_SMALL, JUSTIFY_CENTER | WHITE, TEXT_MARQUEE, TEXT_SLOT_CONNECTION, ot);
+	if (detail[0])
+		DecalFont_DrawLineBox(detail, 256, 113, 464, FONT_SMALL, JUSTIFY_CENTER | WHITE, TEXT_MARQUEE, TEXT_SLOT_SOLO_VALUE, ot);
 }
 
 /* Poll the same per-room sync barrier used for door history. That barrier
@@ -976,12 +1056,27 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 	int confirm = (tap & BTN_CROSS_one) != 0;
 	const char *prompt = "", *options = "@: Back";
 	const char *backRow = NULL;
+	int promptY = 0x50;
 	char message[256];
-	if (tap & (BTN_CIRCLE | BTN_TRIANGLE))
+	if ((tap & (BTN_CIRCLE | BTN_TRIANGLE)) && s_roomGate != ROOM_GATE_RESTORE)
 	{
+		if (s_roomGate == ROOM_GATE_SAVE_RETRY)
+		{
+			s_firstSaveRow = s_overwriteSaveRow;
+			SelectProfile_InitAndDestroy();
+			RefreshCard_StopMemcardAction();
+			sdata->ptrDesiredMenu = &data.menuSubmitName;
+			SubmitName_RestoreName(0);
+		}
 		if (s_roomGate == ROOM_GATE_CONNECTING || s_roomGate == ROOM_GATE_CHANGED ||
 		    s_roomGate == ROOM_GATE_FAILED) SelectProfile_LeaveRoom();
-		s_roomGate = s_roomGate == ROOM_GATE_REPLACE ? ROOM_GATE_SLOT_ACTION : ROOM_GATE_IDLE;
+		if (s_roomGate == ROOM_GATE_REPLACE || s_usingOverwriteDraft)
+			s_roomGate = ROOM_GATE_CONNECTION_CHOICE;
+		else if (s_roomGate == ROOM_GATE_CONNECTION_CHOICE)
+			s_roomGate = ROOM_GATE_SLOT_ACTION;
+		else
+			s_roomGate = ROOM_GATE_IDLE;
+		s_usingOverwriteDraft = 0;
 		s_newAdventure = 0;
 		s_restoringHub = 0;
 		if (s_deleteFromLoad && s_pendingWriteRow < 0 && !*SelectProfile_AllProfiles_ActionActive())
@@ -1011,17 +1106,56 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		options = "*: Continue   [: Overwrite";
 		backRow = "@: Back";
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
-		else if (tap & BTN_SQUARE_one) s_roomGate = ROOM_GATE_REPLACE;
+		else if (tap & BTN_SQUARE_one)
+			s_roomGate = AP_SaveRoom_Read(s_roomRow, &s_originalRoom) ? ROOM_GATE_CONNECTION_CHOICE : ROOM_GATE_STORAGE;
+		break;
+	case ROOM_GATE_CONNECTION_CHOICE:
+		snprintf(message, sizeof message, "Choose a connection for Slot %d", s_roomRow + 1);
+		prompt = message;
+		promptY = 0x40;
+		SelectProfile_DrawOverwriteIdentity(&s_originalRoom);
+		options = s_originalRoom.kind == AP_SAVE_ROOM_NONE ? "*: Play offline   [: Set up" : "*: Use current   [: Set up";
+		backRow = "@: Back";
+		if (confirm)
+		{
+			s_overwriteDraft = s_originalRoom;
+			s_roomGate = ROOM_GATE_REPLACE;
+		}
+		else if (tap & BTN_SQUARE_one)
+		{
+			s_roomGate = ROOM_GATE_DRAFT_EDIT;
+			APSaveRoom empty = {0};
+			MM_ConfigOpenSaveRoomDraft(s_roomRow, menu, &empty);
+		}
+		break;
+	case ROOM_GATE_DRAFT_EDIT: return 1;
+	case ROOM_GATE_SAVE_RETRY:
+		prompt = "Could not save this Adventure and connection.";
+		options = "*: Retry   @: Back";
+		if (confirm)
+		{
+			s_roomGate = ROOM_GATE_IDLE;
+			SelectProfile_SaveAdvProfile(s_overwriteSaveRow);
+		}
+		break;
+	case ROOM_GATE_RESTORE:
+		prompt = "Could not restore the previous save.";
+		options = "*: Retry restore";
+		if (confirm && SelectProfile_RestoreOverwrite()) s_roomGate = ROOM_GATE_SAVE_RETRY;
 		break;
 	case ROOM_GATE_REPLACE:
-		snprintf(message, sizeof message, "Overwrite Slot %d (%.*s) with a new Adventure?", s_roomRow + 1,
+		snprintf(message, sizeof message, "Overwrite Slot %d (%.*s)?", s_roomRow + 1,
 			(int)sizeof sdata->advProgress.name, SelectProfile_MemcardProfile()->advProgress[s_roomRow].name);
 		prompt = message;
+		promptY = 0x40;
+		SelectProfile_DrawOverwriteIdentity(&s_overwriteDraft);
 		options = "*: Overwrite   @: Back";
 		if (confirm)
 		{
 			s_newAdventure = 1;
+			s_usingOverwriteDraft = 1;
 			SelectProfile_BeginRoom(s_roomRow);
+			if (s_roomGate == ROOM_GATE_NONE) SelectProfile_ApplyRoom(menu);
 		}
 		break;
 	case ROOM_GATE_COPY:
@@ -1096,8 +1230,18 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
 		else if (tap & BTN_SQUARE_one)
 		{
-			s_roomGate = ROOM_GATE_EDIT;
-			MM_ConfigOpenSaveRoom(s_roomRow, menu);
+			if (s_usingOverwriteDraft)
+			{
+				SelectProfile_LeaveRoom();
+				s_usingOverwriteDraft = s_newAdventure = 0;
+				s_roomGate = ROOM_GATE_DRAFT_EDIT;
+				MM_ConfigOpenSaveRoomDraft(s_roomRow, menu, &s_overwriteDraft);
+			}
+			else
+			{
+				s_roomGate = ROOM_GATE_EDIT;
+				MM_ConfigOpenSaveRoom(s_roomRow, menu);
+			}
 		}
 		break;
 	case ROOM_GATE_STORAGE:
@@ -1105,7 +1249,7 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		break;
 	case ROOM_GATE_IDLE: break;
 	}
-	DecalFont_DrawMultiLine((char *)prompt, 0x100, 0x50, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | ORANGE);
+	DecalFont_DrawMultiLine((char *)prompt, 0x100, promptY, 0x1d0, FONT_SMALL, JUSTIFY_CENTER | ORANGE);
 	DecalFont_DrawLine(NativeMenu_Labels(options), 0x100, 0x85, FONT_SMALL, JUSTIFY_CENTER | WHITE);
 	if (backRow)
 		DecalFont_DrawLine(NativeMenu_Labels(backRow), 0x100, 0x95, FONT_SMALL, JUSTIFY_CENTER | WHITE);
