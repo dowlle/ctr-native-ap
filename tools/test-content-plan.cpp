@@ -1400,6 +1400,30 @@ int main(int argc, char **argv) {
     expect(!ap_content_plan_item(35010122) && !ap_content_plan_item(35010188) && !ap_content_plan_item(35010189),
            "pack items are not counted families");
     {
+        J shop = packs;
+        shop["ctr_options"]["trap_display"] = 1;
+        shop["ctr_options"]["shop_trap_items_salt"] = 2147483647;
+        for (int mode : {1, 2, 3}) {
+            shop["ctr_options"]["shop_trap_items"] = mode;
+            // Re-parse and bind exactly as on reconnect.
+            for (int reconnect = 0; reconnect < 2; ++reconnect)
+                expect(parse(shop) && bind_room(shop) && ctr_cfg.shop_trap_items == mode &&
+                       ctr_cfg.shop_trap_items_salt == 2147483647u && ctr_cfg.trap_display == 1,
+                       "shop trap settings survive room admission and reconnect");
+        }
+        shop["ctr_options"]["shop_trap_items_salt"] = 4294967296ull;
+        expect(parse(shop) && ctr_cfg.shop_trap_items == 0 &&
+               ctr_cfg.shop_trap_items_salt == 0 && ctr_cfg.trap_display == 1,
+               "oversized shop salt does not wrap into a valid disguise");
+        shop["ctr_options"].erase("shop_trap_items_salt");
+        expect(parse(shop) && ctr_cfg.shop_trap_items == 0, "missing salt leaves ordinary shop display");
+        shop["ctr_options"]["shop_trap_items_salt"] = 0;
+        expect(parse(shop) && ctr_cfg.shop_trap_items == 3 && ctr_cfg.shop_trap_items_salt == 0,
+               "zero is a valid shop salt");
+        expect(parse(packs) && bind_room(packs) && ctr_cfg.shop_trap_items == 0 &&
+               ctr_cfg.shop_trap_items_salt == 0, "older room clears both shop fields");
+    }
+    {
         J plain = packs;
         for (const char *key : {"death_link_send", "warp_pad_item_display", "ap_item_type_colors"}) plain["ctr_options"].erase(key);
         plain.erase("trap_identities");

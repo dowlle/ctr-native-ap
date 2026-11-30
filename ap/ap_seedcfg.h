@@ -614,6 +614,8 @@ typedef struct
 	// 1 as_progression, 2 mixed with trap_display_salt. Display only.
 	int trap_display;
 	unsigned trap_display_salt;
+	int shop_trap_items;
+	unsigned shop_trap_items_salt;
 	// ctr_options.box_locations (always emitted on ordinary rooms, present on a
 	// content-plan envelope exactly with its item_boxes record). Absent is off.
 	// Read only so Spoiler Items knows the seed has AP boxes, and therefore an

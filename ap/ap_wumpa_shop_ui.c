@@ -40,7 +40,7 @@ static struct
 	char msg[48];
 	long long buying;     // code of the purchase in flight, -1 none
 	int hinted[AP_WUMPA_SHOP_HUBS];
-	char hintedSeed[96]; // the seed and slot the hinted flags belong to
+	char hintedSeed[108]; // the room, seed and slot the hinted flags belong to
 } ap_wshop = {.buying = -1};
 
 // The green load/save rows with WUMPA SHOP first (ap_wumpa_shop_menu.h).
@@ -83,7 +83,7 @@ static void AP_WShopSay(const char *text)
 static void AP_WShopHint(int hub)
 {
 	long long codes[AP_WUMPA_SHOP_MAX_SLOTS];
-	char seed[40], slot[24], room[32], id[96];
+	char seed[40], slot[24], room[32], id[sizeof ap_wshop.hintedSeed];
 	int n = 0, k;
 	seed[0] = slot[0] = room[0] = '\0';
 	ap_net_seed_name(seed, (int)sizeof seed);
@@ -106,9 +106,16 @@ static void AP_WShopHint(int hub)
 		int known, keep;
 		if (ap_net_location_checked(code) || ap_net_wumpa_bought(code))
 			continue;
-		// A2-23: progression only. Items not scouted yet: try again next open.
+		// Filters need real scout flags. Try again next open if any are unknown.
 		// The lookup is its own statement: C leaves argument order unspecified.
 		known = ap_net_scout_known(code, NULL, NULL, &flags);
+		if (ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF)
+		{
+			if (!known)
+				return;
+			if (flags & AP_ITEM_FLAG_TRAP)
+				continue;
+		}
 		keep = AP_HintFilter_Progression(ctr_cfg.shop_hints_progression_only, known, flags);
 		if (keep == AP_HINT_LATER)
 			return;
@@ -275,15 +282,19 @@ static void AP_WShopDrawRow(int hub, int k, int y, int selected)
 	}
 	{
 		char alias[40];
-		if (known && AP_ItemDisplayAlias(item, alias, (int)sizeof alias))
+		int remoteTrap = ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF &&
+		                 (flags & AP_ITEM_FLAG_TRAP) && player != ap_net_self_slot();
+		if (known && !remoteTrap && AP_ItemDisplayAlias(item, alias, (int)sizeof alias))
 			AP_CeremonySanitize(alias, itemS, (int)sizeof itemS);
 	}
 	state = AP_WShopSlotState(hub, k);
 	if (known)
 	{
-		const char *disguise = AP_TrapDisplayShopName(ctr_cfg.trap_display, ctr_cfg.trap_display_salt,
-		                                            s->code, flags, state == AP_WUMPA_SLOT_SOLD);
-		if (disguise)
+		char disguise[AP_SHOP_TRAP_NAME_CAP];
+		flags = AP_ShopTrapDisplay(ctr_cfg.shop_trap_items, ctr_cfg.shop_trap_items_salt,
+		                           ctr_cfg.trap_display, ctr_cfg.trap_display_salt,
+		                           s->code, flags, state == AP_WUMPA_SLOT_SOLD, disguise);
+		if (disguise[0])
 			snprintf(itemS, sizeof itemS, "%s", disguise);
 	}
 	if (AP_CeremonyNameIsBlank(itemS))
@@ -292,9 +303,7 @@ static void AP_WShopDrawRow(int hub, int k, int y, int selected)
 		snprintf(name, sizeof name, "%s (%s)", itemS, playerS);
 	else
 		snprintf(name, sizeof name, "%s", itemS);
-	color = known ? AP_ClassFontColor(AP_TrapDisplayShopFlags(ctr_cfg.trap_display, ctr_cfg.trap_display_salt,
-	                                                          s->code, flags))
-	              : WHITE;
+	color = known ? AP_ClassFontColor(flags) : WHITE;
 	switch (state)
 	{
 	case AP_WUMPA_SLOT_SOLD:
