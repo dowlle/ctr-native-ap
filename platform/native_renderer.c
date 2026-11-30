@@ -2023,12 +2023,19 @@ int NativeRenderer_DisplayRectToWindow(int x, int y, int w, int h, int *outX, in
 		return 0;
 	}
 
-	const float density = SDL_GetWindowPixelDensity(g_window);
-	const float scale = density > 0.0f ? 1.0f / density : 1.0f;
-	const int windowLeft = (int)SDL_floorf((s_presentViewport.x + ((float)left * s_presentViewport.w) / displayW) * scale);
-	const int windowTop = (int)SDL_floorf((s_presentViewport.y + ((float)top * s_presentViewport.h) / displayH) * scale);
-	const int windowRight = (int)SDL_ceilf((s_presentViewport.x + ((float)right * s_presentViewport.w) / displayW) * scale);
-	const int windowBottom = (int)SDL_ceilf((s_presentViewport.y + ((float)bottom * s_presentViewport.h) / displayH) * scale);
+	int windowWidth, windowHeight;
+	if (!SDL_GetWindowSize(g_window, &windowWidth, &windowHeight) || windowWidth <= 0 || windowHeight <= 0)
+	{
+		return 0;
+	}
+
+	// Fractional scaling can round the drawable's width and height independently.
+	const double scaleX = (double)windowWidth / g_windowWidth;
+	const double scaleY = (double)windowHeight / g_windowHeight;
+	const int windowLeft = (int)SDL_floor((s_presentViewport.x + ((double)left * s_presentViewport.w) / displayW) * scaleX);
+	const int windowTop = (int)SDL_floor((s_presentViewport.y + ((double)top * s_presentViewport.h) / displayH) * scaleY);
+	const int windowRight = (int)SDL_ceil((s_presentViewport.x + ((double)right * s_presentViewport.w) / displayW) * scaleX);
+	const int windowBottom = (int)SDL_ceil((s_presentViewport.y + ((double)bottom * s_presentViewport.h) / displayH) * scaleY);
 
 	if (outX != NULL)
 	{
