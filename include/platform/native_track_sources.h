@@ -58,11 +58,12 @@ static inline int TrackSources_HexEqual(const char *a, const char *b)
    are ordered so Saphi wins, then the likeliest patch; out gets a copy with
    alsoPatch set when a later row names another patch. NULL out only tests for
    a hit. Returns 0 for an unknown LEV or VRM. */
-static inline int TrackSources_Find(const char *levSha256, const char *vrmSha256, struct TrackSource *out)
+static inline int TrackSources_FindKind(const char *levSha256, const char *vrmSha256, int kind, struct TrackSource *out)
 {
 	int i, first = -1, also = -1;
 	for (i = 0; i < TRACK_SOURCE_COUNT; i++)
 	{
+		if (kind && g_trackSources[i].kind != kind) continue;
 		if (!TrackSources_HexEqual(g_trackSources[i].lev, levSha256)) continue;
 		if (vrmSha256 && !TrackSources_HexEqual(g_trackSources[i].vrm, vrmSha256)) continue;
 		if (first < 0) first = i;
@@ -78,17 +79,22 @@ static inline int TrackSources_Find(const char *levSha256, const char *vrmSha256
 	return 1;
 }
 
+static inline int TrackSources_Find(const char *levSha256, const char *vrmSha256, struct TrackSource *out)
+{
+	return TrackSources_FindKind(levSha256, vrmSha256, 0, out);
+}
+
 /* The player-facing sentence, plain printable ASCII, "" for an unknown LEV.
    saphi: "Download from Project Saphi." Patch: "Import <file> (slot N) from
    <page>." The page is shown without its scheme; a patch with no known page
    says only the file and slot. */
-static inline void TrackSources_Hint(const char *levSha256, const char *vrmSha256, char *out, size_t size)
+static inline void TrackSources_HintKind(const char *levSha256, const char *vrmSha256, int kind, char *out, size_t size)
 {
 	struct TrackSource s;
 	const char *page;
 	if (!out || size == 0) return;
 	out[0] = '\0';
-	if (!TrackSources_Find(levSha256, vrmSha256, &s)) return;
+	if (!TrackSources_FindKind(levSha256, vrmSha256, kind, &s)) return;
 	if (s.kind == TRACK_SOURCE_SAPHI)
 	{
 		snprintf(out, size, "Download from Project Saphi.");
@@ -102,5 +108,10 @@ static inline void TrackSources_Hint(const char *levSha256, const char *vrmSha25
 		snprintf(out, size, "Import %s (slot %d).", s.patchFile, s.slot);
 	if (s.alsoPatch && strlen(out) + 8 < size)
 		snprintf(out + strlen(out), size - strlen(out), " Also in %s.", s.alsoPatch);
+}
+
+static inline void TrackSources_Hint(const char *levSha256, const char *vrmSha256, char *out, size_t size)
+{
+	TrackSources_HintKind(levSha256, vrmSha256, 0, out, size);
 }
 #endif

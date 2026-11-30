@@ -47,7 +47,7 @@ def render_table(registry):
         raise ValueError("unsupported registry schema")
 
     rows = []
-    lev_hashes = set()
+    pairs = set()
     for track in registry["tracks"]:
         for revision in track["revisions"]:
             downloads = revision.get("provenance", {}).get("saphi_downloads", [])
@@ -64,9 +64,10 @@ def render_table(registry):
                     ids[kind] = saphi_id(download["download_id"])
                 lev = file_hash(revision["files"]["lev"]["sha256"])
                 vrm = file_hash(revision["files"]["vrm"]["sha256"])
-                if lev in lev_hashes:
-                    raise ValueError(f"duplicate Saphi LEV {lev}")
-                lev_hashes.add(lev)
+                pair = (lev, vrm)
+                if pair in pairs:
+                    raise ValueError(f"duplicate Saphi file pair {lev} {vrm}")
+                pairs.add(pair)
                 title = c_string(track["display_title"])
                 track_id = saphi_id(track["provenance"]["saphi"]["track_id"])
                 rows.append((track_id, ids["lev"], ids["vrm"], lev, vrm, title))

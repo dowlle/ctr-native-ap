@@ -115,6 +115,7 @@ static uint32_t reg_generation = 1;
 static char reg_cache[512], reg_lev[80], reg_root[512], reg_pin_lev[80], reg_pin_vrm[80];
 static int reg_track, reg_lev_id, reg_vrm_id;
 static uint32_t reg_lev_bytes, reg_vrm_bytes;
+static uint32_t reg_expected_lev_bytes = 810876;
 int ap_track_registry_refresh(const char *cache) { reg_refreshes++; snprintf(reg_cache, sizeof reg_cache, "%s", cache); return 1; }
 int ap_track_registry_status(int *source, char *detail, int n)
 {
@@ -123,14 +124,14 @@ int ap_track_registry_status(int *source, char *detail, int n)
 	return reg_state;
 }
 uint32_t ap_track_registry_generation(void) { return reg_generation; }
-/* The registry's one entry: LEV reg_lev, VRM REG_VRM, sizes 810876 and 458808. */
+/* The registry's one entry: LEV reg_lev, VRM reg_vrm, VRM size 458808. */
 #define REG_VRM "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 static const char *reg_vrm = REG_VRM;
 int ap_track_registry_lookup(const char *lev, uint32_t lb, const char *vrm, uint32_t vb, struct ApTrackRegistryMatch *m)
 {
 	if (reg_result == AP_TRACK_REGISTRY_NO_INDEX) return reg_result;
 	if (strcmp(lev, reg_lev) || strcmp(vrm, reg_vrm)) return AP_TRACK_REGISTRY_NOT_LISTED;
-	if (lb != 810876 || vb != 458808) return AP_TRACK_REGISTRY_PIN_CONFLICT;
+	if (lb != reg_expected_lev_bytes || vb != 458808) return AP_TRACK_REGISTRY_PIN_CONFLICT;
 	if (reg_result == AP_TRACK_REGISTRY_MATCH && m)
 	{
 		memset(m, 0, sizeof *m);
@@ -477,6 +478,22 @@ int main(void)
 	n = AP_SeedContentRows(rows, AP_SEED_ROWS_MAX);
 	expect(rows[1].registry == AP_SEED_REGISTRY_NOT_ON_SAPHI && rows[1].source == AP_SEED_SOURCE_MANUAL,
 	       "a live \"not on Saphi\" answer is never overridden by the table");
+	/* An old cached registry records Sid's House as patch-only. Its newly
+	   registered Saphi pair is byte-identical to the patch version. */
+	reg_source = AP_TRACK_REGISTRY_SOURCE_CACHED;
+	reg_expected_lev_bytes = packages[1].lev_bytes = 733040;
+	snprintf(packages[1].lev_sha256, sizeof packages[1].lev_sha256, "%s",
+	         "985663bf855f45fd8b71fe23ada322effb738c5fcf55cbd6c2710f95c631b112");
+	snprintf(packages[1].vrm_sha256, sizeof packages[1].vrm_sha256, "%s",
+	         "cab7eda4763a754cfda17d9b4a94f467df3ed5e01c38fe17ee1f7bc22fe922d6");
+	snprintf(reg_lev, sizeof reg_lev, "%s", packages[1].lev_sha256);
+	reg_vrm = packages[1].vrm_sha256; reg_generation++;
+	n = AP_SeedContentRows(rows, AP_SEED_ROWS_MAX);
+	expect(rows[1].registry == AP_SEED_REGISTRY_NOT_ON_SAPHI && rows[1].source == AP_SEED_SOURCE_MANUAL &&
+	       !strcmp(rows[1].source_hint, "Import nightmarefueled.xdelta (slot 55). Also in LRG2Pancho.xdelta."),
+	       "an old registry's patch-only result preserves the import hint for a shared Saphi and patch pair");
+	reg_source = AP_TRACK_REGISTRY_SOURCE_LIVE;
+	reg_expected_lev_bytes = packages[1].lev_bytes = 810876;
 	reg_vrm = REG_VRM; reg_result = AP_TRACK_REGISTRY_MATCH; snprintf(reg_lev, sizeof reg_lev, "other"); reg_generation++;
 	snprintf(packages[1].lev_sha256, sizeof packages[1].lev_sha256, "%s",
 	         "f59b5f953babac7b781916ef8aa0d5e9c1553d6056a8d760d46434c3c3c3ac86");
