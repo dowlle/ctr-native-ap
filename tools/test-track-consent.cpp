@@ -329,6 +329,21 @@ int main(int argc, char **argv)
 	CHECK(ap_track_permission(2, 0, U, nullptr) == U);
 	{
 		json c = json::parse(v1);
+		c["tracks"].push_back({{"track_key", "fixture-withdrawn"}, {"saphi_track_id", 900},
+		                        {"client_listing", grant("withdrawn", nullptr)}});
+		c["tracks"].push_back({{"track_key", "fixture-grant"}, {"saphi_track_id", 902},
+		                        {"client_listing", grant("granted", nullptr)}});
+		serve(true, c.dump(), registry_fixture());
+		CHECK(ap_track_consent_refresh(cache.c_str()) == 1 && wait_consent(&source) == AP_TRACK_CONSENT_DONE);
+		CHECK(ap_track_registry_status(nullptr, nullptr, 0) == AP_TRACK_REGISTRY_IDLE);
+		CHECK(ap_track_permission(900, 1, A, nullptr) == D);         // Browse and catalogue install
+		CHECK(ap_track_permission(900, 0, A, "room-folder") == D);   // install by pins or compiled source
+		CHECK(ap_track_permission(0, 1, A, "fixture-withdrawn") == D);
+		CHECK(ap_track_permission(901, 1, A, nullptr) == A);         // same author, another track
+		CHECK(ap_track_permission(902, 0, D, nullptr) == D);         // an ID can never convey a grant
+	}
+	{
+		json c = json::parse(v1);
 		c["tracks"].push_back({{"track_key", "unrelated-track"}, {"client_listing", grant("granted", nullptr)}});
 		serve(true, c.dump(), registry_fixture());
 		CHECK(ap_track_consent_refresh(cache.c_str()) == 1 && wait_consent(&source) == AP_TRACK_CONSENT_DONE);
