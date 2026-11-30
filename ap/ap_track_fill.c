@@ -96,21 +96,24 @@ int AP_TrackFillOfflineTier(int race_time)
 static u32 apFillRetailLev[577536 / sizeof(u32)];
 static struct Model *apFillCrateModels[3];
 static int apFillAssetState;
-// WF1: Dingo Canyon's 1P pair (BIGFILE 1 and 0) holds the retail weapon
-// crate, model 8 "crate_question", at the audited offset below.
+// Dingo Canyon's 1P pair (BIGFILE 1 and 0) holds the retail weapon and Wumpa
+// crate models at the audited offsets below.
 static u32 apFillWeaponLev[552960 / sizeof(u32)];
 static struct Model *apFillWeaponModel;
+static struct Model *apFillFruitModel;
 static const unsigned apFillWeaponModelOffset = 406760;
+static const unsigned apFillFruitModelOffset = 392060;
 
 // WF1b: see AP_TrackFillWeaponSearch.
 static struct BSP apFillWeaponHitboxTemplate; // flag, radius and radius squared
 static int apFillWeaponHitboxLift;              // centre height along the crate's up axis
 static int apFillWeaponHitboxReady;
-static struct BSP apFillWeaponHitboxes[AP_CONTENT_MAX_FILL_WEAPONS + 1];
-static struct InstDef apFillWeaponDefs[AP_CONTENT_MAX_FILL_WEAPONS];
+#define AP_FILL_MAX_PICKUP_CRATES (AP_CONTENT_MAX_FILL_WEAPONS + AP_CONTENT_MAX_FILL_FRUIT)
+static struct BSP apFillWeaponHitboxes[AP_FILL_MAX_PICKUP_CRATES + 1];
+static struct InstDef apFillWeaponDefs[AP_FILL_MAX_PICKUP_CRATES];
 static struct BSP apFillWeaponLeaf;
 
-// Retail weapon crate hitboxes (Dingo Canyon, 16 crates, 32 leaf entries): flag 0x04c0 (touch,
+// Dingo Canyon's weapon and Wumpa crates share flag 0x04c0 (touch,
 // Y axis, collidable), a sphere of radius 76 whose centre sits 48 units along
 // the crate's up axis, and a box of the centre plus and minus the radius.
 // Every crate on the donor must agree, or the fill refuses.
@@ -120,7 +123,7 @@ static int AP_TrackFillFindWeaponHitbox(u8 *body, unsigned map)
 	struct mesh_info *mesh = level->ptr_mesh_info;
 	struct InstDef *defs = level->ptrInstDefs;
 	uintptr_t lo = (uintptr_t)body, hi = lo + map;
-	int found = 0, upright = 0;
+	int found = 0, upright = 0, fruit = 0;
 	if (!mesh || !defs || (uintptr_t)mesh < lo || (uintptr_t)(mesh + 1) > hi ||
 	    (uintptr_t)defs < lo || level->numInstances > 65536 ||
 	    (uintptr_t)(defs + level->numInstances) > hi || !mesh->bspRoot ||
@@ -139,7 +142,7 @@ static int AP_TrackFillFindWeaponHitbox(u8 *body, unsigned map)
 		{
 			struct InstDef *def = hit[j].data.hitbox.instDef;
 			if (!def || (uintptr_t)def < (uintptr_t)defs || (uintptr_t)def >= (uintptr_t)(defs + level->numInstances) ||
-			    def->modelID != PU_RANDOM_CRATE)
+			    (def->modelID != PU_RANDOM_CRATE && def->modelID != PU_FRUIT_CRATE))
 				continue;
 			const int radius = hit[j].data.hitbox.radius;
 			if (radius <= 0 || hit[j].data.hitbox.unk18 != radius * radius)
@@ -174,14 +177,15 @@ static int AP_TrackFillFindWeaponHitbox(u8 *body, unsigned map)
 				apFillWeaponHitboxTemplate.data.hitbox.unk1A = hit[j].data.hitbox.unk1A;
 			}
 			++found;
+			fruit += def->modelID == PU_FRUIT_CRATE;
 		}
 	}
-	return found > 0 && upright > 0;
+	return found > 0 && upright > 0 && fruit > 0;
 }
 
 // The relic LEV/VRM pair of track 0 (BIGFILE 7 and 6) contains all three time
 // crate models. Check both pins before relocation or reading the audited
-// model and texture tables. Texture sheet slots 8 to 10 hold the weapon crate tiles.
+// model and texture tables. The other tiles come from Dingo Canyon's VRM.
 static const unsigned apFillModelOffsets[] = {389876, 388628, 391124};
 static const struct {
 	u16 tpage, clut;
@@ -198,6 +202,8 @@ static const struct {
 	{105, 16234, 128,   0, 64, 1},
 	{120, 18425, 192, 240, 16, 1},
 	{122, 29560,  96, 224, 32, 1},
+	{105, 16171, 192,   0, 64, 1},
+	{122, 29624, 128, 224, 32, 1},
 };
 
 static int AP_TrackFillDecodeTextures(const u8 *vrm, size_t size, u8 *pixels, int weapon)
@@ -274,7 +280,8 @@ int AP_TrackFillPrepare(void)
 	unsigned weaponMap = AP_TrialU32(weaponRaw);
 	LOAD_RunPtrMap((char *)weaponBody, (int *)(weaponBody + weaponMap + 4), AP_TrialU32(weaponBody + weaponMap) / 4);
 	apFillWeaponModel = (struct Model *)(weaponBody + apFillWeaponModelOffset);
-	apFillWeaponHitboxReady = apFillWeaponModel->id == PU_RANDOM_CRATE &&
+	apFillFruitModel = (struct Model *)(weaponBody + apFillFruitModelOffset);
+	apFillWeaponHitboxReady = apFillWeaponModel->id == PU_RANDOM_CRATE && apFillFruitModel->id == PU_FRUIT_CRATE &&
 	    AP_TrackFillFindWeaponHitbox(weaponBody, weaponMap);
 	if (!apFillWeaponHitboxReady)
 		goto refused;
@@ -308,12 +315,18 @@ int AP_TrackFillPrepare(void)
 			AP_TrackFillRemapTexture(model->headers[1].ptrTexLayout[i], 0);
 	}
 	for (int i = 0; i < 20; ++i)
+	{
 		AP_TrackFillRemapTexture(apFillWeaponModel->headers[0].ptrTexLayout[i], 1);
+		AP_TrackFillRemapTexture(apFillFruitModel->headers[0].ptrTexLayout[i], 1);
+	}
 	for (int i = 0; i < 2; ++i)
+	{
 		AP_TrackFillRemapTexture(apFillWeaponModel->headers[1].ptrTexLayout[i], 1);
+		AP_TrackFillRemapTexture(apFillFruitModel->headers[1].ptrTexLayout[i], 1);
+	}
 	NativeGpu_SetTimeCrateTexture(texture, AP_FILL_TEXTURE_W, AP_FILL_TEXTURE_H);
 	apFillAssetState = 1;
-	AP_LogLine("[TrackFill] retail time crate and weapon crate models and textures loaded\n");
+	AP_LogLine("[TrackFill] retail time, weapon and Wumpa crate models and textures loaded\n");
 	return 1;
 
 refused:
@@ -368,12 +381,10 @@ void AP_TrackFillSpawn(struct GameTracker *g)
 		if (!inst)
 			goto refused;
 		spawned[count] = inst;
-		memset(inst->matrix.m, 0, sizeof inst->matrix.m);
+		SVec3 rot = {{crate->rot[0], crate->rot[1], crate->rot[2]}};
+		ConvertRotToMatrix(&inst->matrix, &rot);
 		for (int axis = 0; axis < 3; ++axis)
-		{
-			inst->matrix.m[axis][axis] = 0x1000;
 			inst->matrix.t[axis] = crate->pos[axis];
-		}
 	}
 	g->timeCratesInLEV = count;
 	char line[128];
@@ -458,7 +469,8 @@ static const ctr_content_package *AP_TrackFillWeaponPackage(const char *lev, con
 		const ctr_content_package *pkg = ap_content_plan_package(i);
 		if (!pkg)
 			break;
-		if (pkg->fill_weapon_count && !strcmp(lev, pkg->lev_sha256) && !strcmp(vrm, pkg->vrm_sha256))
+		if ((pkg->fill_weapon_count || pkg->fill_fruit_count) &&
+		    !strcmp(lev, pkg->lev_sha256) && !strcmp(vrm, pkg->vrm_sha256))
 			return pkg;
 	}
 	return NULL;
@@ -499,18 +511,13 @@ int AP_TrackFillWeaponRaceActive(const struct GameTracker *g)
 	return AP_TrackFillWeaponRace(g) != NULL;
 }
 
-static int AP_TrackFillIsWeapon(const struct Instance *inst)
-{
-	return inst && apFillWeaponModel && inst->model == apFillWeaponModel;
-}
-
-// The spawned crate of fill ordinal `index` (0-based), found by its exact
-// position in the instance pool, which owns it across quick loads.
-static struct Instance *AP_TrackFillWeaponInstance(struct GameTracker *g, const ctr_content_fill_weapon *crate)
+// The instance pool owns spawned crates across quick loads.
+static struct Instance *AP_TrackFillPickupInstance(struct GameTracker *g, const int16_t pos[3],
+                                                   const struct Model *model)
 {
 	for (struct Instance *inst = (struct Instance *)g->JitPools.instance.taken.first; inst; inst = inst->next)
-		if (AP_TrackFillIsWeapon(inst) && inst->matrix.t[0] == crate->pos[0] &&
-		    inst->matrix.t[1] == crate->pos[1] && inst->matrix.t[2] == crate->pos[2])
+		if (model && inst->model == model && inst->matrix.t[0] == pos[0] &&
+		    inst->matrix.t[1] == pos[1] && inst->matrix.t[2] == pos[2])
 			return inst;
 	return NULL;
 }
@@ -526,7 +533,7 @@ struct Instance *AP_TrackFillWeaponOrdinal(struct GameTracker *g, int index)
 	const ctr_content_package *pkg = AP_TrackFillWeaponRace(g);
 	if (!pkg || index < 0 || index >= pkg->fill_weapon_count)
 		return NULL;
-	return AP_TrackFillWeaponInstance(g, &pkg->fill_weapons[index]);
+	return AP_TrackFillPickupInstance(g, pkg->fill_weapons[index].pos, apFillWeaponModel);
 }
 
 struct Instance *AP_TrackFillWeaponAt(struct GameTracker *g, int x, int y, int z, int rotY)
@@ -536,7 +543,7 @@ struct Instance *AP_TrackFillWeaponAt(struct GameTracker *g, int x, int y, int z
 	{
 		const ctr_content_fill_weapon *crate = &pkg->fill_weapons[i];
 		if (crate->pos[0] == x && crate->pos[1] == y && crate->pos[2] == z && crate->rot[1] == rotY)
-			return AP_TrackFillWeaponInstance(g, crate);
+			return AP_TrackFillPickupInstance(g, crate->pos, apFillWeaponModel);
 	}
 	return NULL;
 }
@@ -546,31 +553,44 @@ void AP_TrackFillWeaponSpawn(struct GameTracker *g)
 	const ctr_content_package *pkg = AP_TrackFillWeaponRace(g);
 	if (!pkg)
 		return;
-	struct Instance *spawned[AP_CONTENT_MAX_FILL_WEAPONS];
+	struct Instance *spawned[AP_FILL_MAX_PICKUP_CRATES];
+	const int total = pkg->fill_weapon_count + pkg->fill_fruit_count;
 	int count = 0;
-	if (!AP_TrackFillPrepare() || g->JitPools.instance.free.count < pkg->fill_weapon_count)
+	if (!AP_TrackFillPrepare() || g->JitPools.instance.free.count < total)
 		goto refused;
-	for (; count < pkg->fill_weapon_count; ++count)
+	for (; count < total; ++count)
 	{
-		const ctr_content_fill_weapon *crate = &pkg->fill_weapons[count];
-		struct Instance *inst = INSTANCE_Birth3D(apFillWeaponModel, "ap-fill-weapon", NULL);
+		const int weapon = count < pkg->fill_weapon_count;
+		const int index = weapon ? count : count - pkg->fill_weapon_count;
+		const int16_t *pos = weapon ? pkg->fill_weapons[index].pos : pkg->fill_fruit[index].pos;
+		const int16_t *angles = weapon ? pkg->fill_weapons[index].rot : pkg->fill_fruit[index].rot;
+		struct Instance *inst = INSTANCE_Birth3D(weapon ? apFillWeaponModel : apFillFruitModel,
+		                                       weapon ? "ap-fill-weapon" : "ap-fill-fruit", NULL);
 		if (!inst)
 			goto refused;
 		spawned[count] = inst;
-		SVec3 rot = {{crate->rot[0], crate->rot[1], crate->rot[2]}};
+		SVec3 rot = {{angles[0], angles[1], angles[2]}};
 		ConvertRotToMatrix(&inst->matrix, &rot);
 		for (int axis = 0; axis < 3; ++axis)
-			inst->matrix.t[axis] = crate->pos[axis];
+			inst->matrix.t[axis] = pos[axis];
 	}
 	char line[128];
-	snprintf(line, sizeof line, "[TrackFill] spawned %d weapon crates for %s\n", count, pkg->content_id);
-	AP_LogLine(line);
+	if (pkg->fill_weapon_count)
+	{
+		snprintf(line, sizeof line, "[TrackFill] spawned %d weapon crates for %s\n", pkg->fill_weapon_count, pkg->content_id);
+		AP_LogLine(line);
+	}
+	if (pkg->fill_fruit_count)
+	{
+		snprintf(line, sizeof line, "[TrackFill] spawned %d Wumpa crates for %s\n", pkg->fill_fruit_count, pkg->content_id);
+		AP_LogLine(line);
+	}
 	return;
 
 refused:
 	while (count > 0)
 		INSTANCE_Death(spawned[--count]);
-	AP_LogLine("[TrackFill] could not spawn the filled weapon crates; this race has none\n");
+	AP_LogLine("[TrackFill] could not spawn the filled pickup crates; this race has none\n");
 }
 
 // WF1b: filled crates take part in the retail collision searches. A LEV
@@ -600,18 +620,20 @@ static int AP_TrackFillWeaponHitboxes(const struct BoundingBox *search)
 		return 0;
 	const int radius = apFillWeaponHitboxTemplate.data.hitbox.radius;
 	const int reach = radius + apFillWeaponHitboxLift;
-	const int rows = pkg->fill_weapon_count < AP_CONTENT_MAX_FILL_WEAPONS ? pkg->fill_weapon_count
-	                                                                     : AP_CONTENT_MAX_FILL_WEAPONS;
+	const int rows = pkg->fill_weapon_count + pkg->fill_fruit_count;
 	int live = 0;
 	for (int row = 0; row < rows; ++row)
 	{
-		const ctr_content_fill_weapon *crate = &pkg->fill_weapons[row];
+		const int weapon = row < pkg->fill_weapon_count;
+		const int index = weapon ? row : row - pkg->fill_weapon_count;
+		const int16_t *pos = weapon ? pkg->fill_weapons[index].pos : pkg->fill_fruit[index].pos;
+		struct Model *model = weapon ? apFillWeaponModel : apFillFruitModel;
 		struct InstDef *def = &apFillWeaponDefs[row];
 		struct BSP *hit = &apFillWeaponHitboxes[row];
 		int inReach = 1;
 		for (int axis = 0; axis < 3 && inReach; ++axis)
-			inReach = crate->pos[axis] - reach <= search->max.v[axis] && search->min.v[axis] <= crate->pos[axis] + reach;
-		struct Instance *inst = inReach ? AP_TrackFillWeaponInstance(g, crate) : NULL;
+			inReach = pos[axis] - reach <= search->max.v[axis] && search->min.v[axis] <= pos[axis] + reach;
+		struct Instance *inst = inReach ? AP_TrackFillPickupInstance(g, pos, model) : NULL;
 		memset(hit, 0, sizeof *hit);
 		if (!inst)
 		{
@@ -621,10 +643,10 @@ static int AP_TrackFillWeaponHitboxes(const struct BoundingBox *search)
 			continue;
 		}
 		memset(def, 0, sizeof *def);
-		def->model = apFillWeaponModel;
+		def->model = model;
 		def->scale.x = def->scale.y = def->scale.z = 0x1000;
 		def->ptrInstance = inst;
-		def->modelID = PU_RANDOM_CRATE;
+		def->modelID = model->id;
 		*hit = apFillWeaponHitboxTemplate;
 		for (int axis = 0; axis < 3; ++axis)
 		{

@@ -213,8 +213,8 @@ static int AP_TrialLetters_Active(struct GameTracker *gGT)
     return 1;
 }
 
-static const struct AP_PlacedLetterSet *AP_TrialLetters_Custom(
-    struct GameTracker *gGT, const ctr_content_pad **out)
+static const int16_t (*AP_TrialLetters_Custom(
+    struct GameTracker *gGT, const ctr_content_pad **out))[4]
 {
 #ifdef CTR_CUSTOM_TRACKS
     const struct CustomTrackRaceContext *race = CustomTrack_StandaloneContext(gGT->levelID);
@@ -226,7 +226,12 @@ static const struct AP_PlacedLetterSet *AP_TrialLetters_Custom(
         const ctr_content_pad *pad = ap_content_plan_pad(race->physicalPad);
         if (pad && pad->placed_letters && !strcmp(pad->track_id, race->trackID)) {
             *out = pad;
-            return AP_PlacedLetters_Find(NULL, race->levSha256, race->vrmSha256);
+            const ctr_content_package *pkg = ap_content_plan_package(pad->package_index);
+            if (pkg && pkg->fill_letter_count &&
+                !strcmp(pkg->lev_sha256, race->levSha256) && !strcmp(pkg->vrm_sha256, race->vrmSha256))
+                return pkg->fill_letters;
+            const struct AP_PlacedLetterSet *set = AP_PlacedLetters_Find(NULL, race->levSha256, race->vrmSha256);
+            return set ? set->anchors : NULL;
         }
     }
 #else
@@ -245,7 +250,7 @@ int AP_TrialLetters_ReplaceBaked(struct GameTracker *gGT)
 void AP_TrialLetters_Register(struct GameTracker *gGT)
 {
     const ctr_content_pad *pad = NULL;
-    const struct AP_PlacedLetterSet *custom = AP_TrialLetters_Custom(gGT, &pad);
+    const int16_t (*custom)[4] = AP_TrialLetters_Custom(gGT, &pad);
     if ((!custom && !AP_TrialLetters_Active(gGT)) || !AP_TrialLetters_Prepare()) return;
     int origin = custom && pad->letter_glyphs[0];
     if (origin) AP_TrialLetters_BuildOriginModels();
@@ -288,11 +293,11 @@ void AP_TrialLetters_Spawn(struct GameTracker *gGT)
 {
     static const char names[3][16]={"ap-trial-c","ap-trial-t","ap-trial-r"};
     const ctr_content_pad *pad = NULL;
-    const struct AP_PlacedLetterSet *custom = AP_TrialLetters_Custom(gGT, &pad);
+    const int16_t (*custom)[4] = AP_TrialLetters_Custom(gGT, &pad);
     int i,axis,track=gGT->levelID-16;
     if ((!custom && !AP_TrialLetters_Active(gGT)) || s_trialAssets!=1) return;
     for (i=0; i<3; ++i) {
-        const short *anchor = custom ? custom->anchors[i] : AP_TRIAL_LETTER_POS[track][i];
+        const short *anchor = custom ? custom[i] : AP_TRIAL_LETTER_POS[track][i];
         struct Instance *inst=INSTANCE_BirthWithThread(STATIC_C+i,names[i],SMALL,STATIC,
             AP_TrialLetters_Tick,sizeof(struct CtrLetter),NULL);
         struct CtrLetter *obj;

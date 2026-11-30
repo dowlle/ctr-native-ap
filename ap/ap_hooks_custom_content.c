@@ -257,9 +257,19 @@ static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct Custom
 		report.measured.relicCrates = pkg->fill_crate_count;
 		report.fileAnalysis[CTR_CCV_RELIC_RACE].result = CTR_CCV_DETECTED;
 	}
+	if ((pkg->fill_letter_count && (report.measured.letterC || report.measured.letterT || report.measured.letterR)) ||
+	    (pkg->fill_fruit_count && report.measured.fruitCrates))
+	{
+		status->state = CTR_CT_MANAGER_UNSUPPORTED;
+		snprintf(status->detail, sizeof status->detail, "The LEV already has a pickup family supplied by track fill.");
+		return 0;
+	}
+	// Check the raw sanity counts separately from the effective race supply.
+	struct CustomContentVerification effective = report;
+	effective.measured.fruitCrates += pkg->fill_fruit_count;
 	if (!AP_ContentCapabilitiesHoldMasked(pkg->capabilities,
 	                                      pkg->has_relic_files ? AP_CONTENT_CAP_ALL & ~AP_CONTENT_RELIC_PAIR_CAPS : AP_CONTENT_CAP_ALL,
-	                                      &report, why, sizeof why) ||
+	                                      &effective, why, sizeof why) ||
 	    !AP_ContentSuperTurboPadsHold(pkg->super_turbo_pads, &report, why, sizeof why) ||
 	    !AP_ContentWeaponCratesHold(pkg->weapon_crates, &report, why, sizeof why) ||
 	    !AP_ContentSanityCountsHold(pkg, &report, why, sizeof why) ||
@@ -601,7 +611,8 @@ static int AP_ContentArmTrack(int cortex, int packageIndex, struct CustomTrackRa
 		if (pkg->fill_crate_count && race->mode == AP_CONTENT_MODE_RELIC && !AP_TrackFillPrepare())
 			return 0;
 		// WF1: a race that would stand filled weapon crates needs their model.
-		if (pkg->fill_weapon_count && race->mode != AP_CONTENT_MODE_RELIC && !AP_TrackFillPrepare())
+		if ((pkg->fill_weapon_count || pkg->fill_fruit_count) &&
+		    race->mode != AP_CONTENT_MODE_RELIC && !AP_TrackFillPrepare())
 			return 0;
 		m = serveRelic ? &ap_content_files[packageIndex].relicMeasured : &ap_content_files[packageIndex].measured;
 		servedLev = serveRelic ? pkg->relic_lev_sha256 : pkg->lev_sha256;
