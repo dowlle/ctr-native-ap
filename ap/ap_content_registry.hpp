@@ -6502,7 +6502,61 @@ static const char kContentRegistryJSON[] = R"CTRREG(
         0
       ],
       "needs": {
+        "weapon_crate": {
+          "5": {
+            "needs": "usf",
+            "since": 7
+          },
+          "6": {
+            "needs": "usf",
+            "since": 7
+          },
+          "7": {
+            "needs": "usf",
+            "since": 7
+          },
+          "8": {
+            "needs": "usf",
+            "since": 7
+          },
+          "9": {
+            "needs": "usf",
+            "since": 7
+          },
+          "10": {
+            "needs": "usf",
+            "since": 7
+          },
+          "11": {
+            "needs": "usf",
+            "since": 7
+          },
+          "12": {
+            "needs": "usf",
+            "since": 7
+          },
+          "13": {
+            "needs": "usf",
+            "since": 7
+          },
+          "14": {
+            "needs": "usf",
+            "since": 7
+          },
+          "15": {
+            "needs": "usf",
+            "since": 7
+          },
+          "16": {
+            "needs": "usf",
+            "since": 7
+          }
+        },
         "wumpa_crate": {
+          "2": {
+            "needs": "usf",
+            "since": 7
+          },
           "4": {
             "needs": "usf",
             "reviewed": false

@@ -370,7 +370,12 @@ static void sanity_versions() {
     const auto ids = plan_locations(legacy);
     expect(!legacy["content_plan"]["sanity"].contains("rules_version") && admit(legacy, ids),
            "older sanity room retains the Easy bridge selections");
-    for (const J &version : {J(0), J(7), J(true), J("1")}) {
+    for (int version : {6, 7}) {
+        J supported = legacy;
+        supported["content_plan"]["sanity"]["rules_version"] = version;
+        expect(admit(supported, ids), "supported sanity rules version admitted");
+    }
+    for (const J &version : {J(0), J(8), J(true), J("1")}) {
         J bad = legacy;
         bad["content_plan"]["sanity"]["rules_version"] = version;
         expect(!admit(bad, ids), "unsupported or noninteger sanity rules version refused");

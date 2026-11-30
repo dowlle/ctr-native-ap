@@ -2566,7 +2566,7 @@ for boost in ("off", "shared_global", "per_character"):
                                progressive_boost=boost), seed=3, stop_before="pre_fill").fill_slot_data()
         assert cp.validate(wire["content_plan"])
         cases.append((f"sewer-bridge-{boost}-{tier}", wire, True))
-        for version in (0, 7, True, "1"):
+        for version in (0, 8, True, "1"):
             bad = copy.deepcopy(wire)
             bad["content_plan"]["sanity"]["rules_version"] = version
             cases.append((f"sewer-bridge-version-{boost}-{tier}-{version!r}", bad, False))
@@ -2653,7 +2653,7 @@ for count in (0, 1, 5, 15, 50):
                 bad = copy.deepcopy(wire)
                 plan = bad["content_plan"]
                 if mutation == "version":
-                    plan["sanity"]["rules_version"] = 7
+                    plan["sanity"]["rules_version"] = 8
                 elif mutation == "hash":
                     next(r for r in plan["sanity"]["tracks"]
                          if r["track_id"] == "custom/toasty-terrace/1.3.0")["lev_sha256"] = "0" * 64
@@ -2682,7 +2682,7 @@ for count in (0, 1, 5, 15, 50):
                 bad = copy.deepcopy(wire)
                 plan = bad["content_plan"]
                 if mutation == "version":
-                    plan["sanity"]["rules_version"] = 7
+                    plan["sanity"]["rules_version"] = 8
                 elif mutation == "hash":
                     next(r for r in plan["sanity"]["tracks"]
                          if r["track_id"] == "custom/royal-raceway/1.0.0")["lev_sha256"] = "0" * 64
@@ -2724,7 +2724,7 @@ for count in (0, 1, 5, 15, 50):
                 bad = copy.deepcopy(wire)
                 plan = bad["content_plan"]
                 if mutation == "version":
-                    plan["sanity"]["rules_version"] = 7
+                    plan["sanity"]["rules_version"] = 8
                 elif mutation == "hash":
                     next(r for r in plan["sanity"]["tracks"] if r["track_id"] == GH)["lev_sha256"] = "0" * 64
                 elif mutation == "marker":
@@ -2748,6 +2748,21 @@ for count in (0, 1, 5, 15, 50):
                 if mutation == "free-missing":
                     native_trusts.add(f"green-refuse-{count}-{boost}-{wumpa}-{mutation}")
                 cases.append((f"green-refuse-{count}-{boost}-{wumpa}-{mutation}", bad, False))
+from worlds.ctr.test.test_hot_air_skyway_crates import crate_ranks, room_options, version_six_room
+old_crates = version_six_room()
+new_crates = make_world(room_options(), seed=3, stop_before="pre_fill").fill_slot_data()
+for version, wire in ((6, old_crates), (7, new_crates)):
+    plan = wire["content_plan"]
+    assert plan["sanity"]["rules_version"] == version and cp.validate(plan, restoring=True)
+    assert make_world({}, passthrough=copy.deepcopy(wire), stop_before="pre_fill").ctr_content_plan == plan
+    ranks = crate_ranks(plan)
+    assert len(ranks) == 27
+    assert set(ranks.values()) == ({0, 2} if version == 7 else {0})
+    assert {name for name, rank in ranks.items() if rank == 2} == (
+        {f"Hot Air Skyway: Weapon Crate {n}" for n in range(5, 17)} | {"Hot Air Skyway: Wumpa Crate 2"}
+        if version == 7 else set()
+    )
+    cases.append((f"hot-air-skyway-crates-rules-{version}", wire, True))
 # A mixed Green Hill and Royal room carries both reviewed lists, disjoint.
 from worlds.ctr.test.test_royal_raceway import PACKAGE as royal_package
 options = green_options(item_box_count=5)
