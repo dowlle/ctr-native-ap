@@ -3,10 +3,11 @@
 /* Where a missing custom track comes from (A4-2). A fixed table, keyed by the
    LEV SHA-256 every room pins, of the Project Saphi download or the xdelta
    patch the track was first published in. The rows are in
-   native_track_sources.inc. The table only decides what to tell the player and
-   which Saphi files to try: the room's hashes still decide what installs, and
-   nothing here fetches or stores a patch. A LEV that is not listed gets the
-   old text. Header-only, freestanding C, so the harnesses can include it. */
+   native_saphi_sources.inc and native_track_sources.inc. The table only
+   decides what to tell the player and which Saphi files to try: the room's
+   hashes still decide what installs, and nothing here fetches or stores a
+   patch. A LEV that is not listed gets the old text. Header-only,
+   freestanding C, so the harnesses can include it. */
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,12 +29,13 @@ struct TrackSource
 };
 
 #define TS_SAPHI(lev, vrm, title, track, levDl, vrmDl) {TRACK_SOURCE_SAPHI, lev, vrm, title, "", "", -1, "", track, levDl, vrmDl, NULL},
-#define TS_PATCH(lev, vrm, title, file, sha, slot, page) {TRACK_SOURCE_PATCH, lev, vrm, title, file, sha, slot, page, 0, 0, 0, NULL},
 static const struct TrackSource g_trackSources[] = {
-#include "native_track_sources.inc"
-};
+#include "native_saphi_sources.inc"
 #undef TS_SAPHI
+#define TS_PATCH(lev, vrm, title, file, sha, slot, page) {TRACK_SOURCE_PATCH, lev, vrm, title, file, sha, slot, page, 0, 0, 0, NULL},
+#include "native_track_sources.inc"
 #undef TS_PATCH
+};
 #define TRACK_SOURCE_COUNT ((int)(sizeof g_trackSources / sizeof g_trackSources[0]))
 
 static inline int TrackSources_HexEqual(const char *a, const char *b)

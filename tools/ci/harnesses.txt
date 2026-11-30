@@ -366,6 +366,7 @@ tools/test-track-registry-download-production.py
 tools/test-solo-seed-keys-production.py
 tools/test-feed-trap-lines.c
 tools/test-track-sources.c
+cmd pinned Saphi table :: python3 tools/generate-saphi-table.py --check
 tools/test-custom-finish.c
 tools/test-track-display-name-production.py
 tools/test-boss-reverb-production.py
