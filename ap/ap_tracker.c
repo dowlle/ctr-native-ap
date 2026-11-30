@@ -380,8 +380,8 @@ static void AP_TrackerDrawRacers(void)
 		if (hitOn) AP_TrackerProgressMark(hitX, y + 4, rows[i].hit, AP_TrackerHitCode(i));
 	}
 	{
-		if (locksOn) AP_TrackerText("RED PAD NAMES NEED THAT RACER", 32, 708, 16, TRACKER_WHITE, 1210);
-		if (hitOn) AP_TrackerText(AP_TRACKER_CHECK_LEGEND, 32, 734, 16, TRACKER_WHITE, 1210);
+		if (locksOn) AP_TrackerText("RED PAD NAMES NEED THAT RACER", 32, 717, 16, TRACKER_WHITE, 1210);
+		if (hitOn) AP_TrackerText(AP_TRACKER_CHECK_LEGEND, 32, 741, 16, TRACKER_WHITE, 1210);
 	}
 }
 
@@ -1114,7 +1114,8 @@ static void AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_content_pad 
 	term = term ? term + 1 : detail;
 	char *end = strchr(term, '\r');
 	if (end) *end = '\0';
-	snprintf(line, sizeof line, "%s   %s", label, term);
+	if (!strcmp(label, term)) term = "";
+	snprintf(line, sizeof line, "%s%s%s", label, term[0] ? "   " : "", term);
 	AP_TrackerText(line,114,222,17,TRACKER_GOLD,1052);
 }
 

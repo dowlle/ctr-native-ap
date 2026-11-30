@@ -36,6 +36,7 @@ static int held_trophies;
 static int held_keys;
 static int held_stage2;
 static int held_speed;
+static int fixture_track_open;
 AP_WumpaShopConfig ctr_wumpa_shop;
 AP_WinLogic ctr_win_logic;
 static int fixture_item_count(void *user, long id) {
@@ -93,7 +94,7 @@ int AP_LocationLogicState(long long code) {
     AP_WinLogicEnv env = AP_LocationLogicEnv();
     return index < 0 ? code%3 : AP_WinLogicInLogic(&ctr_win_logic, &env, index, 0);
 }
-int AP_ContentPadOpen(const ctr_content_pad *pad) { return pad == &pads[1]; }
+int AP_ContentPadOpen(const ctr_content_pad *pad) { return pad == &pads[1] || fixture_track_open; }
 int AP_BossGarageOpen(int boss) { return boss == 0; }
 int AP_OxideGarageOpen(void) { return 0; }
 int AP_BossGateTrackerAdvert(int boss, char *out, int cap) {
@@ -312,6 +313,13 @@ static void pictures(const char *font, const char *prefix) {
     checked_code = 0; absent_code = 0;
     ap_tracker.checks_page = ap_tracker.checks_detail = 0;
     capture(prefix, "tw1-checks");
+    pads[0].racer_lock = -1;
+    held_trophies = 4;
+    fixture_track_open = 1;
+    capture(prefix, "tw1-stage2");
+    held_stage2 = 3;
+    capture(prefix, "tw1-open");
+    fixture_track_open = 0;
     ctr_cfg.itemsanity = 1;
     checked_code = 35016001;
     capture_panel(prefix, "tw1-items", AP_TrackerDrawItems);
@@ -320,6 +328,7 @@ static void pictures(const char *font, const char *prefix) {
     capture_panel(prefix, "tw1-racers", AP_TrackerDrawRacers);
     ctr_wumpa_shop.state = AP_WUMPA_SHOP_VALID;
     ctr_wumpa_shop.slots = 4;
+    strings[0] = "GLACIER PARK";
     int hub = AP_WumpaShopHubOfLevel(GEM_STONE_VALLEY + ap_tracker.hub);
     for (int i = 0; i < 4; ++i) ctr_wumpa_shop.slot[hub][i].code = 35017000 + i;
     checked_code = 35017003;
@@ -500,6 +509,10 @@ static void logic_reason_tests(void) {
     AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
     assert(!strcmp(reason, "CRASH NEEDS ACCEL AND TURNING UPGRADES"));
     held_speed = 0;
+    wl->nodes[1] = (AP_WinLogicNode){AP_WL_T_ITEMS_SUM, 1, 0, 1};
+    wl->ids[0] = AP_WL_UNLOCK_ITEM[6];
+    AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, reason, sizeof reason);
+    assert(!strcmp(reason, "UNLOCK POLAR"));
 
     wl->nodes[2] = (AP_WinLogicNode){AP_WL_T_REQ, 1, 4, 0};
     wl->nodes[3] = (AP_WinLogicNode){AP_WL_T_FALSE};

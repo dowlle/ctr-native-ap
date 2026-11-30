@@ -107,9 +107,16 @@ static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinL
 }
 
 static inline void AP_TrackerItemGateText(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
-	const AP_WinLogicNode *leaf, char *out, size_t size)
+	const AP_WinLogicNode *leaf, const char *const racers[16], char *out, size_t size)
 {
 	unsigned mask = 0;
+	if (leaf->c == 1)
+		for (int racer = 0; racer < 16; ++racer)
+			if (wl->ids[leaf->b] == AP_WL_UNLOCK_ITEM[racer])
+			{
+				snprintf(out, size, "UNLOCK %s", racers[racer]);
+				return;
+			}
 	for (long i = 0; i < leaf->c; ++i)
 	{
 		long id = wl->ids[leaf->b + i];
@@ -159,10 +166,10 @@ static inline void AP_TrackerLogicReason(const AP_WinLogic *wl, const AP_WinLogi
 		break;
 	case AP_WL_T_ITEMS_SUM:
 	case AP_WL_T_ITEMS_DISTINCT:
-		AP_TrackerItemGateText(wl, env, leaf, reason, sizeof reason);
+		AP_TrackerItemGateText(wl, env, leaf, racers, reason, sizeof reason);
 		break;
 	case AP_WL_T_FAMILIES:
-		snprintf(reason, sizeof reason, "NEEDS MORE REQUIRED ITEMS");
+		snprintf(reason, sizeof reason, "NEEDS %ld USEFUL WEAPON TYPES", leaf->a);
 		break;
 	default:
 		snprintf(reason, sizeof reason, "NO ROUTE IN LOGIC");
