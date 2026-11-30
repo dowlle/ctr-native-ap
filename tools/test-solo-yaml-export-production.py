@@ -96,6 +96,8 @@ def stamp_requires(doc):
 
 def dump_yaml(doc, path):
     Path(path).write_text(json.dumps(doc))
+    if doc.get("fail_dump"):
+        raise OSError("simulated write failure")
 
 def main():
     command, base = sys.argv[1:3]
@@ -150,5 +152,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert settings["custom_tracks"] == [{"track_key": "new-track", "revision": "1.0.0",
                                           "files": [{"sha256": "sample"}],
                                           "relic_files": [{"sha256": "relic"}]}]
+    source.write_text(json.dumps(dict(original, fail_dump=True)))
+    failed = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                             "export-room-yaml", tmp], capture_output=True, text=True)
+    assert failed.returncode != 0 and "simulated write failure" in failed.stderr
+    assert list((temp / "yamls").iterdir()) == [room_path]
 
 print("Production YAML export checks passed")

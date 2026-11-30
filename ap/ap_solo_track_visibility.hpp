@@ -95,12 +95,16 @@ def write_host_yaml(paths, doc, folder, prefix):
             entry['track_key'] = entry.pop('content_id')
     paths.check_one(folder)
     os.makedirs(folder, exist_ok=True)
-    fd, path = tempfile.mkstemp(prefix=prefix, suffix='.yaml', dir=folder)
+    fd, staging = tempfile.mkstemp(prefix=prefix, suffix='.tmp', dir=folder)
     os.close(fd)
+    path = staging[:-4] + '.yaml'
     try:
-        scope['dump_yaml'](doc, path)
+        scope['dump_yaml'](doc, staging)
+        if os.path.lexists(path):
+            raise OSError('The export file already exists. Try saving again.')
+        os.replace(staging, path)
     except Exception:
-        os.unlink(path)
+        os.unlink(staging)
         raise
     return {'yaml_path': path}
 
