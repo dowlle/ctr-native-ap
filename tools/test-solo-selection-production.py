@@ -48,7 +48,10 @@ struct Child {
         childArgs = a; return true;
     }
 };
-static struct { std::string roomId, player; Child child; int state, phaseStart; } g_session;
+static struct { std::string roomId, player; std::map<int, std::string> players; Child child; int state, phaseStart; } g_session;
+static int AP_SaveRoom_FindSolo(const char *room, const char *player) {
+    return !strcmp(room, "1234567890abcdef") && !strcmp(player, "Polar") ? 3 : -1;
+}
 #define AP_SOLO_GETPID() 123
 static int SDL_GetTicks() { return 42; }
 static std::string SoloPath(const std::string& s) { return s; }
@@ -59,6 +62,7 @@ for signature in ('bool CopyText(', 'static int ReadRoomPlayers(', 'void ParseLi
                   'extern "C" void AP_Solo_TrackCycle(int index)',
                   'static int GenerateSeed(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_GeneratePlayers(',
                   'extern "C" int AP_Solo_SetPassword(const char *password)',
+                  'extern "C" int AP_Solo_RecipientSave(',
                   'bool SessionSpawn()'):
     fixture += function(signature)
 fixture += r'''
@@ -101,6 +105,13 @@ int main() {
     assert(!AP_Solo_SetPassword(std::string(64, 'x').c_str()));
     assert(AP_Solo_SetPassword(""));
     assert(SessionSpawn() && childArgs.size() == 5);
+    g_session.player = "Polar";
+    assert(SessionSpawn() && childArgs.size() == 7 && childArgs[5] == "--player" && childArgs[6] == "Polar");
+    g_session.roomId = "1234567890abcdef"; g_session.players = {{1, "Coco"}, {2, "Polar"}};
+    g_session.state = AP_SOLO_SESSION_LIVE;
+    assert(AP_Solo_RecipientSave(2) == 3 && AP_Solo_RecipientSave(1) == -1 && AP_Solo_RecipientSave(9) == -1);
+    g_session.state = AP_SOLO_SESSION_NONE;
+    assert(AP_Solo_RecipientSave(2) == -1);
     // An imported YAML's unchanged options and track page send no overrides,
     // including tracks selected by the YAML and unavailable extra fields.
     g_tracks = {track("package/baby-t/1.0"), track("package/other/1.0")};
