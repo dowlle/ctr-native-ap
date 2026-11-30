@@ -2379,7 +2379,10 @@ extern "C" int ap_net_wumpa_hint(const long long *codes, int n)
 	std::list<int64_t> locs;
 	for (int i = 0; i < n; ++i) locs.push_back((int64_t)codes[i]);
 	int submitted = 0;
-	AP_NET_GUARD("wumpa_shop_hint", submitted = g_ap->LocationScouts(locs, 2));
+	AP_NET_GUARD("wumpa_shop_hint", {
+		g_ap->LocationScouts(locs, 2);
+		submitted = 1;
+	});
 	return submitted;
 }
 
