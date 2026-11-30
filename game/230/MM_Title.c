@@ -128,7 +128,7 @@ void MM_Title_MenuUpdate(void)
 	case 0:
 
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
-		SelectProfile_OpenAdventureRows(1, -1);
+		SelectProfile_OpenTitleSlots();
 #else
 		MM_Title_KillThread();
 		GAMEPROG_NewProfile_InsideAdv(&sdata->advProgress);
@@ -146,7 +146,7 @@ void MM_Title_MenuUpdate(void)
 	case 1:
 
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
-		SelectProfile_OpenAdventureRows(0, -1);
+		SelectProfile_OpenTitleSlots();
 #else
 		// Go to save/load
 		sdata->ptrDesiredMenu = &data.menuFourAdvProfiles;

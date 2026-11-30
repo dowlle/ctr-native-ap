@@ -82,8 +82,9 @@ save on card 1, select **Hosted room**, and fill in the fields below.
   font marks uppercase letters with a short outlined white line underneath.
 - **Password**: the room password, or leave it blank if there is none.
 
-Start or load that Adventure to connect. For a new Adventure, choose the save
-slot before choosing your racer. If a save has no room, you can set one up or
+Choose **Adventure** on the title screen, then pick the save slot to connect.
+An occupied slot offers **Continue**, **Overwrite**, and **Back**. An empty
+slot starts a new Adventure. If a save has no room, you can set one up or
 play offline. Each of the four card-1 slots remembers its own room. Turn off
 **Show server on Load** in Connection settings to hide the address on all four
 slots while streaming.
