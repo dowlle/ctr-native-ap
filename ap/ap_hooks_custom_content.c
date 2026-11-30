@@ -350,7 +350,8 @@ static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct Custom
 	ap_content_files[index].measured = report.measured;
 #if !defined(CTR_AP_AUTHORING)
 	// Verified on disk: Play Solo's custom-track step may now offer it (#89).
-	if (!AP_Solo_RecordTrackDescriptor(pkg->content_id, pkg->revision, ap_content_plan_package_json(index)))
+	const int baked_wumpa = (AP_ContentMeasuredCapabilities(&report) & AP_CONTENT_CAP_WUMPA) != 0;
+	if (!AP_Solo_RecordTrackDescriptor(pkg->content_id, pkg->revision, ap_content_plan_package_json(index, baked_wumpa)))
 	{
 		snprintf(line, sizeof line, "[CustomTracks] %s files verified, but Play Solo descriptor publication failed.\n", pkg->id);
 		AP_AppendLog(line);

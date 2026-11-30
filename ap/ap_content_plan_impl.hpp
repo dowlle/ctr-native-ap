@@ -4091,9 +4091,17 @@ extern "C" int ap_content_plan_sanity_pad(int physical, int family, int64_t *out
 extern "C" const ctr_content_package *ap_content_plan_package(int index) {
     return ap_content_plan_active() && index >= 0 && index < content_plan::state.package_count ? &content_plan::state.packages[index] : nullptr;
 }
-extern "C" const char *ap_content_plan_package_json(int index) {
-    return ap_content_plan_active() && index >= 0 && index < content_plan::state.package_count
-               ? content_plan::state.package_json[index].c_str() : "";
+extern "C" const char *ap_content_plan_package_json(int index, int baked_wumpa) {
+    using namespace content_plan;
+    const auto *package = ap_content_plan_package(index);
+    if (!package) return "";
+    auto &saved = state.package_json[index];
+    if (package->fill_fruit_count >= 2) {
+        auto descriptor = J::parse(saved);
+        descriptor["capabilities"]["wumpa"] = baked_wumpa != 0;
+        saved = descriptor.dump();
+    }
+    return saved.c_str();
 }
 extern "C" const ctr_content_checks *ap_content_plan_checks(void) {
     static const ctr_content_checks none{};
