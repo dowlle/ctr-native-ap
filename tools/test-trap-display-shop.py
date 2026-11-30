@@ -80,6 +80,15 @@ void DecalFont_DrawLineBox(const char *s,int x,int y,int width,short font,int co
 tests = r'''
 int main(void)
 {
+    {
+        char name[AP_SHOP_TRAP_NAME_CAP];
+        const char *expected[] = {"OPTION", "OTION", "PPOTION", "OOTION"};
+        for (unsigned long long rule = 0; rule < sizeof expected / sizeof expected[0]; ++rule)
+        {
+            AP_ShopTrapFakeName(rule << 48, 1, name);
+            assert(!strcmp(name, expected[rule]));
+        }
+    }
     long long loc;
     int selected;
     int prog1 = 0, filler1 = 0;

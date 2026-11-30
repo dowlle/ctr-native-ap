@@ -119,25 +119,57 @@ static const char ap_shop_trap_names[][AP_SHOP_TRAP_NAME_CAP] = {
 	"RACING MEDAL", "TIME TRIAL MEDAL", "MASK FRAGMENT", "OXIDE TROPHY"
 };
 
+static inline char AP_ShopTrapAdjacentKey(char letter)
+{
+	static const char *const rows[] = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
+	for (size_t row = 0; row < sizeof rows / sizeof rows[0]; row++)
+	{
+		const char *key = strchr(rows[row], letter);
+		if (key)
+			return key[1] ? key[1] : key[-1];
+	}
+	return letter;
+}
+
 static inline void AP_ShopTrapFakeName(unsigned long long hash, int misspelled,
                                        char out[AP_SHOP_TRAP_NAME_CAP])
 {
 	const char *name = ap_shop_trap_names[hash % (sizeof ap_shop_trap_names / sizeof ap_shop_trap_names[0])];
 	size_t length = strlen(name);
-	size_t start = (hash >> 32) % length;
+	size_t start = ((hash >> 32) & 0xffffu) % length;
 	strcpy(out, name);
 	if (!misspelled)
 		return;
 
-	// Swap two different letters, retaining the punctuation and spacing.
+	// Use an adjacent pair so dropping a letter never leaves an empty word.
+	// Each entry in the curated list contains such a pair.
 	for (size_t offset = 0; offset < length; offset++)
 	{
 		size_t i = (start + offset) % length;
 		if (name[i] >= 'A' && name[i] <= 'Z' && name[i + 1] >= 'A' &&
 		    name[i + 1] <= 'Z' && name[i] != name[i + 1])
 		{
-			out[i] = name[i + 1];
-			out[i + 1] = name[i];
+			switch ((hash >> 48) & 3u)
+			{
+			case 0:
+				out[i] = name[i + 1];
+				out[i + 1] = name[i];
+				break;
+			case 1:
+				strcpy(out + i, name + i + 1);
+				break;
+			case 2:
+				if (length + 1 < AP_SHOP_TRAP_NAME_CAP)
+				{
+					strcpy(out + i + 1, name + i);
+					break;
+				}
+				// A full-width entry can still take a replacement.
+				/* fall through */
+			default:
+				out[i] = AP_ShopTrapAdjacentKey(name[i]);
+				break;
+			}
 			return;
 		}
 	}
