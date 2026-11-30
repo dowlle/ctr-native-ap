@@ -564,6 +564,7 @@ int main(void)
     s_contentStoreWanted = 0; s_ctMessage[0] = 0;
     frame(BTN_DOWN, "library-bulk-export"); CHECK(s_ctControlSel[0] == 4 && has("Export Ready YAML"));
     frame(BTN_CROSS, NULL); CHECK(readyYamlStarts == 1 && s_ctExporting);
+    revisit();
     frame(BTN_R1, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctExporting);
     readyYamlState = AP_SOLO_JOB_DONE;
     frame(0, NULL); CHECK(!s_ctExporting && s_ctSub == CT_SUB_INFO);

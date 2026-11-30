@@ -1550,7 +1550,8 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         else if (s_saphiRefreshFailed) snprintf(line, sizeof line, "Saphi refresh failed. Retry Refresh.");
         CT_Footer(line, NULL, ot);
     }
-    CT_Footer(NULL, s_ctFocus == CT_FOCUS_TABS ? NULL : s_ctFocus == CT_FOCUS_LIST ? NativeMenu_Labels("*: Actions  [: Controls  ^: Back") :
+    CT_Footer(NULL, s_ctExporting ? NativeMenu_Labels("^: Cancel") :
+                    s_ctFocus == CT_FOCUS_TABS ? NULL : s_ctFocus == CT_FOCUS_LIST ? NativeMenu_Labels("*: Actions  [: Controls  ^: Back") :
                     s_ctFocus == CT_FOCUS_CONTROLS ? NativeMenu_Labels("*: Select   [: Tracks   ^: Tabs") :
                     s_ctFocus == CT_FOCUS_ACTIONS ? NativeMenu_Labels("*: Select   ^: Tracks") :
                     s_ctSub == CT_SUB_RELIC ? NativeMenu_Labels("Left/Right: Move   ^: Cancel") : NativeMenu_Labels("*: Select   ^: Back"), ot);
@@ -1850,7 +1851,7 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
     CT_BuildSeed();
     /* This Seed opens on Install missing when there is a batch to offer.
        For tracks that need manual attention, show the first affected row. */
-    if (now - s_ctLastFrame > 2 && !MM_CustomImport_Active() && !s_contentSearchEditing)
+    if (now - s_ctLastFrame > 2 && !MM_CustomImport_Active() && !s_contentSearchEditing && !s_ctExporting)
     {
         const int needsTracks = CT_SeedReady() < s_ctSeedCount;
         s_ctTab = needsTracks ? CT_TAB_SEED : CT_TAB_LIBRARY;
