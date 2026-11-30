@@ -1257,52 +1257,77 @@ static void SelectProfile_DrawGhostRows(struct RectMenu *menu, int rowCount, int
 	}
 }
 
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+static void SelectProfile_DrawSelectedRoom(struct RectMenu *menu)
+{
+	int row = menu->rowSelected;
+	if (row < 0 || row >= AP_SAVE_ROOM_COUNT) return;
+	APSaveRoom room;
+	char slot[16], online[96], detail[384] = "";
+	const char *heading = "No room";
+	if (!AP_SaveRoom_Read(row, &room)) heading = "Room settings unavailable";
+	else if (room.kind == AP_SAVE_ROOM_HOSTED)
+	{
+		snprintf(online, sizeof online, "Online: %s", room.player);
+		heading = room.player[0] ? online : "Hosted room";
+		if (AP_SaveRoom_ShowAddress()) snprintf(detail, sizeof detail, "%s", room.server);
+	}
+	else if (room.kind == AP_SAVE_ROOM_SOLO)
+	{
+		heading = room.player;
+		if (!s_soloRoomLabelsRequested && AP_Solo_SessionState() != AP_SOLO_SESSION_STOPPING &&
+		    AP_Solo_JobState() != AP_SOLO_JOB_RUNNING)
+		{
+			s_soloRoomLabelsRequested = AP_Solo_ListStart();
+		}
+		if (!AP_Solo_CachedRoomLabel(room.roomId, room.player, detail, sizeof detail))
+			snprintf(detail, sizeof detail, "Solo: %s", room.seed[0] ? room.seed : room.roomId);
+	}
+	snprintf(slot, sizeof slot, "Slot %d", row + 1);
+	RECT panel = {0x1a, 0xb9, 0x1c6, 0x20};
+	uint32_t *ot = sdata->gGT->backBuffer->otMem.uiOT;
+	int y = panel.y + (detail[0] ? 4 : 10);
+	DecalFont_DrawLineOT(slot, panel.x + 8, y, FONT_SMALL, ORANGE, ot);
+	const int x = panel.x + 0x70, width = panel.w - 0x70 - 8;
+	DecalFont_DrawLineBox(heading, x, y, width, FONT_SMALL, WHITE, TEXT_MARQUEE, TEXT_SLOT_CONNECTION, ot);
+	if (detail[0])
+		DecalFont_DrawLineBox(detail, x, y + 13, width, FONT_SMALL, WHITE, TEXT_MARQUEE, TEXT_SLOT_SOLO_VALUE, ot);
+	RECTMENU_DrawInnerRect(&panel, menu->drawStyle, &ot[3]);
+}
+#endif
+
 static void SelectProfile_DrawAdvRows(struct RectMenu *menu, int color)
 {
 	int i;
 	int subtitleVisible = strlen(sdata->lngStrings[data.lngStringsSaveLoadDelete[(sdata->memcardAction * 2) + 1]]) != 0;
 	struct MemcardProfile *memcard = SelectProfile_MemcardProfile();
+	int shift = 0;
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+	if (sdata->memcardSlot == 0) shift = 10;
+#endif
 
-	DecalFont_DrawLine(sdata->lngStrings[data.lngStringsSaveLoadDelete[sdata->memcardAction * 2]], 0x100, subtitleVisible ? 0x12 : 0x1a, FONT_BIG,
+	DecalFont_DrawLine(sdata->lngStrings[data.lngStringsSaveLoadDelete[sdata->memcardAction * 2]], 0x100, (subtitleVisible ? 0x12 : 0x1a) - shift, FONT_BIG,
 	                   JUSTIFY_CENTER | color);
 
 	if (subtitleVisible != 0)
 	{
-		DecalFont_DrawLine(sdata->lngStrings[data.lngStringsSaveLoadDelete[(sdata->memcardAction * 2) + 1]], 0x100, 0x22, FONT_BIG, JUSTIFY_CENTER | color);
+		DecalFont_DrawLine(sdata->lngStrings[data.lngStringsSaveLoadDelete[(sdata->memcardAction * 2) + 1]], 0x100, 0x22 - shift, FONT_BIG, JUSTIFY_CENTER | color);
 	}
 
 	for (i = 0; i < 4; i++)
 	{
-		int x = ((i & 1) * 0xea) + 0x1a, y = ((i >> 1) * 0x43) + 0x3c;
+		int x = ((i & 1) * 0xea) + 0x1a, y = ((i >> 1) * 0x43) + 0x3c - shift;
 		SelectProfile_DrawAdvProfile(&memcard->advProgress[i], x, y, i == menu->rowSelected, i, menu->drawStyle);
-#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
-		if (sdata->memcardSlot == 0)
-		{
-			char label[256];
-			APSaveRoom room;
-			int hasLabel = 0;
-			if (AP_SaveRoom_Read(i, &room) && room.kind == AP_SAVE_ROOM_SOLO)
-			{
-				if (!s_soloRoomLabelsRequested && AP_Solo_SessionState() != AP_SOLO_SESSION_STOPPING &&
-				    AP_Solo_JobState() != AP_SOLO_JOB_RUNNING)
-				{
-					s_soloRoomLabelsRequested = 1;
-					AP_Solo_ListStart();
-				}
-				hasLabel = AP_Solo_CachedRoomLabel(room.roomId, room.player, label, sizeof label);
-			}
-			if (!hasLabel) AP_SaveRoom_Describe(i, label, sizeof label);
-			DecalFont_DrawLineBox(label, x + 5, y + 0x36, 0xd2, FONT_SMALL, WHITE,
-				i == menu->rowSelected ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_CONNECTION,
-				sdata->gGT->backBuffer->otMem.uiOT);
-		}
-#endif
 	}
 
 	if ((sdata->memcardAction == 1) && (sdata->boolMemcardDataValid != 0))
 	{
 		DecalFont_DrawLine(sdata->lngStrings[LNG_DATA_ON_MEMORY_CARD_IS_OUT_OF_DATE], 0x100, 0xc3, FONT_SMALL, JUSTIFY_CENTER | RED);
 	}
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+	else if (sdata->memcardSlot == 0)
+		SelectProfile_DrawSelectedRoom(menu);
+#endif
 }
 
 static void SelectProfile_DrawOverwriteMenu(struct RectMenu *menu)
