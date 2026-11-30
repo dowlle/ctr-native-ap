@@ -417,6 +417,18 @@ static void WriteEntryLine(FILE *f, const ConfigEntry *e)
 		fprintf(f, "%s = %d\n", e->key, *(int *)e->valuePtr);
 }
 
+static bool NativeConfig_FinishWrite(FILE *file, bool durable)
+{
+	bool ok = !ferror(file);
+#ifdef CTR_AP_LAP_UPLOAD
+	if (ok && durable)
+		ok = NativeFs_FlushToDisk(file);
+#else
+	(void)durable;
+#endif
+	return fclose(file) == 0 && ok;
+}
+
 static bool NativeConfig_WriteIni(FILE *replacement)
 {
 	// Read the existing file first (before truncating it): NativeConfig_Save must
@@ -453,7 +465,8 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 
 	// Writing the file marks config.ini as authoritative from here on, so the AP
 	// layer's config.ini-over-ap-config.txt precedence takes effect immediately.
-	g_configIniPresent = true;
+	if (!replacement)
+		g_configIniPresent = true;
 
 	if (!existing)
 	{
@@ -471,8 +484,7 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 			}
 			WriteEntryLine(f, e);
 		}
-		const bool ok = !ferror(f) && (!replacement || NativeFs_FlushToDisk(f));
-		return fclose(f) == 0 && ok;
+		return NativeConfig_FinishWrite(f, replacement != NULL);
 	}
 
 	bool written[sizeof g_configEntries / sizeof g_configEntries[0]] = {false};
@@ -560,8 +572,7 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 		WriteEntryLine(f, e);
 	}
 
-	const bool ok = !ferror(f) && (!replacement || NativeFs_FlushToDisk(f));
-	return fclose(f) == 0 && ok;
+	return NativeConfig_FinishWrite(f, replacement != NULL);
 }
 
 #ifdef CTR_AP_LAP_UPLOAD
@@ -592,6 +603,7 @@ static bool NativeConfig_WriteUploadIni(void)
 		return false;
 	}
 	NativeFs_FlushDirectory(".");
+	g_configIniPresent = true;
 	return true;
 }
 #endif
