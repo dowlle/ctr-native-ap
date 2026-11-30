@@ -6,6 +6,7 @@
 // The wrapper supplied by the apworld and existing room files stay on disk.
 static constexpr char kSoloTrackVisibility[] = R"PY(
 import copy
+import errno
 import json
 import os
 import re
@@ -73,7 +74,7 @@ def apply_visible_tracks(paths, doc, assets, picked, guaranteed, page=False):
                 arenas = set(plan.arena_content.ARENAS.values())
                 required_names = required_names | enabled_names(section.get('crystal_arenas'), arenas)
             mode_names = {'default'} | retail
-            if scope['_cortex_pick'](section):
+            if scope['_cortex_pick'](section) and not remove_bundle:
                 mode_names.add('Cortex Vortex')
             shared_names = set()
             for d in kept:
@@ -100,6 +101,23 @@ def apply_visible_tracks(paths, doc, assets, picked, guaranteed, page=False):
 scope['_descriptor_sources'] = visible_sources
 scope['apply_tracks'] = apply_visible_tracks
 
+def publish_yaml(staging, path):
+    if os.name == 'nt':
+        os.rename(staging, path)  # Windows rename refuses an existing destination.
+        return
+    if sys.platform.startswith('linux'):
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename = getattr(libc, 'renameat2', None)
+        if rename is not None:
+            # AT_FDCWD and RENAME_NOREPLACE. No hard link is needed on exFAT.
+            if rename(-100, os.fsencode(staging), -100, os.fsencode(path), 1) == 0:
+                return
+            error = ctypes.get_errno()
+            if error not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+                raise OSError(error, os.strerror(error), path)
+    os.link(staging, path)  # POSIX rename alone would replace an existing destination.
+
 def write_host_yaml(paths, doc, folder, prefix):
     for entry in scope['_custom_tracks'](doc):
         if isinstance(entry, dict) and 'content_id' in entry and 'track_key' not in entry:
@@ -112,10 +130,9 @@ def write_host_yaml(paths, doc, folder, prefix):
     path = os.path.join(folder, os.path.basename(staging))
     try:
         scope['dump_yaml'](doc, staging)
-        if os.name == 'nt':
-            os.rename(staging, path)  # Windows rename refuses an existing destination.
-        else:
-            os.link(staging, path)  # POSIX rename would replace an existing destination.
+        publish_yaml(staging, path)
+    except OSError as error:
+        raise scope['SoloError']('export', f'Could not save the YAML. {error.strerror or error}') from error
     finally:
         if os.path.exists(staging):
             os.unlink(staging)
@@ -200,8 +217,13 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: use the merged Cortex Vortex build")
             continue
+        lev, vrm = entry['files']
+        patch = sources['patches'].get(lev['sha256'] + ':' + vrm['sha256'])
         public = (downloadable(entry['files']) or entry.get('locator', {}).get('source_url')
                   or any(scope['_same_package'](entry, package) for package in known))
+        if patch and not public:
+            entry = dict(entry, locator=patch)
+            public = True
         if 'relic_files' in entry:
             public = public and downloadable(entry['relic_files'])
         if not row['seed_usable'] or not public:

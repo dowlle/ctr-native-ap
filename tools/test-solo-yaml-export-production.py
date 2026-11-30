@@ -12,6 +12,7 @@ adapter = (root / "ap/ap_solo_track_visibility.hpp").read_text().split('R"PY(', 
 wrapper = r'''
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -78,6 +79,7 @@ def installed_tracks(paths, assets):
             ("size-conflict", "1.0.0", False, "saphi", True),
             ("orphan-relic", "1.0.0", True, "saphi", True),
             ("patch", "1.0.0", False, "patch", True),
+            ("known-patch", "1.0.0", False, "local", True),
             ("local", "1.0.0", False, "local", True),
             ("tt-only", "1.0.0", False, "saphi", False)]:
         entry = descriptor(key, revision, merged)
@@ -124,6 +126,10 @@ def clear_tmp(paths):
 def main():
     command, base = sys.argv[1:3]
     folder = Path(base)
+    if sys.platform.startswith("linux"):
+        def unsupported_link(*args):
+            raise OSError("filesystem does not support hard links")
+        os.link = unsupported_link
     paths = SimpleNamespace(solo=base, yamls=str(folder / "yamls"), tmp=str(folder / "tmp"),
                             check_one=lambda f: None)
     if command == "generate":
@@ -142,7 +148,7 @@ with tempfile.TemporaryDirectory() as tmp:
     script.write_text(wrapper)
     (temp / "tmp").mkdir()
     mock = runpy.run_path(str(script))
-    fallback, registry = [], {}
+    fallback, registry, patches = [], {}, {}
     for row in mock["installed_tracks"](None, tmp):
         entry = row["descriptor"]
         key = entry["content_id"]
@@ -153,10 +159,13 @@ with tempfile.TemporaryDirectory() as tmp:
             registry[main] = [[10, 10, True]]
         if key == "size-conflict":
             registry[main] = [[10, 11, True]]
+        if key == "known-patch":
+            patches[main] = {"kind": "xdelta", "patch_sha256": "a" * 64, "bigfile_index": 12,
+                             "source_url": "https://example.invalid/known-patch", "patch_name": "known.xdelta"}
         if key == "split" and "relic_files" in entry:
             fallback.append(":".join(pin["sha256"] for pin in entry["relic_files"]))
     snapshot = temp / "sources.json"
-    snapshot.write_text(json.dumps(dict(fallback=fallback, registry=registry)))
+    snapshot.write_text(json.dumps(dict(fallback=fallback, registry=registry, patches=patches)))
     original = {"name": {"Old": 1}, "game": "Crash Team Racing",
                 "Crash Team Racing": {"death_link": "on", "custom_tracks": [{"content_id": "old-track"}]}}
     source = temp / "source.yaml"
@@ -177,13 +186,14 @@ with tempfile.TemporaryDirectory() as tmp:
     first, first_path, bulk = export(*bulk_args)
     second, second_path, repeated = export(*bulk_args)
     assert first_path.parent == temp / "exports" and first_path != second_path and bulk == repeated
-    assert first["exported"] == second["exported"] == 6 and first["omitted"] == 6
+    assert first["exported"] == second["exported"] == 7 and first["omitted"] == 6
     tracks = {entry["track_key"]: entry for entry in bulk["Crash Team Racing"]["custom_tracks"]}
     assert "relic_files" in tracks["split"] and tracks["split"]["revision"] == "1.0.0"
     assert tracks["normal"]["revision"] == "1.10.0" and tracks["legacy"]["revision"] == "1.0"
     assert [pin["role"] for pin in tracks["cortex-vortex"]["relic_files"]] == ["lev", "vrm"]
     assert tracks["cortex-vortex"]["relic_targets"] == {"sapphire": 300, "gold": 200, "platinum": 100}
     assert tracks["patch"]["locator"]["source_url"].endswith("/patch")
+    assert tracks["known-patch"]["locator"]["bigfile_index"] == 12
     assert "registry-only" in tracks and "size-conflict" not in tracks and "orphan-relic" not in tracks
     assert bulk["Crash Team Racing"]["cortex_vortex_track"] == "in_pool"
     _, room_path, room = export("export-room-yaml")

@@ -1318,6 +1318,7 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
             else if (AP_Solo_ExportReadyYamlStart())
             {
                 s_ctExporting = 1;
+                tapped = 0;
                 CT_SetMessage("Verifying installed tracks and writing YAML...");
             }
             else CT_SetMessage("Could not start the export. Check that the Play Solo runtime is installed and idle.");

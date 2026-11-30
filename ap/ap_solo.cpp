@@ -2728,10 +2728,17 @@ std::string ExportSources()
 	for (const auto &source : ap_track_registry_source_pins())
 		registry[source.lev + ":" + source.vrm].push_back({source.lev_bytes, source.vrm_bytes, source.downloadable});
 	auto fallback = nlohmann::json::array();
+	auto patches = nlohmann::json::object();
 	for (const auto &source : g_trackSources)
+	{
+		const auto pair = std::string(source.lev) + ":" + source.vrm;
 		if (source.kind == TRACK_SOURCE_SAPHI && source.saphiTrack > 0 && source.levDownload > 0 && source.vrmDownload > 0)
-			fallback.push_back(std::string(source.lev) + ":" + source.vrm);
-	return nlohmann::json({{"registry", registry}, {"fallback", fallback}}).dump();
+			fallback.push_back(pair);
+		else if (source.kind == TRACK_SOURCE_PATCH && source.page[0] && source.slot >= 0 && !patches.contains(pair))
+			patches[pair] = {{"kind", "xdelta"}, {"patch_sha256", source.patchSha256},
+			                 {"bigfile_index", source.slot}, {"source_url", source.page}, {"patch_name", source.patchFile}};
+	}
+	return nlohmann::json({{"registry", registry}, {"fallback", fallback}, {"patches", patches}}).dump();
 }
 #endif
 
@@ -3420,6 +3427,24 @@ extern "C" void AP_Solo_Shutdown(void)
 std::vector<APSoloModePair> AP_SoloKnownModePairs()
 {
 	std::vector<APSoloModePair> out;
+	// Cortex Vortex also ships as two loose bundled files. The official Relic
+	// package is never independently selectable even if it is also installed.
+	APSoloModePair cortex;
+	cortex.trackKey = "cortex-vortex";
+	cortex.raceRevision = "1.1.5";
+	cortex.raceLev = CTR_CFG_CORTEX_LEV_SHA256;
+	cortex.raceVrm = CTR_CFG_CORTEX_VRM_SHA256;
+	cortex.raceLevBytes = 2484904;
+	cortex.raceVrmBytes = 458808;
+	cortex.relicRevision = "1.1.6";
+	cortex.relicLev = CTR_CFG_CORTEX_RELIC_LEV_SHA256;
+	cortex.relicVrm = CTR_CFG_CORTEX_RELIC_VRM_SHA256;
+	cortex.relicLevBytes = 2490444;
+	cortex.relicVrmBytes = 458808;
+	for (int tier = 0; tier < 3; tier++)
+		cortex.targets[tier] = AP_CORTEX_RELIC_TARGETS.time[tier];
+	cortex.source = "built-in";
+	out.push_back(std::move(cortex));
 	for (const ApTrackModePairPins &r : ap_track_mode_pairs())
 	{
 		APSoloModePair p;
