@@ -22,15 +22,19 @@ enum {FONT_SMALL, FONT_BIG, WHITE, ORANGE, RED, JUSTIFY_CENTER, TEXT_MARQUEE,
       AP_SOLO_JOB_RUNNING, LNG_DATA_ON_MEMORY_CARD_IS_OUT_OF_DATE};
 typedef struct {int x,y,w,h;} RECT;
 struct RectMenu {int rowSelected,drawStyle;};
-struct MemcardProfile {int advProgress[4];} card;
+struct AdvProgress {int characterID;};
+struct MemcardProfile {struct AdvProgress advProgress[4];} card;
 static struct MemcardProfile *SelectProfile_MemcardProfile(void) { return &card; }
 static struct {struct {uint32_t uiOT[8];} otMem;} buffer;
 static struct {typeof(buffer)*backBuffer;} gt={&buffer};
-static struct {int memcardSlot,memcardAction,boolMemcardDataValid;char *lngStrings[30];typeof(gt)*gGT;} state, *sdata=&state;
+static struct {int memcardSlot,memcardAction,boolMemcardDataValid,mcScreenText;char *lngStrings[30];typeof(gt)*gGT;} state, *sdata=&state;
+static int mode=0x10;
+#define SelectProfile_AllProfiles_Mode() (&mode)
+enum {MC_SCREEN_ERROR_NODATA=-2};
 static struct {int lngStringsSaveLoadDelete[8];} data;
 static APSaveRoom binding;
 static int selected, show=1, ready=1, s_soloRoomLabelsRequested, boxes, rects, tiles, texts;
-static char lines[2][384],slot[32];
+static char lines[2][384],slot[32],heading[64];
 static int bottom;
 int AP_SaveRoom_Read(int row,APSaveRoom *out) {assert(row==selected); *out=binding;return ready;}
 int AP_SaveRoom_ShowAddress(void) {return show;}
@@ -39,10 +43,11 @@ static int AP_Solo_JobState(void) {return 0;}
 static int AP_Solo_ListStart(void) {return 1;}
 static int AP_Solo_CachedRoomLabel(const char *id,const char *player,char *out,int n)
 {snprintf(out,n,"Solo: Forest, P2 of 2");return 1;}
-static void SelectProfile_DrawAdvProfile(int *p,int x,int y,int hi,int i,int style) {
+static void SelectProfile_DrawAdvProfile(struct AdvProgress *p,int x,int y,int hi,int i,int style) {
     assert(i==tiles++ && hi==(selected==i)); bottom=y+0x3d;
+    if (state.mcScreenText==MC_SCREEN_ERROR_NODATA) assert(p->characterID<0);
 }
-static void DecalFont_DrawLine(const char *s,int x,int y,int f,int c) {}
+static void DecalFont_DrawLine(const char *s,int x,int y,int f,int c) {if (f==FONT_BIG) snprintf(heading,sizeof heading,"%s",s);}
 static void DecalFont_DrawLineOT(const char*s,int x,int y,int f,int c,uint32_t *ot) {
     assert(y>=185 && y+8<=217);snprintf(slot,sizeof slot,"%s",s);texts++;
 }
@@ -64,11 +69,13 @@ int main(void){
     binding.kind=AP_SAVE_ROOM_HOSTED;strcpy(binding.player,"AppieCTR2");strcpy(binding.server,"localhost:38281");
     draw(1); assert(rects==1 && texts==1 && boxes==2 && !strcmp(slot,"Slot 2") &&
         !strcmp(lines[0],"Online: AppieCTR2") && !strcmp(lines[1],"localhost:38281"));
+    assert(!strcmp(heading,"Choose an Adventure save"));
+    state.mcScreenText=MC_SCREEN_ERROR_NODATA; draw(3); state.mcScreenText=0;
     show=0;draw(0);assert(boxes==1 && !strstr(lines[0],"localhost"));
     binding.kind=AP_SAVE_ROOM_SOLO;draw(2);assert(boxes==2 && strstr(lines[1],"P2 of 2"));
     binding.kind=AP_SAVE_ROOM_NONE;draw(3);assert(boxes==1 && !strcmp(lines[0],"No room"));
     ready=0;draw(1);assert(!strcmp(lines[0],"Room settings unavailable"));
-    state.memcardSlot=1;draw(1);assert(!texts && !boxes && !rects);
+    state.memcardSlot=1;draw(1);assert(!texts && !boxes && !rects && !strcmp(heading,"Choose"));
     state.memcardSlot=0;state.memcardAction=1;state.boolMemcardDataValid=1;
     draw(1);assert(!texts && !boxes && !rects);
 }

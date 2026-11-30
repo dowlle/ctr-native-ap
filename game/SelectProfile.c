@@ -12,7 +12,7 @@
 #include <platform/native_menu.h>
 #include <platform/native_memcard.h>
 enum RoomGate {
-	ROOM_GATE_IDLE, ROOM_GATE_NONE, ROOM_GATE_REPLACE, ROOM_GATE_CONNECTING,
+	ROOM_GATE_IDLE, ROOM_GATE_NONE, ROOM_GATE_SLOT_ACTION, ROOM_GATE_REPLACE, ROOM_GATE_CONNECTING,
 	ROOM_GATE_CHANGED, ROOM_GATE_FAILED, ROOM_GATE_STORAGE, ROOM_GATE_EDIT,
 	ROOM_GATE_DELETE, ROOM_GATE_REMOVE_SEED, ROOM_GATE_COPY, ROOM_GATE_OVERWRITE_COPY
 };
@@ -62,9 +62,9 @@ static void SelectProfile_LeaveRoom(void)
 	s_activeRoomRow = -1;
 }
 
-static void SelectProfile_OpenAdventureRows(int isNew, int row)
+static void SelectProfile_OpenAdventureRows(int row)
 {
-	s_newAdventure = isNew;
+	s_newAdventure = 0;
 	s_detachedHubRow = -1;
 	s_restoringHub = 0;
 	s_firstSaveRow = -1;
@@ -78,7 +78,12 @@ static void SelectProfile_OpenAdventureRows(int isNew, int row)
 
 void SelectProfile_OpenBound(int row)
 {
-	SelectProfile_OpenAdventureRows(0, row);
+	SelectProfile_OpenAdventureRows(row);
+}
+
+void SelectProfile_OpenTitleSlots(void)
+{
+	SelectProfile_OpenAdventureRows(-1);
 }
 // A profile belongs to the memory card, not necessarily the connected slot.
 // Apply the same authoritative racer as a new Adventure before loading its
@@ -976,7 +981,8 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 	{
 		if (s_roomGate == ROOM_GATE_CONNECTING || s_roomGate == ROOM_GATE_CHANGED ||
 		    s_roomGate == ROOM_GATE_FAILED) SelectProfile_LeaveRoom();
-		s_roomGate = ROOM_GATE_IDLE;
+		s_roomGate = s_roomGate == ROOM_GATE_REPLACE ? ROOM_GATE_SLOT_ACTION : ROOM_GATE_IDLE;
+		s_newAdventure = 0;
 		s_restoringHub = 0;
 		if (s_deleteFromLoad && s_pendingWriteRow < 0 && !*SelectProfile_AllProfiles_ActionActive())
 			s_deleteFromLoad = 0;
@@ -998,12 +1004,25 @@ static int SelectProfile_RoomFrame(struct RectMenu *menu)
 		if (confirm)
 			s_roomGate = AP_Solo_RoomDelete(s_pendingBinding.roomId) ? ROOM_GATE_IDLE : ROOM_GATE_STORAGE;
 		break;
-	case ROOM_GATE_REPLACE:
-		snprintf(message, sizeof message, "Start a new Adventure in Slot %d (%.*s)?", s_roomRow + 1,
+	case ROOM_GATE_SLOT_ACTION:
+		snprintf(message, sizeof message, "Slot %d (%.*s)", s_roomRow + 1,
 			(int)sizeof sdata->advProgress.name, SelectProfile_MemcardProfile()->advProgress[s_roomRow].name);
 		prompt = message;
-		options = "*: Continue   @: Back";
+		options = "*: Continue   [: Overwrite";
+		backRow = "@: Back";
 		if (confirm) SelectProfile_BeginRoom(s_roomRow);
+		else if (tap & BTN_SQUARE_one) s_roomGate = ROOM_GATE_REPLACE;
+		break;
+	case ROOM_GATE_REPLACE:
+		snprintf(message, sizeof message, "Overwrite Slot %d (%.*s) with a new Adventure?", s_roomRow + 1,
+			(int)sizeof sdata->advProgress.name, SelectProfile_MemcardProfile()->advProgress[s_roomRow].name);
+		prompt = message;
+		options = "*: Overwrite   @: Back";
+		if (confirm)
+		{
+			s_newAdventure = 1;
+			SelectProfile_BeginRoom(s_roomRow);
+		}
 		break;
 	case ROOM_GATE_COPY:
 	case ROOM_GATE_OVERWRITE_COPY:
@@ -1172,6 +1191,11 @@ static void SelectProfile_ClampRow(struct RectMenu *menu, int rowCount)
 static int SelectProfile_DisableAdvInputFlags(void)
 {
 	int flags = 0;
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+	if (*SelectProfile_AllProfiles_Mode() == 0x10 && sdata->memcardSlot == 0 &&
+	    sdata->mcScreenText == MC_SCREEN_ERROR_NODATA)
+		return 0;
+#endif
 
 	if ((sdata->mcScreenText < MC_SCREEN_FORMATTING) ||
 	    ((sdata->memoryCard_SizeRemaining < 0x1680) && (*(s16 *)&sdata->unk_memcardRelated_8008d928[0] == 0) && (sdata->memcardAction == 1)))
@@ -1316,14 +1340,21 @@ static void SelectProfile_DrawSelectedRoom(struct RectMenu *menu)
 static void SelectProfile_DrawAdvRows(struct RectMenu *menu, int color)
 {
 	int i;
+	char *heading = sdata->lngStrings[data.lngStringsSaveLoadDelete[sdata->memcardAction * 2]];
 	int subtitleVisible = strlen(sdata->lngStrings[data.lngStringsSaveLoadDelete[(sdata->memcardAction * 2) + 1]]) != 0;
 	struct MemcardProfile *memcard = SelectProfile_MemcardProfile();
 	int shift = 0;
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+	static struct AdvProgress empty = { .characterID = -1 };
 	if (sdata->memcardSlot == 0) shift = 10;
+	if (sdata->memcardSlot == 0 && *SelectProfile_AllProfiles_Mode() == 0x10 && sdata->memcardAction == 0)
+	{
+		heading = "Choose an Adventure save";
+		subtitleVisible = 0;
+	}
 #endif
 
-	DecalFont_DrawLine(sdata->lngStrings[data.lngStringsSaveLoadDelete[sdata->memcardAction * 2]], 0x100, (subtitleVisible ? 0x12 : 0x1a) - shift, FONT_BIG,
+	DecalFont_DrawLine(heading, 0x100, (subtitleVisible ? 0x12 : 0x1a) - shift, FONT_BIG,
 	                   JUSTIFY_CENTER | color);
 
 	if (subtitleVisible != 0)
@@ -1334,7 +1365,13 @@ static void SelectProfile_DrawAdvRows(struct RectMenu *menu, int color)
 	for (i = 0; i < 4; i++)
 	{
 		int x = ((i & 1) * 0xea) + 0x1a, y = ((i >> 1) * 0x43) + 0x3c - shift;
-		SelectProfile_DrawAdvProfile(&memcard->advProgress[i], x, y, i == menu->rowSelected, i, menu->drawStyle);
+		struct AdvProgress *profile = &memcard->advProgress[i];
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+		if (sdata->memcardSlot == 0 && *SelectProfile_AllProfiles_Mode() == 0x10 &&
+		    sdata->mcScreenText == MC_SCREEN_ERROR_NODATA)
+			profile = &empty;
+#endif
+		SelectProfile_DrawAdvProfile(profile, x, y, i == menu->rowSelected, i, menu->drawStyle);
 	}
 
 	if ((sdata->memcardAction == 1) && (sdata->boolMemcardDataValid != 0))
@@ -1482,6 +1519,25 @@ static void SelectProfile_StartLoadGhost(struct RectMenu *menu, int rowCount)
 	OtherFX_Play(5, 1);
 }
 
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+static void SelectProfile_SelectRoomRow(int mode, int row)
+{
+	int occupied = sdata->mcScreenText != MC_SCREEN_ERROR_NODATA && SelectProfile_AdvProfileOccupied(row);
+	int direct = s_boundRow >= 0;
+	s_boundRow = -1;
+	s_newAdventure = mode == 0x10 && !occupied;
+	if (mode == 0x10 && occupied && !direct)
+	{
+		s_roomRow = row;
+		s_roomGate = ROOM_GATE_SLOT_ACTION;
+	}
+	else if (s_newAdventure || occupied)
+		SelectProfile_BeginRoom(row);
+	else
+		OtherFX_Play(5, 1);
+}
+#endif
+
 static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 {
 	int mode = *SelectProfile_AllProfiles_Mode();
@@ -1513,18 +1569,7 @@ static int SelectProfile_HandleSelection(struct RectMenu *menu, int rowCount)
 	if (sdata->memcardAction == 0 && (mode == 0x10 || mode == 0x20) && sdata->memcardSlot == 0 &&
 	    (sdata->mcScreenText == MC_SCREEN_NULL || sdata->mcScreenText == MC_SCREEN_ERROR_NODATA))
 	{
-		int occupied = sdata->mcScreenText != MC_SCREEN_ERROR_NODATA && SelectProfile_AdvProfileOccupied(menu->rowSelected);
-		if (s_boundRow >= 0) s_newAdventure = !occupied;
-		s_boundRow = -1;
-		if (s_newAdventure && occupied)
-		{
-			s_roomRow = menu->rowSelected;
-			s_roomGate = ROOM_GATE_REPLACE;
-		}
-		else if (s_newAdventure || occupied)
-			SelectProfile_BeginRoom(menu->rowSelected);
-		else
-			OtherFX_Play(5, 1);
+		SelectProfile_SelectRoomRow(mode, menu->rowSelected);
 		return 0;
 	}
 #endif
@@ -1695,6 +1740,10 @@ static void SelectProfile_DrawAll(struct RectMenu *menu, int rowCount, int saved
 	b32 canDrawProfiles = (*SelectProfile_AllProfiles_ActionActive() == 0) &&
 	                      (((s16)CTR_ReadU16LE(&sdata->unk8008d95c) != 0) || ((s16)CTR_ReadU16LE(&sdata->unk_memcardRelated_8008d928[0]) != 0) ||
 	                       (sdata->mcScreenText == MC_SCREEN_NULL));
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+	if (*SelectProfile_AllProfiles_Mode() == 0x10 && sdata->memcardSlot == 0 && sdata->mcScreenText == MC_SCREEN_ERROR_NODATA)
+		canDrawProfiles = true;
+#endif
 
 	if ((sdata->memcardAction == 0) && SelectProfile_IsGhostMode() &&
 	    ((sdata->mcScreenText == MC_SCREEN_ERROR_NODATA) || (sdata->mcScreenText == MC_SCREEN_WARNING_NOCARD)) && (rowCount != 0))
@@ -1874,11 +1923,11 @@ static void SelectProfile_FinalizeAdventure(struct RectMenu *menu)
 	{
 		if (*SelectProfile_AllProfiles_ExitToPrevious() != 0)
 		{
-			struct RectMenu *advMenu;
-
 			MM_JumpTo_Title_Returning();
-			advMenu = MM_AdvNewLoad_GetMenuPtr();
+#if !defined(CTR_AP) || defined(CTR_AP_AUTHORING)
+			struct RectMenu *advMenu = MM_AdvNewLoad_GetMenuPtr();
 			advMenu->state &= ~4;
+#endif
 			return;
 		}
 
@@ -1931,7 +1980,7 @@ void SelectProfile_AllProfiles_MenuProc(struct RectMenu *menu)
 	    *SelectProfile_AllProfiles_ActionActive())
 	{
 		s_deleteFromLoad = 0;
-		SelectProfile_OpenAdventureRows(0, -1);
+		SelectProfile_OpenTitleSlots();
 		return;
 	}
 	if (s_firstSaveRow >= 0 && *SelectProfile_AllProfiles_Mode() == 0 && sdata->memcardAction == 1 &&
@@ -1942,7 +1991,7 @@ void SelectProfile_AllProfiles_MenuProc(struct RectMenu *menu)
 		doSave = true;
 		goto draw_and_finish;
 	}
-	if (*SelectProfile_AllProfiles_Mode() == 0x10 && !sdata->memcardSlot && !s_newAdventure &&
+	if (*SelectProfile_AllProfiles_Mode() == 0x10 && !sdata->memcardSlot && s_boundRow < 0 &&
 	    sdata->mcScreenText == MC_SCREEN_NULL && !*SelectProfile_AllProfiles_ActionActive() &&
 	    (sdata->buttonTapPerPlayer[0] & BTN_SQUARE_one) && menu->rowSelected >= 0 &&
 	    SelectProfile_AdvProfileOccupied(menu->rowSelected))
