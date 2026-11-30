@@ -95,7 +95,7 @@ static const CtrMenuPage s_ctrMenuPages[] = {
 static inline int CTR_MenuSectionHidden(const char *section)
 {
 	return strcmp(section, "Audio") == 0 || strcmp(section, "State") == 0 ||
-	       strcmp(section, "Discord") == 0 || strcmp(section, "Lap Upload") == 0;
+	       strcmp(section, "Discord") == 0;
 }
 
 static inline int CTR_MenuEntryHidden(const ConfigEntry *entry)

@@ -373,6 +373,9 @@ int MM_ConfigOwnsPauseInput(void)
 
 static void Config_Close(void)
 {
+#ifdef CTR_AP_LAP_UPLOAD
+	AP_LapUpload_AbandonSelection();
+#endif
 	NativeRenderer_CaptureWindowGeometry();
 	NativeConfig_Save();
 	NativeControls_Save();
@@ -1665,6 +1668,9 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 		OtherFX_Play(2, 1);
 		if (s_currentSection >= 0)
 		{
+#ifdef CTR_AP_LAP_UPLOAD
+			AP_LapUpload_AbandonSelection();
+#endif
 			if (inControls)
 				NativeControls_Save();
 			menu->rowSelected = s_currentSection;

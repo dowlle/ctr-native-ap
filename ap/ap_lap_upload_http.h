@@ -1,6 +1,7 @@
 #ifndef AP_LAP_UPLOAD_HTTP_H
 #define AP_LAP_UPLOAD_HTTP_H
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -17,7 +18,8 @@ inline constexpr char kMediaType[] = "application/vnd.ctr.lap-upload";
 inline constexpr char kConsent[] = "1";
 
 // Returns the HTTP status, or zero if no trusted response was received.
-int Post(const Endpoint &endpoint, const std::string &key, const std::vector<unsigned char> &body);
+int Post(const Endpoint &endpoint, const std::string &key, const std::vector<unsigned char> &body,
+         std::chrono::milliseconds timeout = std::chrono::seconds(15));
 }
 
 #endif

@@ -8,12 +8,14 @@
 using namespace ap_lap_upload;
 
 static std::vector<unsigned char> Recording(unsigned first, unsigned count = 1, unsigned revision = 1,
-                                           unsigned clean = 1, const char *driver = "Test Driver")
+                                           unsigned clean = 1, const char *driver = "Test Driver",
+                                           unsigned trackKind = AP_NAVREC_TRACK_NONAV, unsigned shortcutTier = 0)
 {
 	AP_NavRecMeta meta{};
 	meta.clientVersion = "v0.3.0-test";
 	meta.driverName = driver;
-	meta.trackKind = AP_NAVREC_TRACK_NONAV;
+	meta.trackKind = trackKind;
+	meta.shortcutTier = shortcutTier;
 	meta.identityKind = AP_NAVREC_IDENTITY_CUSTOM;
 	meta.trackUuid[0] = 0x12;
 	meta.navRevision = revision;
@@ -48,7 +50,8 @@ int main(int argc, char **argv)
 	assert(pack.body[4] == 3 && pack.driver == "Test Driver");
 	if (argc == 4)
 	{
-		std::cout << Post({argv[1], argv[2]}, std::string(64, 'a'), pack.body) << '\n';
+		const auto timeout = std::string(argv[3]) == "short" ? std::chrono::milliseconds(350) : std::chrono::seconds(15);
+		std::cout << Post({argv[1], argv[2]}, std::string(64, 'a'), pack.body, timeout) << '\n';
 		return 0;
 	}
 	if (argc == 2)
@@ -66,9 +69,11 @@ int main(int argc, char **argv)
 	assert(suspect.AddRecording(Recording(1, 1, 2)));
 	assert(suspect.AddRecording(Recording(1, 1, 1, 0)));
 	assert(suspect.AddRecording(Recording(1, 1, 1, 1, "Other Driver")));
+	assert(suspect.AddRecording(Recording(1, 1, 1, 1, "Test Driver", 2)));
+	assert(suspect.AddRecording(Recording(1, 1, 1, 1, "Test Driver", 1, 4)));
 	auto corrupted = Recording(1);
 	corrupted.back() ^= 1;
 	assert(suspect.AddRecording(corrupted));
 	assert(suspect.body[4] == 1);
-	std::cout << "8 lap package cases passed\n";
+	std::cout << "10 lap package cases passed\n";
 }

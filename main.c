@@ -89,6 +89,9 @@
 #include "platform/native_state.c"
 #include "platform/native_str.c"
 #include "platform/native_config.c"
+#ifdef CTR_AP_LAP_UPLOAD
+#include "platform/native_lap_upload_key.c"
+#endif
 #include "platform/native_menu.c"
 #include "platform/native_custom_track_manager.c"
 #include "platform/native_custom_tracks.c"

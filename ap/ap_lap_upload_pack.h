@@ -36,6 +36,8 @@ struct LapSet
 			return "Choose recordings from a custom track.";
 		if (info.driverName[0] == '\0')
 			return "Record with a driver name first.";
+		if (info.shortcutTier > 3 || info.trackKind > AP_NAVREC_TRACK_NONAV)
+			return "Invalid track or shortcut data.";
 		if (body[4] == 0)
 		{
 			std::copy(std::begin(info.trackUuid), std::end(info.trackUuid), track.begin());

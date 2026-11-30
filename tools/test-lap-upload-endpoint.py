@@ -7,6 +7,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,9 @@ class Endpoint(BaseHTTPRequestHandler):
         media_type = self.headers.get("Content-Type")
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.received.append((self.path, version, key, media_type, body))
+        if self.server.stall:
+            self.server.release.wait(timeout=4)
+            return
         self.send_response(self.server.reply)
         if self.server.reply == 307:
             self.send_header("Location", "/redirect-target")
@@ -48,13 +52,15 @@ def run():
         with HTTPServer(("127.0.0.1", 0), Endpoint) as server:
             server.socket = context.wrap_socket(server.socket, server_side=True)
             server.received = []
+            server.stall = False
+            server.release = threading.Event()
             port = str(server.server_port)
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                def post(host="localhost"):
+                def post(host="localhost", mode="post"):
                     return int(subprocess.check_output(
-                        [runner, host, port, "post"], env=dict(os.environ, SSL_CERT_FILE=str(cert)), timeout=20,
+                        [runner, host, port, mode], env=dict(os.environ, SSL_CERT_FILE=str(cert)), timeout=20,
                     ))
 
                 expected = ("/api/ctr/lap-uploads/v1", "1", "Bearer " + "a" * 64,
@@ -66,11 +72,17 @@ def run():
                     assert server.received[count:] == [expected]
                 assert post("127.0.0.1") == 0
                 assert len(server.received) == 4
+                server.stall = True
+                started = time.monotonic()
+                assert post(mode="short") == 0
+                assert time.monotonic() - started < 2
+                assert server.received[4:] == [expected]
             finally:
+                server.release.set()
                 server.shutdown()
                 thread.join()
         assert post() == 0
-    print("6 fake TLS endpoint cases passed")
+    print("7 fake TLS endpoint cases passed")
 
 
 if __name__ == "__main__":

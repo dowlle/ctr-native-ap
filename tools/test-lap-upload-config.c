@@ -11,8 +11,18 @@ static unsigned long long SDL_GetTicksNS(void)
 	return 42; // Only used to name temporary files.
 }
 
+#define NativeFs_FlushDirectory FixtureFlushDirectory
 #include "../platform/native_fs_utf8.c"
-#include "../platform/native_config.c"
+#undef NativeFs_FlushDirectory
+
+static bool failDirectorySync;
+
+static int NativeFs_FlushDirectory(const char *path)
+{
+	return failDirectorySync ? 0 : FixtureFlushDirectory(path);
+}
+
+#include "../platform/native_lap_upload_key.c"
 
 int main(void)
 {
@@ -20,31 +30,32 @@ int main(void)
 	const char first[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 	const char other[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 	struct stat information;
+	char saved[65];
 
 	assert(mkdtemp(directory) && chdir(directory) == 0);
-	NativeConfig_Save();
-	assert(!NativeConfig_LapUploadKey()[0]);
-	assert(NativeConfig_SetLapUploadKey(first));
-	assert(strcmp(NativeConfig_LapUploadKey(), first) == 0);
-	assert(stat("config.ini", &information) == 0 && (information.st_mode & 0777) == 0600);
+	assert(NativeLapUpload_Key(NULL, saved) == NATIVE_LAP_KEY_MISSING && !saved[0]);
 
-	// Model an instance that loaded settings before the first upload.
-	g_lapUploadKey[0] = '\0';
-	assert(NativeConfig_SetLapUploadKey(other));
-	assert(strcmp(NativeConfig_LapUploadKey(), first) == 0);
-	g_lapUploadKey[0] = '\0';
-	NativeConfig_Save();
-	g_lapUploadKey[0] = '\0';
-	NativeConfig_Load();
-	assert(strcmp(NativeConfig_LapUploadKey(), first) == 0);
+	failDirectorySync = true;
+	assert(NativeLapUpload_Key(first, saved) == NATIVE_LAP_KEY_ERROR && !saved[0]);
+	failDirectorySync = false;
+	assert(NativeLapUpload_Key(other, saved) == NATIVE_LAP_KEY_READY && strcmp(saved, first) == 0);
+	assert(stat("lap-upload-key.txt", &information) == 0 && (information.st_mode & 0777) == 0600);
+	assert(!NativeFs_FileExists("config.ini"));
+	FILE *settings = fopen("config.ini", "w");
+	assert(settings && fputs("ordinary settings rewrite\n", settings) > 0 && fclose(settings) == 0);
+	assert(NativeLapUpload_Key(NULL, saved) == NATIVE_LAP_KEY_READY && strcmp(saved, first) == 0);
 
-	NativeFsLock *lock = NativeFs_TryLockFile("lap-upload-config.lock");
-	assert(lock && !NativeConfig_SetLapUploadKey(other));
+	NativeFsLock *lock = NativeFs_TryLockFile("lap-upload-key.lock");
+	assert(lock && NativeLapUpload_Key(other, saved) == NATIVE_LAP_KEY_ERROR && !saved[0]);
 	NativeFs_UnlockFile(lock);
-	assert(strcmp(NativeConfig_LapUploadKey(), first) == 0);
+	assert(NativeLapUpload_Key(NULL, saved) == NATIVE_LAP_KEY_READY && strcmp(saved, first) == 0);
 
-	assert(unlink("config.ini") == 0 && unlink("lap-upload-config.lock") == 0);
+	FILE *invalid = fopen("lap-upload-key.txt", "w");
+	assert(invalid && fputs("corrupt\n", invalid) > 0 && fclose(invalid) == 0);
+	assert(NativeLapUpload_Key(other, saved) == NATIVE_LAP_KEY_ERROR && !saved[0]);
+
+	assert(unlink("config.ini") == 0 && unlink("lap-upload-key.lock") == 0 && unlink("lap-upload-key.txt") == 0);
 	assert(chdir("/") == 0 && rmdir(directory) == 0);
-	puts("5 lap upload config cases passed");
+	puts("7 lap upload key storage cases passed");
 	return 0;
 }

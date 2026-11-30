@@ -22,6 +22,7 @@ struct Upload
 	std::vector<std::string> files;
 	std::string pickerDirectory;
 	bool picking = false;
+	bool abandoned = false;
 	bool selected = false;
 	std::atomic<bool> sending{false};
 	std::atomic<const char *> status{"Select 3 to 7 clean custom-track laps."};
@@ -39,6 +40,11 @@ void SDLCALL Picked(void *, const char *const *files, int)
 	Upload &state = State();
 	std::lock_guard<std::mutex> lock(state.mutex);
 	state.picking = false;
+	if (state.abandoned)
+	{
+		state.abandoned = false;
+		return;
+	}
 	if (!files || !files[0])
 	{
 		state.status = files ? "Selection canceled." : "Could not open the recording picker.";
@@ -76,8 +82,9 @@ bool ReadRecording(const std::string &path, std::vector<unsigned char> &recordin
 
 bool UploadKey(std::string &key)
 {
-	key = NativeConfig_LapUploadKey();
-	if (key.empty())
+	char saved[65];
+	auto loaded = NativeLapUpload_Key(nullptr, saved);
+	if (loaded == NATIVE_LAP_KEY_MISSING)
 	{
 		unsigned char random[32];
 		if (RAND_bytes(random, sizeof random) != 1)
@@ -90,11 +97,12 @@ bool UploadKey(std::string &key)
 			encoded[2 * i + 1] = hex[random[i] & 15];
 		}
 		encoded[64] = '\0';
-		if (!NativeConfig_SetLapUploadKey(encoded))
-			return false;
-		key = NativeConfig_LapUploadKey();
+		loaded = NativeLapUpload_Key(encoded, saved);
 	}
-	return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string::npos;
+	if (loaded != NATIVE_LAP_KEY_READY)
+		return false;
+	key = saved;
+	return true;
 }
 
 bool Confirm(const LapSet &set)
@@ -109,7 +117,7 @@ bool Confirm(const LapSet &set)
 		{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
 		{0, 1, "Upload"},
 	};
-	const SDL_MessageBoxData dialog = {SDL_MESSAGEBOX_INFORMATION, nullptr, "Upload AI Laps",
+	const SDL_MessageBoxData dialog = {SDL_MESSAGEBOX_INFORMATION, SDL_GetKeyboardFocus(), "Upload AI Laps",
 		message, 2, buttons, nullptr};
 	int choice = 0;
 	return SDL_ShowMessageBox(&dialog, &choice) && choice == 1;
@@ -142,8 +150,19 @@ void AP_LapUpload_Pick(void)
 	static const SDL_DialogFileFilter filters[] = {{"AI lap recordings", "navlap"}};
 	std::error_code error;
 	state.pickerDirectory = std::filesystem::absolute("ap-navpaths", error).u8string();
-	SDL_ShowOpenFileDialog(Picked, nullptr, nullptr, filters, 1,
+	SDL_ShowOpenFileDialog(Picked, nullptr, SDL_GetKeyboardFocus(), filters, 1,
 		error ? nullptr : state.pickerDirectory.c_str(), true);
+}
+
+void AP_LapUpload_AbandonSelection(void)
+{
+	Upload &state = State();
+	std::lock_guard<std::mutex> lock(state.mutex);
+	if (state.picking || state.selected)
+		state.status = "Selection canceled.";
+	state.abandoned = state.picking;
+	state.selected = false;
+	state.files.clear();
 }
 
 const char *AP_LapUpload_Status(void)

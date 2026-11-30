@@ -8,10 +8,17 @@ extern "C" {
 #endif
 
 void AP_LapUpload_Pick(void);
+void AP_LapUpload_AbandonSelection(void);
 bool AP_LapUpload_Frame(void);
 const char *AP_LapUpload_Status(void);
-const char *NativeConfig_LapUploadKey(void);
-bool NativeConfig_SetLapUploadKey(const char key[65]);
+
+enum NativeLapUploadKeyStatus
+{
+	NATIVE_LAP_KEY_ERROR,
+	NATIVE_LAP_KEY_MISSING,
+	NATIVE_LAP_KEY_READY,
+};
+enum NativeLapUploadKeyStatus NativeLapUpload_Key(const char *candidate, char out[65]);
 
 #ifdef __cplusplus
 }

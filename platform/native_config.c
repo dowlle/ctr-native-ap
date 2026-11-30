@@ -6,13 +6,6 @@
 #include <platform/native_config.h>
 #include <platform/native_render_scale.h>
 #include <platform/native_window_geometry.h>
-#ifdef CTR_AP_LAP_UPLOAD
-#include <errno.h>
-#include <platform/native_fs_utf8.h>
-#ifndef _WIN32
-#include <sys/stat.h>
-#endif
-#endif
 
 // Options live in "config.ini" in the working directory -- the same place the AP
 // layer reads "ap-config.txt" from (see ap/ap_hooks.c AP_ReadConfig). Ported from
@@ -89,14 +82,7 @@ NativeConfig g_config = {
 #endif
 };
 
-#ifdef CTR_AP_LAP_UPLOAD
-static char g_lapUploadKey[66];
-#endif
-
 const ConfigEntry g_configEntries[] = {
-#ifdef CTR_AP_LAP_UPLOAD
-	{"Lap Upload", "lap_upload_key", "", CFG_STRING, g_lapUploadKey, 0, sizeof g_lapUploadKey, 0},
-#endif
 #ifdef CTR_AP
 	{"Video & QoL", "device_aware_labels", "Button Prompts", CFG_BOOL, &g_config.deviceAwareLabels},
 #endif
@@ -307,8 +293,19 @@ static char *trimWhitespace(char *s)
 	return s;
 }
 
-static void NativeConfig_ReadEntries(FILE *f, const ConfigEntry *entries, int count)
+void NativeConfig_Load(void)
 {
+	FILE *f = fopen("config.ini", "r");
+	if (!f)
+	{
+		g_configIniPresent = false;
+		printf("[Config] config.ini not found, using defaults\n");
+		return;
+	}
+
+	g_configIniPresent = true;
+	printf("[Config] loading config.ini\n");
+
 	char line[256];
 	char section[64] = "";
 
@@ -339,9 +336,9 @@ static void NativeConfig_ReadEntries(FILE *f, const ConfigEntry *entries, int co
 		char *key = trimWhitespace(p);
 		char *value = trimWhitespace(eq + 1);
 
-		for (int i = 0; i < count; i++)
+		for (int i = 0; i < g_numConfigEntries; i++)
 		{
-			const ConfigEntry *e = &entries[i];
+			const ConfigEntry *e = &g_configEntries[i];
 			if (strcmp(section, e->section) == 0 &&
 			    strcmp(key, e->key) == 0)
 			{
@@ -368,21 +365,7 @@ static void NativeConfig_ReadEntries(FILE *f, const ConfigEntry *entries, int co
 			}
 		}
 	}
-}
 
-void NativeConfig_Load(void)
-{
-	FILE *f = fopen("config.ini", "r");
-	if (!f)
-	{
-		g_configIniPresent = false;
-		printf("[Config] config.ini not found, using defaults\n");
-		return;
-	}
-
-	g_configIniPresent = true;
-	printf("[Config] loading config.ini\n");
-	NativeConfig_ReadEntries(f, g_configEntries, g_numConfigEntries);
 	fclose(f);
 
 	// Snap a hand-edited render_scale onto the supported ladder at load, the
@@ -427,19 +410,7 @@ static void WriteEntryLine(FILE *f, const ConfigEntry *e)
 		fprintf(f, "%s = %d\n", e->key, *(int *)e->valuePtr);
 }
 
-static bool NativeConfig_FinishWrite(FILE *file, bool durable)
-{
-	bool ok = !ferror(file);
-#ifdef CTR_AP_LAP_UPLOAD
-	if (ok && durable)
-		ok = NativeFs_FlushToDisk(file);
-#else
-	(void)durable;
-#endif
-	return fclose(file) == 0 && ok;
-}
-
-static bool NativeConfig_WriteIni(FILE *replacement)
+void NativeConfig_Save(void)
 {
 	// Read the existing file first (before truncating it): NativeConfig_Save must
 	// carry through any section or key this build's entry table does not own.
@@ -466,17 +437,16 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 		fclose(rf);
 	}
 
-	FILE *f = replacement ? replacement : fopen("config.ini", "w");
+	FILE *f = fopen("config.ini", "w");
 	if (!f)
 	{
 		free(existing);
-		return false;
+		return;
 	}
 
 	// Writing the file marks config.ini as authoritative from here on, so the AP
 	// layer's config.ini-over-ap-config.txt precedence takes effect immediately.
-	if (!replacement)
-		g_configIniPresent = true;
+	g_configIniPresent = true;
 
 	if (!existing)
 	{
@@ -494,10 +464,12 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 			}
 			WriteEntryLine(f, e);
 		}
-		return NativeConfig_FinishWrite(f, replacement != NULL);
+		fclose(f);
+		return;
 	}
 
-	bool written[sizeof g_configEntries / sizeof g_configEntries[0]] = {false};
+	// Generously sized flag per owned entry; the entry table is small.
+	bool written[64] = {false};
 
 	char section[64] = "";
 	char *cursor = existing;
@@ -544,7 +516,8 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 				if (FindConfigEntry(section, key, &idx))
 				{
 					WriteEntryLine(f, &g_configEntries[idx]); // owned: current value
-					written[idx] = true;
+					if (idx < (int)(sizeof(written) / sizeof(written[0])))
+						written[idx] = true;
 				}
 				else
 				{
@@ -571,7 +544,7 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 	const char *lastSection = NULL;
 	for (int i = 0; i < g_numConfigEntries; i++)
 	{
-		if (written[i])
+		if (i < (int)(sizeof(written) / sizeof(written[0])) && written[i])
 			continue;
 		const ConfigEntry *e = &g_configEntries[i];
 		if (lastSection == NULL || strcmp(e->section, lastSection) != 0)
@@ -582,98 +555,5 @@ static bool NativeConfig_WriteIni(FILE *replacement)
 		WriteEntryLine(f, e);
 	}
 
-	return NativeConfig_FinishWrite(f, replacement != NULL);
+	fclose(f);
 }
-
-#ifdef CTR_AP_LAP_UPLOAD
-static bool NativeConfig_RefreshUploadKey(void)
-{
-	FILE *file = fopen("config.ini", "r");
-	if (!file && errno != ENOENT)
-		return false;
-	g_lapUploadKey[0] = '\0';
-	if (!file)
-		return true;
-	int entry;
-	if (FindConfigEntry("Lap Upload", "lap_upload_key", &entry))
-		NativeConfig_ReadEntries(file, &g_configEntries[entry], 1);
-	const bool ok = !ferror(file);
-	fclose(file);
-	return ok;
-}
-
-// A key already submitted to the service must survive a failed config write.
-static bool NativeConfig_WriteUploadIni(void)
-{
-	char path[72];
-	FILE *file = NULL;
-	const unsigned long long stamp = (unsigned long long)SDL_GetTicksNS();
-	for (int attempt = 0; !file && attempt < 8; attempt++)
-	{
-		snprintf(path, sizeof path, "config.ini.lap-upload-%llx-%d.tmp", stamp, attempt);
-		file = NativeFs_CreateExclusive(path);
-	}
-	if (!file)
-		return false;
-#ifndef _WIN32
-	if (fchmod(fileno(file), S_IRUSR | S_IWUSR) != 0)
-	{
-		fclose(file);
-		NativeFs_Delete(path);
-		return false;
-	}
-#endif
-	if (!NativeConfig_WriteIni(file) || !NativeFs_Replace(path, "config.ini"))
-	{
-		NativeFs_Delete(path);
-		return false;
-	}
-	NativeFs_FlushDirectory(".");
-	g_configIniPresent = true;
-	return true;
-}
-#endif
-
-void NativeConfig_Save(void)
-{
-#ifdef CTR_AP_LAP_UPLOAD
-	NativeFsLock *lock = NativeFs_TryLockFile("lap-upload-config.lock");
-	if (!lock)
-		return;
-	if (NativeConfig_RefreshUploadKey())
-	{
-		if (g_lapUploadKey[0])
-			NativeConfig_WriteUploadIni();
-		else
-			NativeConfig_WriteIni(NULL);
-	}
-	NativeFs_UnlockFile(lock);
-#else
-	NativeConfig_WriteIni(NULL);
-#endif
-}
-
-#ifdef CTR_AP_LAP_UPLOAD
-const char *NativeConfig_LapUploadKey(void)
-{
-	return g_lapUploadKey;
-}
-
-bool NativeConfig_SetLapUploadKey(const char key[65])
-{
-	NativeFsLock *lock = NativeFs_TryLockFile("lap-upload-config.lock");
-	if (!lock)
-		return false;
-	bool ok = NativeConfig_RefreshUploadKey();
-	if (ok && !g_lapUploadKey[0])
-	{
-		memcpy(g_lapUploadKey, key, 65);
-		g_lapUploadKey[65] = '\0';
-		ok = NativeConfig_WriteUploadIni();
-		if (!ok)
-			g_lapUploadKey[0] = '\0';
-	}
-	NativeFs_UnlockFile(lock);
-	return ok;
-}
-#endif
