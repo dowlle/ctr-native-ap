@@ -1,5 +1,6 @@
 /* Included by the player client's Options > Connection page. */
 static APSaveRoom s_roomDraft;
+static APSaveRoom s_otherRoomDraft;
 static int s_roomSoloView, s_roomClearConfirm, s_roomReadable;
 static const char *s_roomNotice;
 static ConfigEntry s_roomFields[] = {
@@ -30,6 +31,44 @@ void MM_ConfigOpenSaveRoom(int row, struct RectMenu *parent)
 	s_currentSection = sec;
 	s_roomReturn = parent;
 	SaveRoom_Select(row);
+}
+
+void MM_ConfigOpenSaveRoomDraft(int row, struct RectMenu *parent, const APSaveRoom *initial)
+{
+	if (!initial || !parent || row < 0 || row >= AP_SAVE_ROOM_COUNT)
+	{
+		SelectProfile_OverwriteDraftResult(NULL);
+		return;
+	}
+	MM_ConfigOpenSaveRoom(row, parent);
+	if (s_roomReturn != parent || s_settingsRoomRow != row)
+	{
+		sdata->ptrDesiredMenu = parent;
+		SelectProfile_OverwriteDraftResult(NULL);
+		return;
+	}
+	s_roomDraftOnly = 1;
+	s_roomDraft = *initial;
+	s_otherRoomDraft = (APSaveRoom){0};
+	s_roomSoloView = initial->kind == AP_SAVE_ROOM_SOLO;
+	g_configMenu.rowSelected = 1;
+}
+
+static void SaveRoom_FinishDraft(const APSaveRoom *chosen)
+{
+	sdata->ptrDesiredMenu = s_roomReturn;
+	s_roomReturn = NULL;
+	s_roomDraftOnly = 0;
+	RECTMENU_ClearInput();
+	SelectProfile_OverwriteDraftResult(chosen);
+}
+
+static void SaveRoom_PickSolo(const char *id, const char *name, const char *seed)
+{
+	s_roomDraft = (APSaveRoom){.kind = AP_SAVE_ROOM_SOLO};
+	snprintf(s_roomDraft.roomId, sizeof s_roomDraft.roomId, "%s", id);
+	snprintf(s_roomDraft.player, sizeof s_roomDraft.player, "%s", name);
+	snprintf(s_roomDraft.seed, sizeof s_roomDraft.seed, "%s", seed);
 }
 
 enum {
@@ -66,9 +105,10 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 	const int active = SelectProfile_ActiveRoomRow();
 	char value[256], connectLabel[80];
 	if (s_settingsRoomRow < 0) SaveRoom_Select(active < 0 ? 0 : active);
-	if (soloClosed) SaveRoom_Select(s_settingsRoomRow);
+	if (soloClosed && !s_roomDraftOnly) SaveRoom_Select(s_settingsRoomRow);
 	const int connect = s_roomSoloView ? 3 : 5;
 	const int clear = connect + 1, privacy = clear + 1;
+	const int lastRow = s_roomDraftOnly ? clear : privacy;
 	const int tapped = pad->buttonsTapped;
 	const int confirm = tapped & (BTN_CROSS | BTN_CIRCLE);
 	const int commit = s_roomEditing && NativeText_Result() != 2;
@@ -79,9 +119,13 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 		/* TextEdit_Update restores the original bytes for keyboard and pad cancels. */
 		if (commit && strcmp((char *)s_connEditEntry->valuePtr, s_connBackup))
 		{
+			if (s_roomDraftOnly && s_connEditEntry == &s_roomFields[0] && s_connBackup[0])
+				s_roomDraft.password[0] = 0;
+			if (s_roomDraftOnly && s_connEditEntry != &s_roomFields[2])
+				s_roomDraft.seed[0] = s_roomDraft.fingerprint[0] = 0;
 			s_roomDraft.kind = AP_SAVE_ROOM_HOSTED;
 			s_roomDraft.roomId[0] = 0;
-			if (!AP_SaveRoom_Write(s_settingsRoomRow, &s_roomDraft))
+			if (!s_roomDraftOnly && !AP_SaveRoom_Write(s_settingsRoomRow, &s_roomDraft))
 			{
 				SaveRoom_Select(s_settingsRoomRow);
 				s_roomNotice = "Could not save the connection.";
@@ -92,17 +136,25 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 	{
 		if (tapped & (BTN_UP | BTN_DOWN))
 		{
-			menu->rowSelected = (menu->rowSelected + ((tapped & BTN_UP) ? privacy : 1)) % (privacy + 1);
+			menu->rowSelected = (menu->rowSelected + ((tapped & BTN_UP) ? lastRow : 1)) % (lastRow + 1);
 			s_roomClearConfirm = 0;
 			DecalFont_ResetLineBox(TEXT_SLOT_CONNECTION);
 		}
 		const int selected = menu->rowSelected;
-		if (selected == 0 && (confirm || (tapped & (BTN_LEFT | BTN_RIGHT))))
+		if (!s_roomDraftOnly && selected == 0 && (confirm || (tapped & (BTN_LEFT | BTN_RIGHT))))
 			SaveRoom_Select((s_settingsRoomRow + ((tapped & BTN_LEFT) ? 3 : 1)) % AP_SAVE_ROOM_COUNT);
 		else if (selected == 1 && (confirm || (tapped & (BTN_LEFT | BTN_RIGHT))))
 		{
 			s_roomSoloView = !s_roomSoloView;
-			if (!s_roomSoloView && s_roomDraft.kind == AP_SAVE_ROOM_SOLO)
+			if (s_roomDraftOnly)
+			{
+				APSaveRoom previous = s_roomDraft;
+				s_roomDraft = s_otherRoomDraft;
+				s_otherRoomDraft = previous;
+				s_roomClearConfirm = 0;
+				s_roomNotice = NULL;
+			}
+			else if (!s_roomSoloView && s_roomDraft.kind == AP_SAVE_ROOM_SOLO)
 				s_roomDraft.player[0] = 0;
 		}
 		else if (s_roomReadable && confirm)
@@ -117,6 +169,18 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 				s_roomEditing = 1;
 				TextEdit_Begin(&s_roomFields[selected - 2], selected, CONN_ROW_START_Y + selected * CONN_ROW_SPACING - 2);
 			}
+			else if (selected == connect && s_roomDraftOnly)
+			{
+				if (s_roomSoloView && s_roomDraft.kind != AP_SAVE_ROOM_SOLO)
+					s_roomNotice = "Choose a seed and player first.";
+				else if (s_roomDraft.kind == AP_SAVE_ROOM_HOSTED && (!s_roomDraft.server[0] || !s_roomDraft.player[0]))
+					s_roomNotice = "Enter the server and AP player first.";
+				else
+				{
+					SaveRoom_FinishDraft(&s_roomDraft);
+					return;
+				}
+			}
 			else if (selected == connect && active == s_settingsRoomRow)
 			{
 				if ((s_roomDraft.kind == AP_SAVE_ROOM_HOSTED && s_roomDraft.server[0] && s_roomDraft.player[0]) ||
@@ -128,13 +192,20 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 				if (s_roomClearConfirm)
 				{
 					APSaveRoom empty = {0};
-					if (AP_SaveRoom_Write(s_settingsRoomRow, &empty)) SaveRoom_Select(s_settingsRoomRow);
+					if (s_roomDraftOnly)
+					{
+						s_roomDraft = empty;
+						s_roomSoloView = 0;
+						s_otherRoomDraft = empty;
+						s_roomNotice = NULL;
+					}
+					else if (AP_SaveRoom_Write(s_settingsRoomRow, &empty)) SaveRoom_Select(s_settingsRoomRow);
 					else s_roomNotice = "Could not clear this room.";
 					s_roomClearConfirm = 0;
 				}
 				else s_roomClearConfirm = 1;
 			}
-			else if (selected == privacy && !AP_SaveRoom_SetShowAddress(!AP_SaveRoom_ShowAddress()))
+			else if (!s_roomDraftOnly && selected == privacy && !AP_SaveRoom_SetShowAddress(!AP_SaveRoom_ShowAddress()))
 				s_roomNotice = "Could not save the address preference.";
 		}
 	}
@@ -142,12 +213,16 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 	DecalFont_DrawLineOT("Connection", 0x100, 0x18, FONT_BIG, JUSTIFY_CENTER | ORANGE, ot);
 	char profile[96];
 	SelectProfile_RoomProfileLabel(s_settingsRoomRow, profile, sizeof profile);
-	snprintf(value, sizeof value, "< %d >  %s", s_settingsRoomRow + 1, profile);
+	snprintf(value, sizeof value, s_roomDraftOnly ? "%d  %s" : "< %d >  %s", s_settingsRoomRow + 1, profile);
 	SaveRoom_DrawRow(0, sel, "Save slot", value, ot);
 	SaveRoom_DrawRow(1, sel, "Room", s_roomSoloView ? "Play Solo seed" : "Hosted room", ot);
 	if (s_roomSoloView)
 	{
-		AP_SaveRoom_Describe(s_settingsRoomRow, value, sizeof value);
+		if (s_roomDraftOnly && s_roomDraft.kind == AP_SAVE_ROOM_SOLO)
+			snprintf(value, sizeof value, "%.150s (%s)", s_roomDraft.seed[0] ? s_roomDraft.seed : s_roomDraft.roomId, s_roomDraft.player);
+		else if (s_roomDraftOnly)
+			snprintf(value, sizeof value, "Choose...");
+		else AP_SaveRoom_Describe(s_settingsRoomRow, value, sizeof value);
 		SaveRoom_DrawRow(2, sel, "Choose seed", value, ot);
 	}
 	else for (int i = 0; i < 3; ++i)
@@ -168,12 +243,20 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 			Conn_DrawSlotCaseMarks(s_roomDraft.player + start, valueX, CONN_ROW_START_Y + 3 * CONN_ROW_SPACING, shift, markWidth, ot);
 		}
 	}
-	if (active == s_settingsRoomRow) snprintf(connectLabel, sizeof connectLabel, "Connect");
+	if (s_roomDraftOnly) snprintf(connectLabel, sizeof connectLabel, "%s",
+		s_roomDraft.kind == AP_SAVE_ROOM_NONE && !s_roomSoloView ? "Play offline" : "Use this connection");
+	else if (active == s_settingsRoomRow) snprintf(connectLabel, sizeof connectLabel, "Connect");
 	else snprintf(connectLabel, sizeof connectLabel, "Connects when Slot %d loads", s_settingsRoomRow+1);
 	SaveRoom_DrawRow(connect, sel, connectLabel, NULL, ot);
 	SaveRoom_DrawRow(clear, sel, s_roomClearConfirm ? "Confirm clear room?" : "Clear room", NULL, ot);
-	SaveRoom_DrawRow(privacy, sel, "Show server on Load", AP_SaveRoom_ShowAddress() ? "Yes" : "No", ot);
+	if (!s_roomDraftOnly) SaveRoom_DrawRow(privacy, sel, "Show server on Load", AP_SaveRoom_ShowAddress() ? "Yes" : "No", ot);
 	if (s_connEditing) TextEdit_DrawHint(0xc7, ot);
+	else if (s_roomDraftOnly)
+	{
+		if (s_roomNotice) Conn_DrawLongStatus(s_roomNotice, 0xae, 0x38, 12, 2, NULL, ot);
+		DecalFont_DrawLineOT(NativeMenu_Labels("*: Select   ^: Cancel"), 0x100, 0xc7,
+			FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
+	}
 	else
 	{
 		const char *line = s_roomNotice ? s_roomNotice : AP_Net_StatusLine();

@@ -18,6 +18,8 @@
 static int s_settingsRoomRow = -1;
 static struct RectMenu *s_roomReturn;
 static int s_roomEditing;
+static int s_roomDraftOnly;
+static void SaveRoom_PickSolo(const char *id, const char *name, const char *seed);
 #endif
 #include "../../ap/ap_boxes.h"             // AP_Boxes_ColourRowState: the Item Box Colours row
 #include "../../ap/ap_box_colour_logic.h"  // AP_BOX_COLOUR_ROW_SEED_OFF
@@ -341,6 +343,7 @@ void MM_ConfigOpen(struct RectMenu *parent)
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 	s_settingsRoomRow = -1;
 	s_roomReturn = NULL;
+	s_roomDraftOnly = 0;
 #endif
 	s_configParent = parent;
 	s_configChild = NULL;
@@ -1691,6 +1694,11 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 			if (s_roomReturn)
 			{
+				if (s_roomDraftOnly)
+				{
+					SaveRoom_FinishDraft(NULL);
+					return;
+				}
 				sdata->ptrDesiredMenu = s_roomReturn;
 				s_roomReturn = NULL;
 				RECTMENU_ClearInput();

@@ -17,6 +17,9 @@ typedef struct APSaveRoom {
 int AP_SaveRoom_Init(const char *cardDirectory, const char *server, const char *player, const char *password);
 int AP_SaveRoom_Read(int row, APSaveRoom *out);
 int AP_SaveRoom_Write(int row, const APSaveRoom *room);
+/* Finish an explicitly chosen binding. A new solo player must still be free. */
+int AP_SaveRoom_CanCommitBinding(int row, const APSaveRoom *room);
+int AP_SaveRoom_CommitBinding(int row, const APSaveRoom *room);
 void AP_SaveRoom_Fingerprint(const void *profile, size_t length, char out[17]);
 int AP_SaveRoom_BindSolo(int row, const char *roomId, const char *player);
 int AP_SaveRoom_BindSoloMany(const int *rows, const char *const *players, int count, const char *roomId);
@@ -32,6 +35,8 @@ int AP_SaveRoom_RequestPlay(int row);
 int AP_SaveRoom_TakePlayRequest(void);
 struct RectMenu;
 void MM_ConfigOpenSaveRoom(int row, struct RectMenu *parent);
+void MM_ConfigOpenSaveRoomDraft(int row, struct RectMenu *parent, const APSaveRoom *initial);
+void SelectProfile_OverwriteDraftResult(const APSaveRoom *room);
 void SelectProfile_OpenBound(int row);
 void SelectProfile_ReconnectActive(int row);
 int SelectProfile_ActiveRoomRow(void);

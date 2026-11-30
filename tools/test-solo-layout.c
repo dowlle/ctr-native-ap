@@ -146,7 +146,8 @@ static const char *runtimeProblem; /* NULL: every file is there (PS1) */
 int AP_Solo_RuntimePresent(void) { return 1; }
 const char *AP_Solo_RuntimeProblem(void) { return runtimeProblem; }
 int ap_net_dial_blocked(void) { return 0; } // Box Author Mode off (ap/ap_author_gate.h)
-int AP_Solo_ListStart(void) { return 0; }
+static int listStarts;
+int AP_Solo_ListStart(void) { return listStarts; }
 int AP_Solo_DescribeStart(const char *y) { (void)y; describes++; return 1; }
 int AP_Solo_ImportRoomStart(const char *p) { (void)p; return 0; }
 int AP_Solo_ImportYamlStart(const char *p) { (void)p; return 0; }
@@ -166,7 +167,8 @@ int AP_Solo_JobState(void) { return jobState; }
 const char *AP_Solo_JobPhase(void) { return "Filling the multiworld with items, this takes a few seconds"; }
 const char *AP_Solo_JobErrorText(void) { return ""; }
 const char *AP_Solo_JobErrorOption(void) { return ""; }
-const char *AP_Solo_JobResultRoom(void) { return ""; }
+static const char *jobRoom = "";
+const char *AP_Solo_JobResultRoom(void) { return jobRoom; }
 void AP_Solo_JobCancel(void) { cancels++; }
 void AP_Solo_JobClear(void) {}
 int AP_Solo_RoomCount(void) { return rooms; }
@@ -319,6 +321,14 @@ const char *AP_Solo_SessionError(void)
 
 #include "../game/230/MM_CustomText.c"
 #include "text-box-layout-stub.h"
+static int s_roomDraftOnly, draftPicks;
+static char draftPlayer[64];
+static void SaveRoom_PickSolo(const char *id, const char *name, const char *seed)
+{
+	CHECK(id && *id && seed);
+	snprintf(draftPlayer,sizeof draftPlayer,"%s",name);
+	draftPicks++;
+}
 #include "../game/230/MM_Solo.c"
 
 /* No two texts overlap. */
@@ -479,6 +489,32 @@ int main(void)
 	frame(BTN_UP, "keep requested settings save"); CHECK(s_soloSel == 3);
 	frame(BTN_CROSS, "confirm selected settings save"); tap(BTN_CROSS);
 	CHECK(boundRow == 3 && playRow == -1 && s_soloPage == SOLO_OFF);
+	const struct APSoloRoomInfo beforeDraft=s_soloRoom;
+	s_roomDraftOnly = 1;
+	MM_Solo_OpenForSave(3); MM_Solo_StartSession(s_soloRoom.roomId);
+	s_soloRows[0]=1; s_soloSel=0; tap(BTN_CROSS);
+	CHECK(!draftPicks && s_soloPage==SOLO_ROSTER);
+	s_soloRows[1]=-1; s_soloSel=1; tap(BTN_CROSS);
+	CHECK(draftPicks==1 && !strcmp(draftPlayer,"Polar") && boundRow==3 && assignments==1 && playRow==-1);
+	s_soloRoom.playerCount=1; boundRow=-1;
+	MM_Solo_OpenForSave(3); MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(draftPicks==2 && !strcmp(draftPlayer,s_soloRoom.slot) && boundRow==-1 && playRow==-1);
+	MM_Solo_OpenForSave(3); sessionActive=1; MM_Solo_Go(SOLO_HOME);
+	frame(BTN_SQUARE,"draft picker cannot open delete or password settings");
+	CHECK(s_soloPage==SOLO_HOME && !strstr(drawn,"Stop the solo session") && !strstr(drawn,"DETAILS"));
+	tap(BTN_CROSS); CHECK(draftPicks==3 && playRow==-1);
+	sessionActive=0;
+	listStarts=1; jobRoom="room1"; jobState=AP_SOLO_JOB_DONE;
+	for (int i=0; i<2; ++i) {
+		s_soloBusyJob=i ? SOLO_JOB_IMPORT_ROOM : SOLO_JOB_GENERATE;
+		s_soloPage=SOLO_BUSY; tap(0);
+		CHECK(s_soloPage==SOLO_BUSY && s_soloBusyJob==SOLO_JOB_LIST);
+		tap(0);
+		CHECK(s_soloPage==SOLO_OFF && draftPicks==4+i && boundRow==-1 && playRow==-1);
+	}
+	listStarts=0; jobRoom=""; jobState=AP_SOLO_JOB_IDLE;
+	s_roomDraftOnly = 0;
+	s_soloRoom=beforeDraft;
 	MM_Solo_Open();
 	boundRow = -1;
 	s_soloRoom.playerCount = 4;

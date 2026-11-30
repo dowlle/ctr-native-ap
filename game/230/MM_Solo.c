@@ -451,6 +451,12 @@ static void MM_Solo_StartSession(const char *roomId)
 		return;
 	}
 	const int row = MM_Solo_BoundRow(roomId, s_soloRoom.slot);
+	if (s_roomDraftOnly && (row < 0 || row == s_soloSettingsTarget))
+	{
+		SaveRoom_PickSolo(roomId, s_soloRoom.slot, s_soloRoom.seedName);
+		MM_Solo_Go(SOLO_OFF);
+		return;
+	}
 	if (row >= 0)
 	{
 		if (s_soloSettingsTarget < 0) MM_Solo_PlayBound(row);
@@ -531,7 +537,12 @@ static void MM_Solo_PageRoster(uint32_t *ot, struct GamepadBuffer *pad)
 	{
 		s_soloBindPlayer = s_soloSel;
 		s_soloBindAll = 0;
-		if (s_soloRows[s_soloSel] >= 0)
+		if (s_roomDraftOnly && (s_soloRows[s_soloSel] < 0 || s_soloRows[s_soloSel] == s_soloSettingsTarget))
+		{
+			SaveRoom_PickSolo(s_soloRoom.roomId, s_soloRoom.players[s_soloSel].name, s_soloRoom.seedName);
+			MM_Solo_Go(SOLO_OFF);
+		}
+		else if (s_soloRows[s_soloSel] >= 0)
 		{
 			if (s_soloSettingsTarget < 0) MM_Solo_PlayBound(s_soloRows[s_soloSel]);
 			else if (s_soloRows[s_soloSel] == s_soloSettingsTarget) MM_Solo_Go(SOLO_OFF);
@@ -569,7 +580,7 @@ static const char *const s_soloHomeActions[SOLO_HOME_ACTIONS] = {
 static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 {
 	const int rooms = AP_Solo_RoomCount();
-	const int stopRow = AP_Solo_SessionActive() ? 1 : 0;
+	const int stopRow = !s_roomDraftOnly && AP_Solo_SessionActive() ? 1 : 0;
 	const int count = stopRow + rooms + SOLO_HOME_ACTIONS;
 	char line[160], fit[160];
 	int i;
@@ -599,7 +610,7 @@ static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 			Platform_OpenURL(SOLO_AP_PIE_URL);
 		return;
 	}
-	if ((pad->buttonsTapped & BTN_SQUARE) != 0 && s_soloSel >= stopRow && s_soloSel - stopRow < rooms)
+	if (!s_roomDraftOnly && (pad->buttonsTapped & BTN_SQUARE) != 0 && s_soloSel >= stopRow && s_soloSel - stopRow < rooms)
 	{
 		if (AP_Solo_RoomGet(s_soloSel - stopRow, &s_soloRoom))
 		{
@@ -661,7 +672,8 @@ static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 		MM_Solo_FitLeft("Inbox: ", AP_Solo_InboxPath(), fit, sizeof fit, SOLO_TEXT_W);
 		DecalFont_DrawLineOT(fit, 0x100, SOLO_HELP_Y + SOLO_ROW_H, FONT_SMALL, JUSTIFY_CENTER | GRAY, ot);
 	}
-	const char *footer = s_soloSel < stopRow ? "*: STOP   ^: BACK"
+	const char *footer = s_roomDraftOnly && s_soloSel < rooms ? "*: CHOOSE   ^: BACK"
+	                   : s_soloSel < stopRow ? "*: STOP   ^: BACK"
 	                   : s_soloSel - stopRow < rooms ? "*: PLAY   [: DETAILS   ^: BACK"
 	                                                : "*: OPEN   ^: BACK";
 	MM_Solo_Footer(NativeMenu_Labels(footer), ot);

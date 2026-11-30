@@ -227,6 +227,25 @@ int AP_SaveRoom_Write(int row, const APSaveRoom *room) {
         return writeCard(next, room->kind == AP_SAVE_ROOM_SOLO ? room->roomId : nullptr);
     } catch (const std::exception &) { return 0; }
 }
+int AP_SaveRoom_CanCommitBinding(int row, const APSaveRoom *room) {
+    APSaveRoom current{};
+    if (!room || !AP_SaveRoom_Read(row, &current)) return 0;
+    if (room->kind == AP_SAVE_ROOM_SOLO &&
+        !(current.kind == AP_SAVE_ROOM_SOLO && !std::strcmp(current.roomId, room->roomId) &&
+          !std::strcmp(current.player, room->player)) &&
+        AP_SaveRoom_FindSolo(room->roomId, room->player) >= 0)
+        return 0;
+    try {
+        const auto candidate = decode(encode(*room));
+        if (candidate.kind == AP_SAVE_ROOM_HOSTED && (!candidate.player[0] || !candidate.server[0])) return 0;
+        if (candidate.kind == AP_SAVE_ROOM_SOLO &&
+            (soloRooms.empty() || !fs::is_directory(soloRooms / candidate.roomId))) return 0;
+        return latest();
+    } catch (const std::exception &) { return 0; }
+}
+int AP_SaveRoom_CommitBinding(int row, const APSaveRoom *room) {
+    return AP_SaveRoom_CanCommitBinding(row, room) && AP_SaveRoom_Write(row, room);
+}
 int AP_SaveRoom_BindSoloMany(const int *rows,const char *const *players,int count,const char *roomId) {
     if (!ready || !rows || !players || count < 1 || count > AP_SAVE_ROOM_COUNT || !roomId) return 0;
     try {

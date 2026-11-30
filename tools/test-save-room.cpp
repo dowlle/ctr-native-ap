@@ -42,6 +42,18 @@ int main()
     assert(AP_SaveRoom_Init(directoryName, "different", "ignored", ""));
     assert(AP_SaveRoom_FindSolo(id, "Two") == 2 && AP_SaveRoom_CountSolo(id) == 2);
     assert(AP_SaveRoom_Read(0, &room) && std::string(room.server) == "host:123");
+    APSaveRoom choice{};
+    assert(AP_SaveRoom_Read(2, &choice));
+    assert(!AP_SaveRoom_CanCommitBinding(0, &choice));
+    assert(!AP_SaveRoom_CommitBinding(0, &choice));
+    assert(AP_SaveRoom_Read(0, &room) && std::string(room.password)=="secret");
+    std::strcpy(choice.player,"New local");
+    std::strcpy(choice.seed,"new seed");
+    assert(AP_SaveRoom_CanCommitBinding(3,&choice) && AP_SaveRoom_CommitBinding(3,&choice));
+    assert(AP_SaveRoom_Read(3,&room) && std::string(room.seed)=="new seed");
+    assert(AP_SaveRoom_CanCommitBinding(3,&choice)); // Reusing the chosen row is valid.
+    choice={};
+    assert(AP_SaveRoom_CommitBinding(3,&choice));
     assert(!AP_SaveRoom_ShowAddress());
     room = {};
     assert(AP_SaveRoom_Write(1, &room) && AP_SaveRoom_CountSolo(id) == 1);

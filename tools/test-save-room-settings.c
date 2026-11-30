@@ -8,6 +8,8 @@
 typedef struct { const char *section, *key, *label; int type; void *valuePtr; int min, max, step; } ConfigEntry;
 typedef struct { int x,y,w,h; } RECT;
 struct RectMenu { int rowSelected; };
+static struct RectMenu g_configMenu;
+#define NativeMenu_Labels(text) (text)
 struct GamepadBuffer { int buttonsTapped; };
 enum { BTN_UP=1, BTN_DOWN=2, BTN_CROSS=4, BTN_CIRCLE=8, BTN_LEFT=16, BTN_RIGHT=32 };
 enum {CFG_STRING, CONN_ROW_START_Y=0x3c, CONN_ROW_SPACING=0x0e, CONN_ROW_X=0x30, CONN_ROW_W=0x1b0, CONN_ROW_H=0x0c};
@@ -17,6 +19,14 @@ static char s_connBackup[128];
 static const ConfigEntry *s_connEditEntry;
 static const char *s_sectionName[]={"Connection"};
 static struct RectMenu *s_roomReturn;
+static int s_roomDraftOnly, draftResult;
+static APSaveRoom returnedDraft;
+static struct {struct RectMenu *ptrDesiredMenu;} ui, *sdata=&ui;
+static void RECTMENU_ClearInput(void) {}
+void SelectProfile_OverwriteDraftResult(const APSaveRoom *room) {
+	draftResult = room ? 1 : -1;
+	if (room) returnedDraft=*room;
+}
 static APSaveRoom rooms[4];
 static int show=1, active=1, connects, resolved, choose=-1, failWrite;
 static int labelRight[8], valueWidth[8], valueMode[8];
@@ -121,5 +131,30 @@ int main(void) {
 	frame(1,BTN_RIGHT); frame(2,0);
 	assert(valueMode[2]==TEXT_MARQUEE && strstr(rowValue[2],"Player 3"));
 	frame(2,BTN_CROSS); assert(choose==2 && connects==1);
+	struct RectMenu parent={0};
+	APSaveRoom originals[4];
+	memcpy(originals,rooms,sizeof originals);
+	MM_ConfigOpenSaveRoomDraft(1,&parent,&rooms[1]);
+	frame(0,BTN_RIGHT); assert(s_settingsRoomRow==1);
+	frame(2,BTN_CROSS); strcpy(s_roomDraft.server,"draft-host"); resolved=1; frame(2,0);
+	assert(!s_roomDraft.password[0]);
+	frame(4,BTN_CROSS); strcpy(s_roomDraft.password,"new-password"); resolved=1; frame(4,0);
+	frame(6,BTN_CROSS); frame(6,BTN_CROSS);
+	assert(s_roomDraft.kind==AP_SAVE_ROOM_NONE && !s_roomDraft.password[0]);
+	SaveRoom_FinishDraft(NULL);
+	assert(draftResult==-1 && !s_roomDraftOnly && ui.ptrDesiredMenu==&parent && !memcmp(originals,rooms,sizeof originals));
+	MM_ConfigOpenSaveRoomDraft(1,&parent,&rooms[1]); frame(5,BTN_CROSS);
+	assert(draftResult==1 && !strcmp(returnedDraft.password,"pw") && !memcmp(originals,rooms,sizeof originals));
+	MM_ConfigOpenSaveRoomDraft(1,&parent,&rooms[1]);
+	frame(1,BTN_RIGHT); frame(3,BTN_CROSS);
+	assert(s_roomDraftOnly && s_roomNotice); // No seed chosen.
+	SaveRoom_PickSolo("0123456789abcdef","Solo Player","LocalSeed");
+	frame(1,BTN_LEFT); assert(!strcmp(s_roomDraft.password,"pw"));
+	frame(1,BTN_RIGHT); frame(3,BTN_CROSS);
+	assert(returnedDraft.kind==AP_SAVE_ROOM_SOLO && !strcmp(returnedDraft.player,"Solo Player") &&
+		!returnedDraft.password[0] && !memcmp(originals,rooms,sizeof originals));
+	MM_ConfigOpenSaveRoomDraft(1,&parent,&rooms[1]);
+	frame(6,BTN_CROSS); frame(6,BTN_CROSS); frame(5,BTN_CROSS);
+	assert(returnedDraft.kind==AP_SAVE_ROOM_NONE && !memcmp(originals,rooms,sizeof originals));
 	puts("PASS per-save settings, failed edit recovery, clear confirmation and loaded-only reconnect");
 }
