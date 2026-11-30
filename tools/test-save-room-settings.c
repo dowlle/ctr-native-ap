@@ -39,6 +39,10 @@ static void MM_Solo_OpenForSave(int row) { choose=row; }
 #define Config_FromHub() 0
 #define AP_LinkRegNotice(a,b) 0
 #define AP_Net_StatusLine() "Offline"
+#define CONN_STATUS_INLINE_MAX 24
+#define AP_ConnUpdateNoticeActive() 0
+#define Conn_RoomVersionDivider(line) NULL
+#define Conn_DrawLongStatus(...) ((void)0)
 #define AP_DrawConnUpdateNotice(...) ((void)0)
 #define TextEdit_DrawHint(...) ((void)0)
 #define MM_ConfigOpen(...) ((void)0)

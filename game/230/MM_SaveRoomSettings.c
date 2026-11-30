@@ -163,13 +163,20 @@ static void SaveRoom_Frame(struct RectMenu *menu, uint32_t *ot, struct GamepadBu
 	{
 		const char *line = s_roomNotice ? s_roomNotice : AP_Net_StatusLine();
 		const char *noticeFirst, *noticeSecond;
+		if (!s_roomNotice && AP_ConnUpdateNoticeActive() && !Conn_RoomVersionDivider(line))
+		{
+			AP_DrawConnUpdateNotice(ot, 0x100, 0xae, 12);
+			return;
+		}
 		if (!Config_FromHub() && !s_roomNotice && AP_LinkRegNotice(&noticeFirst, &noticeSecond))
 		{
 			DecalFont_DrawLineOT((char *)noticeFirst, 0x100, 0xc4, FONT_SMALL, JUSTIFY_CENTER | ORANGE, ot);
 			DecalFont_DrawLineOT((char *)noticeSecond, 0x100, 0xd2, FONT_SMALL, JUSTIFY_CENTER | ORANGE, ot);
 			return;
 		}
-		DecalFont_DrawLineBox((char *)line, 0x38, 0xc4, 0x198, FONT_SMALL, WHITE, TEXT_ELLIPSIS, TEXT_SLOT_CONNECTION, ot);
-		AP_DrawConnUpdateNotice(ot, 0x100, 0xcf, 10);
+		if (strlen(line) > CONN_STATUS_INLINE_MAX)
+			Conn_DrawLongStatus(line, 0xae, 0x38, 12, 2, Conn_RoomVersionDivider(line), ot);
+		else
+			DecalFont_DrawLineOT((char *)line, 0x38, 0xb2, FONT_SMALL, WHITE, ot);
 	}
 }
