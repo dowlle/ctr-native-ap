@@ -54,7 +54,7 @@ struct State
 	std::mutex mutex;
 	int status = AP_UPD_IDLE;
 	std::string tag;          // offered release
-	std::string running;      // CTR_AP_COMPAT_VERSION
+	std::string running;      // CTR_AP_VERSION
 	std::string detail;
 	int progress = -1;
 	std::string exe;          // installed executable, resolved once at startup

@@ -56,7 +56,7 @@ void AP_UpdateTick(struct GameTracker *gGT)
 
 		ap_update_set_asset_dir(NativeAssets_GetAssetDir());
 		ap_update_set_base_dir(NativeAssets_GetBaseDir());
-		startup = ap_update_startup(CTR_AP_COMPAT_VERSION);
+		startup = ap_update_startup(CTR_AP_VERSION);
 
 		ap_upd_started = 1;
 		ap_upd_steam = NativeSteamRoute_ParseGameId(getenv("SteamGameId"), &steamId);
@@ -80,7 +80,7 @@ void AP_UpdateTick(struct GameTracker *gGT)
 		}
 		// [Archipelago] update_check = false turns the network check off.
 		if (g_config.updateCheck)
-			ap_update_check_start(CTR_AP_COMPAT_VERSION, g_config.updateDeclined);
+			ap_update_check_start(CTR_AP_VERSION, g_config.updateDeclined);
 	}
 
 	status = ap_update_status(NULL, 0, NULL);
@@ -215,7 +215,7 @@ int AP_UpdateMenuFrame(void)
 		if (!g_config.updateCheck)
 			break; // switched off after the check started
 		snprintf(title, sizeof title, "UPDATE %s AVAILABLE", tag);
-		snprintf(line, sizeof line, "You have %s.", CTR_AP_COMPAT_VERSION);
+	snprintf(line, sizeof line, "You have %s.", CTR_AP_VERSION);
 		ap_upd_prompting = 1;
 		gGT->demoCountdownTimer = 900;
 		AP_UpdateDraw(title, line, "Updates this game client.", "Hosts need the new apworld.",

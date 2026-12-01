@@ -1799,13 +1799,13 @@ static bool OldRuntime(const Install &in)
 	       !RealFsOps().exists(nullptr, in.dir + "/" + kRtMs);
 }
 
-static bool NewRuntime(const Install &in)
+static bool NewRuntime(const Install &in, bool expectExecutable = true)
 {
 	struct stat st;
 	return ReadText(in.dir + "/" + kRtId) == "NEW RT" && ReadText(in.dir + "/" + kRtPy) == "NEW PY" &&
 	       ReadText(in.dir + "/" + kRtMs) == "NEW MS" &&
 	       !RealFsOps().exists(nullptr, in.dir + "/solo-runtime/stale.py") &&
-	       stat((in.dir + "/" + kRtPy).c_str(), &st) == 0 && (st.st_mode & 0111) != 0;
+	       (!expectExecutable || (stat((in.dir + "/" + kRtPy).c_str(), &st) == 0 && (st.st_mode & 0111) != 0));
 }
 
 static bool NoRuntimeLeftovers(const Install &in, bool allowOld)
@@ -1826,6 +1826,93 @@ static void CleanRuntime(const Install &in)
 	Clean(in);
 	for (const char *d : {"solo-runtime", "solo-runtime.old", "solo-runtime.update", "solo"})
 		RemoveAll(in.dir + "/" + d);
+}
+
+static void TestPrereleaseUpgrade()
+{
+	const std::string stable = "v0.3.0";
+	const std::string alpha = "v0.3.0-alpha7";
+	for (const char *running : {"v0.3.0-alpha7", "v0.3.0-beta.1", "v0.3.0-rc-1",
+	                            "0.3.0-rc-prep1", "v0.3.0-alpha.1-Preview", "v0.2.9-rc1"})
+		CHECK(ShouldOffer(stable, running, ""));
+	for (const char *running : {"v0.3.0", "0.3.0", "v0.3.0.1", "v0.3.1-alpha1",
+	                            "v0.3.0-", "v0.3.0-rc+meta", "v0.3.0-alpha_7", "v0.3.0.1-beta1",
+	                            "v0.2.9999999999-alpha1", "v0.2.9.", "unknown", ""})
+		CHECK(!ShouldOffer(stable, running, ""));
+	CHECK(!ShouldOffer(stable, std::string("v0.2.9\0junk", 12), ""));
+	CHECK(!ShouldOffer(stable, alpha, stable));
+	CHECK(ShouldOffer(kTag, alpha, stable));
+	CHECK(ShouldOffer(stable, "v0.2.4.1", ""));
+
+	ReleaseInfo offer;
+	const std::vector<std::string> assets = {"manifest.json", "manifest.json.minisig",
+	                                         ArchiveName(stable, PLATFORM_WINDOWS),
+	                                         ArchiveName(stable, PLATFORM_LINUX)};
+	CHECK(ParseLatestRelease(B(ReleaseJson(stable, false, false, assets)), offer));
+	CHECK(offer.tag == stable && ShouldOffer(offer.tag, alpha, ""));
+
+	const auto archive = [&](Platform platform) {
+		std::vector<Member> members;
+		for (const InstallFile &file : RuntimeSet())
+		{
+			const std::string rel = file.rel == "ctr_native_ap" ? ExecutableName(platform) : file.rel;
+			Member member = File("ctr-archipelago-" + stable + "/" + rel,
+			                     std::string(file.data.begin(), file.data.end()));
+			member.unixMode = file.executable ? 0100755 : 0100644;
+			members.push_back(member);
+		}
+		return Archive(platform, members);
+	};
+	const Bytes zip = archive(PLATFORM_WINDOWS);
+	const Bytes tar = archive(PLATFORM_LINUX);
+	TestKey key = MakeKey(0x21);
+	const Bytes manifest = B(ManifestText(stable, Sha256Hex(tar), Sha256Hex(zip)));
+	const std::string signature = Sign(key, manifest);
+	EVP_PKEY_free(key.pkey);
+
+	for (Platform platform : {PLATFORM_WINDOWS, PLATFORM_LINUX})
+	{
+		const Bytes &download = platform == PLATFORM_WINDOWS ? zip : tar;
+		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, alpha, platform, download), OK);
+		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, stable, platform, download),
+		         ERR_NOT_NEWER);
+		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, "v0.3.1-beta1", platform, download),
+		         ERR_NOT_NEWER);
+		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, "v0.2.9-alpha!", platform, download),
+		         ERR_NOT_NEWER);
+		std::vector<InstallFile> files;
+		CHECK_EQ(ExtractInstallSet(download, platform, offer.tag, files), OK);
+
+		char temp[] = "/tmp/ctr-update-prerelease-XXXXXX";
+		const char *dir = mkdtemp(temp);
+		CHECK(dir != nullptr);
+		if (!dir)
+			return;
+		const Install in = MakeInstall(dir);
+		AddRuntime(in);
+		const FsOps fs = RealFsOps();
+		std::vector<StagedFile> staged;
+		CHECK_EQ(Stage(fs, in.exe, files, staged), OK);
+		CHECK_EQ(Apply(fs, in.exe, staged, offer.tag), OK);
+		CHECK_EQ(StartupCheck(fs, in.exe, "0.3.0"), STARTUP_UPDATED);
+		CHECK(NewState(in) && NewRuntime(in, platform == PLATFORM_LINUX) && SoloUntouched(in));
+		CHECK(ReadText(OldPath(in.exe)) == "OLD EXE" && fs.exists(nullptr, MarkerPath(in.exe)));
+		ConfirmStarted(fs, in.exe);
+		CHECK(NoLeftovers(in, false) && NoRuntimeLeftovers(in, false));
+		CleanRuntime(in);
+
+		MakeInstall(dir);
+		AddRuntime(in);
+		CHECK_EQ(Stage(fs, in.exe, files, staged), OK);
+		CHECK_EQ(Apply(fs, in.exe, staged, offer.tag), OK);
+		// The player restores the old executable before reaching the menu.
+		CHECK(fs.replaceFile(nullptr, OldPath(in.exe), in.exe));
+		CHECK_EQ(StartupCheck(fs, in.exe, alpha), STARTUP_ROLLED_BACK);
+		CHECK(!fs.exists(nullptr, MarkerPath(in.exe)) && ReadText(in.exe) == "OLD EXE");
+		CHECK(ReadText(OldPath(in.apworld)) == "OLD WORLD" && !NoRuntimeLeftovers(in, false));
+		CHECK(Untouched(in) && SoloUntouched(in));
+		RemoveAll(dir);
+	}
 }
 
 static void TestSoloRuntime()
@@ -2167,6 +2254,7 @@ int main()
 	TestStagingAndMarker();
 	TestExecutableSwapFallbacks();
 	TestSoloRuntime();
+	TestPrereleaseUpgrade();
 	TestChunkOverflow();
 	TestWorkGate();
 	TestAllowlist();

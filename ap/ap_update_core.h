@@ -149,8 +149,8 @@ struct ReleaseInfo
 // manifest.json.minisig and BOTH client archives for that tag. Returns false
 // otherwise (a silent "no update").
 bool ParseLatestRelease(const Bytes &json, ReleaseInfo &out);
-// 1 when `tag` should be offered to a build whose compatibility version is
-// `running` and which declined `declined` (may be empty).
+// True when stable `tag` is newer than the running build (including stable
+// after its own prerelease) and newer than the last declined tag, if any.
 bool ShouldOffer(const std::string &tag, const std::string &running, const std::string &declined);
 
 // ── Full verification of a downloaded release ──

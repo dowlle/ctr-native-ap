@@ -151,6 +151,43 @@ bool IsStableTag(const std::string &tag)
 	return parts == 3;
 }
 
+static bool ParseRunningVersion(const std::string &version, int parts[4], bool &prerelease)
+{
+	const size_t hyphen = version.find('-');
+	const std::string numeric = version.substr(0, hyphen);
+	prerelease = hyphen != std::string::npos;
+	// The release tooling accepts a nonempty ASCII alphanumeric, dot or hyphen
+	// suffix on a three-component version (e.g. alpha7, beta.1 or rc-1).
+	if (prerelease &&
+	    (hyphen + 1 == version.size() || std::count(numeric.begin(), numeric.end(), '.') != 2 ||
+	     version.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-", hyphen + 1) !=
+	         std::string::npos))
+		return false;
+
+	// Keep support for older numeric builds, including the fourth component.
+	// Reject overlong fields before AP_VersionParse can truncate them.
+	size_t digits = 0;
+	for (const char *p = AP_VersionDigits(numeric.c_str()); p < numeric.c_str() + numeric.size(); ++p)
+	{
+		if (*p == '.' && digits != 0)
+			digits = 0;
+		else if (*p < '0' || *p > '9' || ++digits > 9)
+			return false;
+	}
+	return digits != 0 && AP_VersionParse(numeric.c_str(), parts);
+}
+
+static bool IsNewerStableRelease(const std::string &tag, const std::string &running)
+{
+	int installed[4], release[4];
+	bool prerelease;
+	if (!IsStableTag(tag) || !ParseRunningVersion(running, installed, prerelease) ||
+	    !AP_VersionParse(tag.c_str(), release))
+		return false;
+	return std::lexicographical_compare(installed, installed + 4, release, release + 4) ||
+	       (prerelease && std::equal(installed, installed + 4, release));
+}
+
 std::string ArchiveName(const std::string &tag, Platform platform)
 {
 	return "ctr-archipelago-" + tag + (platform == PLATFORM_WINDOWS ? "-windows-x86.zip" : "-linux-x86.tar.gz");
@@ -371,7 +408,7 @@ bool ParseLatestRelease(const Bytes &json, ReleaseInfo &out)
 
 bool ShouldOffer(const std::string &tag, const std::string &running, const std::string &declined)
 {
-	if (!IsStableTag(tag) || !AP_VersionNewer(tag.c_str(), running.c_str()))
+	if (!IsNewerStableRelease(tag, running))
 		return false;
 	// A declined version stays declined; only a newer one is offered again. An
 	// unreadable remembered value (hand-edited config) declines nothing.
@@ -401,7 +438,7 @@ Result VerifyRelease(const std::string &publicKeyBase64, const Bytes &manifest,
 	// 3. The offered release, and strictly newer than this build.
 	if (m.version != offeredTag)
 		return ERR_TAG_MISMATCH;
-	if (!AP_VersionNewer(m.version.c_str(), runningVersion.c_str()))
+	if (!IsNewerStableRelease(m.version, runningVersion))
 		return ERR_NOT_NEWER;
 	// 4. Archive bytes.
 	if (archive.size() > kMaxArchive)
@@ -1849,10 +1886,12 @@ struct SwapEntry
 };
 } // namespace
 
-static bool SameVersion(const std::string &a, const std::string &b)
+static bool RunsInstalledStable(const std::string &tag, const std::string &running)
 {
 	int x[4], y[4];
-	if (!AP_VersionParse(a.c_str(), x) || !AP_VersionParse(b.c_str(), y))
+	bool prerelease;
+	if (!IsStableTag(tag) || !AP_VersionParse(tag.c_str(), x) ||
+	    !ParseRunningVersion(running, y, prerelease) || prerelease)
 		return false;
 	return std::equal(x, x + 4, y);
 }
@@ -2048,7 +2087,7 @@ StartupState StartupCheck(const FsOps &fs, const std::string &exe, const std::st
 		return STARTUP_CLEAN;
 	const std::vector<std::string> lines = ReadLines(fs, marker);
 	// "v0.3.1" and "0.3.1" are the same release.
-	if (!lines.empty() && (lines[0] == runningTag || SameVersion(lines[0], runningTag)))
+	if (!lines.empty() && RunsInstalledStable(lines[0], runningTag))
 		return STARTUP_UPDATED;
 	// Another version runs: the player restored files by hand. Keep whatever
 	// files are there and forget the marker.

@@ -18,7 +18,10 @@
 #include <string.h>
 #include <common.h>
 #include "ap_hooks.h"
-#include "ap_version.h"
+#define AP_VERSION_H
+// Keep the two identities distinct even when the source is stamped for stable.
+#define CTR_AP_COMPAT_VERSION "v0.3.0"
+#define CTR_AP_VERSION "v0.3.0-alpha7"
 #include "ap_link.h"
 #include "platform/native_config.h"
 #include "ap_update.h"
@@ -31,16 +34,20 @@ NativeConfig g_config;
 static int fake_status = AP_UPD_NONE;
 static int fake_solo, fake_startup, fake_apply_result = 1, fake_relaunch = 1;
 static int checks_started, downloads, cancels, dismissals, applies, relaunches, confirms, saves, quits;
-static char checked_declined[32], base_dir[32];
+static char checked_running[32], startup_running[32], checked_declined[32], base_dir[32];
 
 void ap_update_set_asset_dir(const char *dir) { (void)dir; }
 void ap_update_set_base_dir(const char *dir) { snprintf(base_dir, sizeof base_dir, "%s", dir); }
-int ap_update_startup(const char *running_tag) { (void)running_tag; return fake_startup; }
+int ap_update_startup(const char *running_tag)
+{
+	snprintf(startup_running, sizeof startup_running, "%s", running_tag);
+	return fake_startup;
+}
 void ap_update_confirm_started(void) { ++confirms; }
 void ap_update_check_start(const char *running_tag, const char *declined)
 {
-	(void)running_tag;
 	++checks_started;
+	snprintf(checked_running, sizeof checked_running, "%s", running_tag);
 	snprintf(checked_declined, sizeof checked_declined, "%s", declined);
 }
 int ap_update_status(char *tag, int tag_bytes, int *progress_permille)
@@ -161,6 +168,7 @@ static void reset_all(void)
 	downloads = cancels = dismissals = applies = relaunches = confirms = saves = quits = checks_started = 0;
 	g_config.updateCheck = true;
 	g_config.updateDeclined[0] = 0;
+	checked_running[0] = startup_running[0] = 0;
 	unsetenv("SteamGameId");
 	at_menu();
 }
@@ -169,7 +177,7 @@ static void test_gates(void)
 {
 	reset_all();
 	fake_status = AP_UPD_OFFER;
-	expect(frame(0) == 1 && shown("v9.9.9 AVAILABLE") && shown("You have " CTR_AP_COMPAT_VERSION),
+	expect(frame(0) == 1 && shown("v9.9.9 AVAILABLE") && shown("You have " CTR_AP_VERSION "."),
 	       "the offer shows on the settled main menu with both versions");
 	expect(downloads == 0, "nothing downloads before the player confirms");
 
@@ -208,6 +216,8 @@ static void test_offer(void)
 	fake_status = AP_UPD_OFFER;
 	frame(0);
 	expect(checks_started == 1, "the check starts once on launch");
+	expect(strcmp(checked_running, CTR_AP_VERSION) == 0, "selection and download receive the build version");
+	expect(strcmp(startup_running, CTR_AP_VERSION) == 0, "startup recovery receives the build version");
 	frame(0);
 	expect(checks_started == 1, "and not again");
 	frame(BTN_TRIANGLE);
