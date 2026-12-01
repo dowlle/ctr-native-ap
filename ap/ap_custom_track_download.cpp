@@ -1736,7 +1736,8 @@ bool saphi_pair_matches(const CustomSaphiRevision &revision, const std::string &
     return lev == revision.lev.sha256 && vrm == revision.vrm.sha256 &&
         levBytes == revision.lev.bytes && vrmBytes == revision.vrm.bytes;
 }
-std::string saphi_install_package(CustomSaphiRevision revision, const std::string &assets)
+std::string saphi_install_package(CustomSaphiRevision revision, const std::string &assets,
+                                  bool allowMissingMusic = false)
 {
     CustomPackageOwned *owned = nullptr;
     std::string error, pin;
@@ -1756,7 +1757,16 @@ std::string saphi_install_package(CustomSaphiRevision revision, const std::strin
         /* The track's own music, when Saphi lists one current .sca. It is
            pinned like LEV and VRM; the race decides whether it can play it. */
         std::vector<unsigned char> sca;
-        if (revision.sca.id) fetch(revision.sca, sca);
+        if (revision.sca.id)
+        {
+            try { fetch(revision.sca, sca); }
+            catch (const std::runtime_error &e)
+            {
+                if (!allowMissingMusic) throw;
+                sca.clear();
+                std::fprintf(stderr, "[CustomTracks] Relic files installed without optional music: %s\n", e.what());
+            }
+        }
         auto levHash = saphi_digest(lev.data(), lev.size(), EVP_sha256());
         auto vrmHash = saphi_digest(vrm.data(), vrm.size(), EVP_sha256());
         if ((revision.lev.sha256[0] && levHash != revision.lev.sha256) ||
@@ -1845,7 +1855,7 @@ void saphi_install_worker(CustomSaphiRevision revision, CustomSaphiRevision comp
     }
     if (companion.trackID)
     {
-        try { saphi_install_package(companion, assets); }
+        try { saphi_install_package(companion, assets, true); }
         catch (const std::exception &e)
         {
             if (!error.empty()) error += "\n";
@@ -1905,11 +1915,12 @@ extern "C" int CustomSaphi_StartInstall(const CustomSaphiRevision *revision, con
                 !saphi_pair_matches(*companion, pair.relic_lev, pair.relic_lev_bytes, pair.relic_vrm, pair.relic_vrm_bytes))
                 continue;
             secondary = *companion;
-            // Older mode pair records relied on the current edition's shared lap count.
-            if (!secondary.relicTicks[0] && (pair.relic_laps ||
-                (revision->current && revision->sourceLaps >= 1 && revision->sourceLaps <= 7)))
+            // Legacy pairs can use the current edition's shared source metadata.
+            // Reviewed targets are resolved against exact media IDs after download.
+            if (!secondary.relicTicks[0] && !pair.relic_laps &&
+                revision->current && revision->sourceLaps >= 1 && revision->sourceLaps <= 7)
             {
-                secondary.sourceLaps = pair.relic_laps ? pair.relic_laps : revision->sourceLaps;
+                secondary.sourceLaps = revision->sourceLaps;
                 std::copy(std::begin(pair.targets), std::end(pair.targets), secondary.relicTicks);
             }
             break;

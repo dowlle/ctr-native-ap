@@ -22,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -437,6 +438,27 @@ int main(int argc, char **argv)
 	// with targets. Unreadable pairs are skipped whole; the built-in table
 	// follows the registry's pairs and released clients ignore the field.
 	{
+		const auto builtin = ap_track_builtin_mode_pairs();
+		const auto country = std::find_if(builtin.begin(), builtin.end(), [](const auto &pair) {
+			return pair.key == "country-speedway";
+		});
+		CHECK(country != builtin.end() && country->relic_laps == 3);
+		if (country != builtin.end())
+		{
+			auto race = revision("1.3.0", 'a', 'b', country->race_lev_bytes, country->race_vrm_bytes, 896, 897);
+			auto relic = revision("1.3.1", 'c', 'd', country->relic_lev_bytes, country->relic_vrm_bytes, 906, 907);
+			race["files"]["lev"]["sha256"] = country->race_lev;
+			race["files"]["vrm"]["sha256"] = country->race_vrm;
+			relic["files"]["lev"]["sha256"] = country->relic_lev;
+			relic["files"]["vrm"]["sha256"] = country->relic_vrm;
+			auto legacy = track("country-speedway", 24, {race, relic});
+			legacy["mode_pairs"] = json::array({{{"race", "1.3.0"}, {"relic", "1.3.1"},
+			    {"relic_targets", {{"sapphire", 72000}, {"gold", 57600}, {"platinum", 43200}}}}});
+			serve(true, json{{"schema_version", 1}, {"tracks", json::array({legacy})}}.dump());
+			CHECK(ap_track_registry_refresh(nullptr) == 1 && wait_done(&source) == AP_TRACK_REGISTRY_DONE);
+			const auto resolved = ap_track_mode_pairs();
+			CHECK(!resolved.empty() && resolved[0].registry && resolved[0].relic_laps == 3);
+		}
 		auto rev = [](const char *label, char lev, char vrm) {
 			return json{{"revision", label}, {"hash_state", "verified"},
 			            {"files", {{"lev", {{"sha256", std::string(64, lev)}, {"size", 1000}}},
@@ -475,7 +497,6 @@ int main(int argc, char **argv)
 		// The rest of the registry still reads with mode_pairs present.
 		CHECK(ap_track_registry_parse_check(doc(json::array({{{"race", "1.3.0"}, {"relic", "1.3.1"}, {"relic_targets", targets}}})), error) == 0);
 		// The built-in table: six tracks, each a valid pair.
-		const auto builtin = ap_track_builtin_mode_pairs();
 		CHECK(builtin.size() == 6);
 		for (const auto &row : builtin)
 			CHECK(!row.registry && row.race_lev.size() == 64 && row.relic_lev.size() == 64 && row.race_lev != row.relic_lev &&

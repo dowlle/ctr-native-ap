@@ -904,6 +904,9 @@ std::vector<ApTrackModePairPins> ap_track_builtin_mode_pairs()
 	}
 #include <platform/native_track_mode_pairs.inc>
 #undef MP
+	for (auto &row : out)
+		if (row.key == "country-speedway" && row.race_revision == "1.3.0" && row.relic_revision == "1.3.1")
+			row.relic_laps = 3;
 	return out;
 }
 
@@ -917,6 +920,18 @@ std::vector<ApTrackModePairPins> ap_track_mode_pairs()
 	}
 	std::vector<ApTrackModePairPins> out = index ? index->mode_pairs : std::vector<ApTrackModePairPins>();
 	for (auto &row : ap_track_builtin_mode_pairs())
+	{
+		// An older cache can describe the same pair and times without their reviewed lap count.
+		if (row.relic_laps)
+			for (auto &cached : out)
+				if (!cached.relic_laps && cached.key == row.key &&
+				    cached.race_lev == row.race_lev && cached.race_vrm == row.race_vrm &&
+				    cached.relic_lev == row.relic_lev && cached.relic_vrm == row.relic_vrm &&
+				    cached.race_lev_bytes == row.race_lev_bytes && cached.race_vrm_bytes == row.race_vrm_bytes &&
+				    cached.relic_lev_bytes == row.relic_lev_bytes && cached.relic_vrm_bytes == row.relic_vrm_bytes &&
+				    std::equal(std::begin(cached.targets), std::end(cached.targets), std::begin(row.targets)))
+					cached.relic_laps = row.relic_laps;
 		out.push_back(std::move(row));
+	}
 	return out;
 }

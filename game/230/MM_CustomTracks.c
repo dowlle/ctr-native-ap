@@ -508,6 +508,11 @@ static const char *CT_InstalledRelicReason(const struct CT_LibView *v)
         if (companion)
         {
             const struct CustomTrackLibraryEntry *installed = CT_InstalledCompanion(companion);
+            unsigned int reviewedLaps = 0;
+            if (companion->reviewedRaceData) reviewedLaps = companion->sourceLaps;
+            else if (installed && installed->local.reviewedRaceData) reviewedLaps = installed->local.laps;
+            if (reviewedLaps && local->laps != reviewedLaps)
+                return local->laps ? "Relic lap count differs" : "No verified lap count";
             return installed && installed->local.relic ? "" :
                 installed && installed->local.relicReason[0] ? installed->local.relicReason :
                 CT_RevisionAllowed(companion) ? "Relic files need download" : "Relic download unavailable";

@@ -1177,6 +1177,19 @@ int main(void)
             selected++;
         }
         CHECK(selected == 1 && lib[0].local.relicTicks[0] == 62400);
+
+        entry(0, "Country Speedway", "1.3.0", 24, 1, 0);
+        entry(1, "Country Speedway", "1.3.0", 24, 1, 0);
+        lib[0].local.laps = 3;
+        lib[0].local.reviewedRaceData = 1;
+        lib[1].local.laps = 2;
+        struct CustomSaphiRevision authored = {0};
+        authored.current = 1;
+        authored.sourceLaps = 2;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&authored, &lib[0]));
+        CHECK(!MM_CustomSourceNeedsRelicUpdate(&authored, &lib[1]));
+        CHECK(MM_CustomInstalledMetadataPreferred(&lib[1], &lib[0]));
+        CHECK(!MM_CustomInstalledMetadataPreferred(&lib[0], &lib[1]));
     }
     CHECK(scrollBars > 0);
     printf("custom tracks screen: %d checks, %d failures\n", checks, failures);
