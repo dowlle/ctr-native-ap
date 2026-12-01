@@ -1129,6 +1129,39 @@ static constexpr char kToastyPickupPin[] = "2b18c6305d3cfe591e979eabe42e7815fe47
 static constexpr char kToastyLegacyRacePin[] = "8403e3f99ff4927accd15d6bb413181883316d2f1902b9e14bf2ab4eb3b1f0fa";
 static constexpr char kToastyTT1Spots[] = "7ec8ccf602c6d6dce8f6fd7fec6d051f3b4ff4867f31276dc66f8ca9b3081785";
 static constexpr char kToastyTT2Spots[] = "73c10c189029687da94c6869ad7321c2f2e2213a996545fc5ac82a3e5a8f5a4c";
+static constexpr char kToastySharedSpots[] = "b6ef05683ac0a8ecb90c5d9112e220953b1db57e30e16e5084228b61833a8014";
+
+static bool toasty_ledge(int number) {
+    return (number >= 32 && number <= 35) || (number >= 38 && number <= 46);
+}
+
+// Each spot is physically present on both files used by a merged-mode check.
+// The two reviewed LEVs below omit nine pickups that overlap track objects.
+static std::set<int> toasty_spot_pool(const std::string &race_pin, const char *relic_pin,
+                                      bool shared_catalog, bool ledges) {
+    static const std::set<std::string> original_pins{kToastyPickupPin, kToastyLegacyRacePin};
+    static const std::set<std::string> extra_full_pins{
+        "c62b6b949ab505a1f579ebe0124b1d0d291edfa2b9b6a2367c156cc637cdf4cc",
+        "db74f5ae84d1b57cef68fde1af498b799e8c0bc04262a7fefdfe47c4f5ea181e",
+        "fcda4022f54a8c70686848f18d6d20f62ab1ba9abb72c783ea92beb21d399502"};
+    static const std::set<std::string> partial_pins{
+        "2afae9c7380253cbe60a649174883a87bbbe07172ef358df21bf733b74e1b5b1",
+        "3dbc4fdc3444495d785b952cf66e1e08e874e522a4e81fb8aafbed9f75ad29a3"};
+    static const std::set<int> overlapping{2, 5, 6, 7, 24, 25, 30, 37, 47};
+    const auto reviewed = [&](const std::string &pin) {
+        return original_pins.count(pin) || (shared_catalog && (extra_full_pins.count(pin) || partial_pins.count(pin)));
+    };
+    need(reviewed(race_pin), "Toasty Terrace box catalog does not cover this track");
+    // TT1/TT2 rooms predate intersection of the race and relic catalogs.
+    if (shared_catalog && relic_pin && !reviewed(relic_pin)) return {};
+    const bool partial = partial_pins.count(race_pin) || (shared_catalog && relic_pin && partial_pins.count(relic_pin));
+    std::set<int> pool;
+    for (int n = 1; n <= 49; ++n) {
+        if (n != 4 && (ledges || !toasty_ledge(n)) && (!partial || !overlapping.count(n)))
+            pool.insert(n);
+    }
+    return pool;
+}
 static constexpr char kRoyalPickupPin[] = "fca9e96a57c850e68e0226382645b4d6df5b4e7ebeb61459269ec2427ffab96b";
 static constexpr char kGreenHillPickupPin[] = "50250966e9b31d13b140aaafa9433ffce19269898a0850edd0a1e8cf1207c760";
 
@@ -2287,16 +2320,22 @@ static void validate(const J &p, State &out) {
                 }
                 const auto toasty = named_table.find("toasty-terrace");
                 const bool toasty_spots = custom && toasty != named_table.end() && dest.named_block == toasty->second.block;
-                const bool tt2 = spots->second.file_sha256 == kToastyTT2Spots;
+                const bool shared_catalog = spots->second.file_sha256 == kToastySharedSpots;
+                const bool tt2 = shared_catalog || spots->second.file_sha256 == kToastyTT2Spots;
                 need(toasty_spots == (tt2 || spots->second.file_sha256 == kToastyTT1Spots),
                      "unrecognized or misplaced Toasty Terrace spot catalog");
                 const bool mask_race = tt2 && out.capability.boost_mode &&
                     (mode_bits & ((1u << AP_CONTENT_MODE_TROPHY) | (1u << AP_CONTENT_MODE_CTR)));
                 const bool ledges_eligible = mask_race || out.capability.boost_blue_fire;
-                if (toasty_spots)
-                    need((spots->second.lev_sha256 == kToastyPickupPin || spots->second.lev_sha256 == kToastyLegacyRacePin) &&
-                         !spots->second.capped && spots->second.pool == (ledges_eligible ? 48 : 35),
+                if (toasty_spots) {
+                    const auto &package = out.packages[dest.package_index];
+                    const char *relic_pin = relic_race && package.has_relic_files ? package.relic_lev_sha256 : nullptr;
+                    const auto allowed = toasty_spot_pool(spots->second.lev_sha256, relic_pin, shared_catalog, ledges_eligible);
+                    need(!spots->second.capped && spots->second.pool == (int)allowed.size() &&
+                         std::all_of(spots->second.picked.begin(), spots->second.picked.end(),
+                                     [&](int n) { return allowed.count(n); }),
                          "Toasty Terrace box pool disagrees with its capability or track");
+                }
                 for (int n : spots->second.picked) {
                     const int64_t code = custom ? ap_named_location_code(dest.named_block, AP_BoxSpot_NamedOffset(n))
                                                 : (int64_t)AP_BoxSpot_RetailCode(track, n);
@@ -2306,9 +2345,7 @@ static void validate(const J &p, State &out) {
                     State::BoxSpot spot;
                     spot.number = n;
                     if (toasty_spots) {
-                        spot.toasty_ledge = (n >= 32 && n <= 35) || (n >= 38 && n <= 46);
-                        need(n != 4 && n != 50 && (!spot.toasty_ledge || ledges_eligible),
-                             "unavailable Toasty Terrace box spot");
+                        spot.toasty_ledge = toasty_ledge(n);
                         spot.boost_with_mask = spot.toasty_ledge && mask_race;
                     }
                     need(out.box_spots.emplace(code, spot).second, "two box spots share a location");
