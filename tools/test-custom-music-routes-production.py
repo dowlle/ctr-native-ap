@@ -275,7 +275,8 @@ static int g_registry_state = AP_TRACK_REGISTRY_DONE;
 static std::string g_registry_cache;
 extern "C" int ap_track_registry_status(int *, char *, int) { return g_registry_state; }
 extern "C" void ap_track_registry_prepare_identity(const char *, int (*)(const void *), const void *) {}
-ApTrackRelicRace ap_track_registry_saphi_relic(int, int, int, const char *, uint32_t, const char *, uint32_t) { return {}; }
+ApTrackRelicRace ap_track_registry_saphi_relic(int, int, int, const char *, uint32_t, const char *, uint32_t,
+                                             char *, char *) { return {}; }
 extern "C" int ap_track_registry_refresh(const char *cache)
 {
 	g_registry_cache = cache;
@@ -723,11 +724,11 @@ int main()
 		for (int answer : {AP_TRACK_PERMISSION_UNKNOWN, AP_TRACK_PERMISSION_DENY})
 		{
 			g_permission = answer; g_permission_track = -1;
-			expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str()) == 0 && g_permission_track == 121,
+			expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 0 && g_permission_track == 121,
 			       "Track Manager install refused when the author has not allowed in-game download");
 		}
 		g_permission = AP_TRACK_PERMISSION_ALLOW;
-		expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str()) == 1, "Track Manager install starts");
+		expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 1, "Track Manager install starts");
 		int state = 0; char pin[65] = {}, error[256] = {};
 		for (int i = 0; i < 3000 && (state = CustomSaphi_PollInstall(pin, error, sizeof error)) == 0; i++)
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -758,7 +759,7 @@ int main()
 		std::string upgradedPin;
 		for (int attempt = 0; attempt < 2; ++attempt)
 		{
-			expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str()) == 1, "Relic metadata upgrade starts");
+			expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 1, "Relic metadata upgrade starts");
 			for (int i = 0; i < 3000 && (state = CustomSaphi_PollInstall(pin, error, sizeof error)) == 0; i++)
 				std::this_thread::sleep_for(std::chrono::milliseconds(2));
 			expect(state == 1 && originalPin != pin, std::string("Relic upgrade succeeds: ") + error);
@@ -778,7 +779,7 @@ int main()
 		}
 		expect(exists(assets + "/tracks/packages/" + originalPin + "/manifest.json"), "Older manifest remains addressable");
 		rev.lev.sha256[0] = rev.lev.sha256[0] == '0' ? '1' : '0';
-		expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str()) == 1, "Changed source hash starts validation");
+		expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 1, "Changed source hash starts validation");
 		for (int i = 0; i < 3000 && (state = CustomSaphi_PollInstall(pin, error, sizeof error)) == 0; i++)
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
 		expect(state == -2 && std::strstr(error, "selected source hash"), "A matching CRC cannot bypass the source hash");

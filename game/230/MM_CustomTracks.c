@@ -409,7 +409,7 @@ static void CT_BuildLibrary(void)
                 const int split = sameSaphi && r->local.arcade != previous->local.arcade &&
                     (r->local.relic || previous->local.relic);
                 const int newer = CustomRevision_Compare(r->version, previous->version);
-                if (split ? r->local.arcade : (newer > 0 || (!newer && r->local.relic && !previous->local.relic)))
+                if (split ? r->local.arcade : (newer > 0 || (!newer && MM_CustomInstalledMetadataPreferred(r, previous))))
                     s_ctItems[at].index = i;
             }
         }
@@ -702,7 +702,8 @@ static void CT_StartSaphiInstall(const struct CustomSaphiRevision *r, const stru
 {
     const struct CustomSaphiRevision *companion = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, r);
     const int needsCompanion = CT_NeedsRelicFiles(r, companion);
-    if (exact && !MM_CustomSourceNeedsRelicUpdate(r, exact) && !needsCompanion)
+    const int needsRace = !exact || MM_CustomSourceNeedsRelicUpdate(r, exact);
+    if (!needsRace && !needsCompanion)
     {
         s_contentStoreWanted = 1;
         snprintf(s_saphiMessage, sizeof s_saphiMessage, "Checking installed files...");
@@ -716,7 +717,8 @@ static void CT_StartSaphiInstall(const struct CustomSaphiRevision *r, const stru
         CT_SetMessage("Another track job is running. Try again when it finishes.");
         return;
     }
-    s_saphiDownloading = CustomSaphi_StartInstall(r, needsCompanion ? companion : NULL, NativeAssets_GetAssetDir());
+    s_saphiDownloading = CustomSaphi_StartInstall(r, needsCompanion ? companion : NULL,
+        NativeAssets_GetAssetDir(), needsRace ? NULL : exact->manifestSha256);
     snprintf(s_saphiMessage, sizeof s_saphiMessage, "%s",
              s_saphiDownloading ? "Downloading and checking the selected revision..." : "Could not start the download.");
     CT_SetMessage(s_saphiMessage);

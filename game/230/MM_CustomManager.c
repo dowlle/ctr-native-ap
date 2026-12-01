@@ -41,11 +41,21 @@ static int MM_CustomSourcePreferred(const struct CustomSaphiRevision *a, const s
 static int MM_CustomSourceNeedsRelicUpdate(const struct CustomSaphiRevision *source,
     const struct CustomTrackLibraryEntry *installed)
 {
-    return source->relicTicks[0] && installed &&
-        strcmp(installed->local.relicReason, "No time crates") &&
-        (installed->local.laps != (unsigned int)source->sourceLaps ||
-         memcmp(installed->local.relicTicks, source->relicTicks, sizeof source->relicTicks));
+    if (!installed || (installed->local.reviewedRaceData && !source->reviewedRaceData)) return 0;
+    const int compareTargets = source->relicTicks[0] && strcmp(installed->local.relicReason, "No time crates");
+    const int compareLaps = compareTargets || (source->reviewedRaceData && !source->relicTicks[0]);
+    return (compareLaps && installed->local.laps != (unsigned int)source->sourceLaps) ||
+        (compareTargets && memcmp(installed->local.relicTicks, source->relicTicks, sizeof source->relicTicks));
 }
+
+static int MM_CustomInstalledMetadataPreferred(const struct CustomTrackLibraryEntry *a,
+    const struct CustomTrackLibraryEntry *b)
+{
+    if (a->local.relic != b->local.relic) return a->local.relic;
+    if (a->local.reviewedRaceData != b->local.reviewedRaceData) return a->local.reviewedRaceData;
+    return a->local.installedOrder > b->local.installedOrder;
+}
+
 static const struct CustomTrackLibraryEntry *MM_CustomSourceInstalled(const struct CustomSaphiRevision *source, int *older)
 {
     const struct CustomTrackLibraryEntry *exact=NULL;
@@ -60,9 +70,10 @@ static const struct CustomTrackLibraryEntry *MM_CustomSourceInstalled(const stru
         /* The same track files without the track's current music is an update. */
         if(sameTrackFiles && (!source->sca.id || r->local.scaID==source->sca.id))
         {
-            if (!exact || (MM_CustomSourceNeedsRelicUpdate(source, exact) &&
-                           !MM_CustomSourceNeedsRelicUpdate(source, r)))
-                exact=r;
+            const int needsUpdate = MM_CustomSourceNeedsRelicUpdate(source, r);
+            const int currentNeedsUpdate = MM_CustomSourceNeedsRelicUpdate(source, exact);
+            if (!exact || (needsUpdate != currentNeedsUpdate ? !needsUpdate : MM_CustomInstalledMetadataPreferred(r, exact)))
+                exact = r;
         }
         else if(sameTrackFiles || CustomRevision_Compare(source->version,r->version)>0) *older=1;
     }
@@ -264,7 +275,7 @@ static void MM_ConfigProc_TrackLibrary(struct RectMenu *menu, uint32_t *ot, stru
         }
         else if (source && !source->disabledReason[0])
         {
-            s_saphiDownloading = CustomSaphi_StartInstall(source, NULL, NativeAssets_GetAssetDir());
+            s_saphiDownloading = CustomSaphi_StartInstall(source, NULL, NativeAssets_GetAssetDir(), NULL);
             s_saphiFailed = !s_saphiDownloading;
             snprintf(s_saphiMessage,sizeof s_saphiMessage,"%s",s_saphiDownloading ? "Downloading and checking selected revision..." : "Could not start download.");
         }

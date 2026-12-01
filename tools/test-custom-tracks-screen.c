@@ -113,7 +113,7 @@ const struct CustomSaphiRevision *CustomSaphi_Row(const struct CustomSaphiCatalo
 const struct CustomSaphiRevision *CustomSaphi_FindRelicCompanion(const struct CustomSaphiCatalogue *c,
     const struct CustomSaphiRevision *r) { (void)c; (void)r; return NULL; }
 int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r, const struct CustomSaphiRevision *companion,
-    const char *a) { (void)r; (void)companion; (void)a; installStarts++; return 1; }
+    const char *a, const char *pin) { (void)r; (void)companion; (void)a; (void)pin; installStarts++; return 1; }
 int CustomSaphi_StartMusicRepair(const struct CustomSaphiCatalogue *c, const char *a) { (void)c; (void)a; return 1; }
 int CustomSaphi_PollMusicRepair(int *repaired) { (void)repaired; return -1; }
 int CustomSaphi_PollInstall(char pin[65], char *e, size_t n)
@@ -1152,6 +1152,31 @@ int main(void)
         CHECK(!MM_CustomSourceNeedsRelicUpdate(&source, &entry));
         CT_ModesText(&view, modes, sizeof modes);
         CHECK(strstr(modes, "Relic Race") && strstr(modes, "Arcade, Time Trial"));
+    }
+    {
+        entry(0, "Sid House", "1.1.0", 59, 1, 0);
+        entry(1, "Sid House", "1.1.0", 59, 1, 0);
+        lib[0].local.relic = lib[1].local.relic = 1;
+        lib[0].local.relicTicks[0] = 62400;
+        lib[1].local.relicTicks[0] = 86400;
+        lib[1].local.reviewedRaceData = 1;
+        s_contentLibrary.entries = lib;
+        s_contentLibrary.count = 2;
+        s_saphiCatalogue = NULL;
+        s_ctFilter = CT_FILTER_INSTALLED;
+        s_saphiQuery[0] = 0;
+        CT_BuildLibrary();
+        int selected = 0;
+        for (int i = 0; i < s_ctItemCount; ++i)
+        {
+            if (s_ctItems[i].kind != CT_ITEM_INSTALLED) continue;
+            struct CT_LibView view;
+            CT_View(&s_ctItems[i], &view);
+            if (view.trackID != 59) continue;
+            CHECK(view.installed == &lib[1] && view.installed->local.relicTicks[0] == 86400);
+            selected++;
+        }
+        CHECK(selected == 1 && lib[0].local.relicTicks[0] == 62400);
     }
     CHECK(scrollBars > 0);
     printf("custom tracks screen: %d checks, %d failures\n", checks, failures);

@@ -143,6 +143,8 @@ struct CustomPackageLocalInfo
        one R, not excluded. Reasons are short menu text, "" when allowed. */
     int relic, ctrChallenge;
     int relicTicks[3]; /* Verified package targets, zero when Relic is unavailable. */
+    int reviewedRaceData; /* Install used exact registry race settings or targets. */
+    long long installedOrder; /* Manifest modification time, for equivalent Library copies. */
     char relicReason[48], ctrChallengeReason[48];
     /* Provenance of an imported package (metadata/xdelta-source.json). */
     int xdelta, bigfileIndex;

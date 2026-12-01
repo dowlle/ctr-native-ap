@@ -246,6 +246,13 @@ void read_mode_pairs(const nlohmann::json &track, const std::string &key,
 		row.race_vrm = a->second.vrm; row.race_vrm_bytes = a->second.vrm_size;
 		row.relic_lev = b->second.lev; row.relic_lev_bytes = b->second.lev_size;
 		row.relic_vrm = b->second.vrm; row.relic_vrm_bytes = b->second.vrm_size;
+		const auto &relic_source = b->second;
+		if (relic_source.relic.laps && relic_source.patch.empty() && relic_source.track_id == a->second.track_id &&
+		    a->second.lev_download && a->second.vrm_download)
+		{
+			row.relic_laps = relic_source.relic.laps;
+			std::copy(std::begin(relic_source.relic.ticks), std::end(relic_source.relic.ticks), row.targets);
+		}
 		row.registry = true;
 		out.push_back(std::move(row));
 	}
@@ -324,6 +331,7 @@ bool parse_index(const std::vector<unsigned char> &bytes, Index &index, std::str
 		}
 		std::unordered_map<std::string, Revision> labelled; // this track's revisions with both pins
 		std::unordered_map<std::string, int> label_count;
+		const auto first_revision = index.rows.size();
 		for (const auto &revision : *revisions)
 		{
 			Revision row;
@@ -340,7 +348,16 @@ bool parse_index(const std::vector<unsigned char> &bytes, Index &index, std::str
 			if (!row.revision.empty() && ++label_count[row.revision] == 1) labelled.emplace(row.revision, row);
 			index.rows.push_back(std::move(row));
 		}
+		const auto first_pair = index.mode_pairs.size();
 		read_mode_pairs(track, key, labelled, label_count, index.mode_pairs);
+		for (size_t i = first_pair; i < index.mode_pairs.size(); ++i)
+		{
+			const auto &pair = index.mode_pairs[i];
+			if (!pair.relic_laps) continue;
+			for (size_t j = first_revision; j < index.rows.size(); ++j)
+				if (index.rows[j].revision == pair.race_revision && !index.rows[j].relic.laps)
+					index.rows[j].relic.laps = pair.relic_laps;
+		}
 	}
 	auto read_keys = [&](const char *field, auto &out, bool hashes) {
 		const auto *mapping = member(root, field);
@@ -486,21 +503,26 @@ std::string lower(const char *s)
 
 template <typename SourceMatches>
 ApTrackRelicRace lookup_relic(const char *lev, uint32_t lev_bytes, const char *vrm,
-                             uint32_t vrm_bytes, SourceMatches source_matches)
+                             uint32_t vrm_bytes, SourceMatches source_matches,
+                             char *expected_lev = nullptr, char *expected_vrm = nullptr)
 {
 	const auto lev_sha = lower(lev), vrm_sha = lower(vrm);
 	auto &state = registry_state();
 	std::lock_guard<std::mutex> lock(state.mutex);
-	ApTrackRelicRace result;
-	if (!state.index) return result;
+	const Revision *match = nullptr;
+	if (!state.index) return {};
 	for (const auto &row : state.index->rows)
 	{
-		if (!row.relic.laps || row.lev != lev_sha || row.vrm != vrm_sha ||
+		if (!row.relic.laps || (row.lev != lev_sha && !(expected_lev && lev_sha.empty())) ||
+		    (row.vrm != vrm_sha && !(expected_vrm && vrm_sha.empty())) ||
 		    row.lev_size != lev_bytes || row.vrm_size != vrm_bytes || !source_matches(row)) continue;
-		if (result.laps) return {};
-		result = row.relic;
+		if (match) return {};
+		match = &row;
 	}
-	return result;
+	if (!match) return {};
+	if (expected_lev) std::memcpy(expected_lev, match->lev.c_str(), 65);
+	if (expected_vrm) std::memcpy(expected_vrm, match->vrm.c_str(), 65);
+	return match->relic;
 }
 } // namespace
 
@@ -515,13 +537,14 @@ ApTrackRelicRace ap_track_registry_patch_relic(const char *patch_sha256, int big
 }
 
 ApTrackRelicRace ap_track_registry_saphi_relic(int track_id, int lev_id, int vrm_id,
-	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes)
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes,
+	char *expected_lev, char *expected_vrm)
 {
 	if (track_id <= 0 || lev_id <= 0 || vrm_id <= 0) return {};
 	return lookup_relic(lev, lev_bytes, vrm, vrm_bytes, [&](const Revision &row) {
 		return row.patch.empty() && row.track_id == track_id &&
 		       row.lev_download == lev_id && row.vrm_download == vrm_id;
-	});
+	}, expected_lev, expected_vrm);
 }
 
 int ap_track_registry_parse_check(const std::vector<unsigned char> &bytes, std::string &error)

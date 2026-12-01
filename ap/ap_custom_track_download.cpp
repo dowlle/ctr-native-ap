@@ -1515,9 +1515,10 @@ void saphi_refresh_worker(std::string registry_cache)
             const CustomSaphiRevision *r = CustomSaphi_Row(catalogue, i);
             if (!r->disabledReason[0])
             {
+                char lev[65], vrm[65];
                 const auto relic = ap_track_registry_saphi_relic(r->trackID, r->lev.id, r->vrm.id,
-                    r->lev.sha256, r->lev.bytes, r->vrm.sha256, r->vrm.bytes);
-                if (relic.laps) CustomSaphi_SetRelicRace(catalogue, i, relic.laps, relic.ticks);
+                    r->lev.sha256, r->lev.bytes, r->vrm.sha256, r->vrm.bytes, lev, vrm);
+                if (relic.laps) CustomSaphi_SetReviewedRace(catalogue, i, relic.laps, relic.ticks, lev, vrm);
             }
             if (noted.count(r->trackID) && !r->current) continue;
             ap_track_consent_note_saphi(r->trackID, r->authorID,
@@ -1735,7 +1736,7 @@ bool saphi_pair_matches(const CustomSaphiRevision &revision, const std::string &
     return lev == revision.lev.sha256 && vrm == revision.vrm.sha256 &&
         levBytes == revision.lev.bytes && vrmBytes == revision.vrm.bytes;
 }
-std::string saphi_install_package(const CustomSaphiRevision &revision, const std::string &assets)
+std::string saphi_install_package(CustomSaphiRevision revision, const std::string &assets)
 {
     CustomPackageOwned *owned = nullptr;
     std::string error, pin;
@@ -1761,12 +1762,21 @@ std::string saphi_install_package(const CustomSaphiRevision &revision, const std
         if ((revision.lev.sha256[0] && levHash != revision.lev.sha256) ||
             (revision.vrm.sha256[0] && vrmHash != revision.vrm.sha256))
             throw std::runtime_error("Saphi file differs from the selected source hash; refresh and retry");
+        const auto reviewed = ap_track_registry_saphi_relic(revision.trackID, revision.lev.id, revision.vrm.id,
+            levHash.c_str(), lev.size(), vrmHash.c_str(), vrm.size());
+        if (reviewed.laps && (reviewed.ticks[0] || !revision.sourceLaps))
+        {
+            revision.sourceLaps = reviewed.laps;
+            revision.reviewedRaceData = 1;
+            std::copy(std::begin(reviewed.ticks), std::end(reviewed.ticks), revision.relicTicks);
+        }
         nlohmann::json files = nlohmann::json::array();
         files.push_back({{"role","lev"},{"path","original/lev-" + std::to_string(revision.lev.id) + ".lev"},{"sha256",levHash},{"bytes",lev.size()}});
         nlohmann::json source = {{"schema_version",1},{"provider","projectsaphi"},
             {"track_id",revision.trackID},{"lev_media_id",revision.lev.id},{"vrm_media_id",revision.vrm.id},
             {"version",revision.version},{"author",revision.author}};
         if (!sca.empty()) source["sca_media_id"] = revision.sca.id;
+        if (revision.reviewedRaceData) source["reviewed_race_data"] = true;
         /* A4-74: what a later permission decision is matched on. */
         if (revision.authorID > 0) source["author_id"] = revision.authorID;
         {
@@ -1779,7 +1789,8 @@ std::string saphi_install_package(const CustomSaphiRevision &revision, const std
         std::string settings;
         /* Track-level laps are applied only to current source media. An old
            revision is never silently given today's potentially changed rules. */
-        if ((revision.current || revision.relicTicks[0]) && revision.sourceLaps >= 1 && revision.sourceLaps <= 127)
+        if ((revision.current || revision.relicTicks[0] || revision.reviewedRaceData) &&
+            revision.sourceLaps >= 1 && revision.sourceLaps <= 127)
         {
             settings = nlohmann::json({{"schema_version",1},{"laps",revision.sourceLaps},{"lev_sha256",levHash},{"vrm_sha256",vrmHash}}).dump();
             files.push_back({{"role","race_settings"},{"path","metadata/race-settings.json"},
@@ -1787,7 +1798,7 @@ std::string saphi_install_package(const CustomSaphiRevision &revision, const std
         }
         std::string relicTargets;
         const auto &ticks = revision.relicTicks;
-        if (!settings.empty() && revision.lev.sha256[0] && revision.vrm.sha256[0] &&
+        if (!settings.empty() && (revision.reviewedRaceData || (revision.lev.sha256[0] && revision.vrm.sha256[0])) &&
             ticks[0] > ticks[1] && ticks[1] > ticks[2] && ticks[2] > 0)
         {
             relicTargets = nlohmann::json({{"schema_version",1},{"laps",revision.sourceLaps},
@@ -1823,15 +1834,23 @@ std::string saphi_install_package(const CustomSaphiRevision &revision, const std
     CustomPackage_Free(&owned);
     return pin;
 }
-void saphi_install_worker(CustomSaphiRevision revision, CustomSaphiRevision companion, std::string assets)
+void saphi_install_worker(CustomSaphiRevision revision, CustomSaphiRevision companion,
+                          std::string assets, std::string pin)
 {
-    std::string pin, error;
-    try { pin = saphi_install_package(revision, assets); }
-    catch (const std::exception &e) { error = e.what(); }
-    if (!pin.empty() && companion.trackID)
+    std::string error;
+    if (pin.empty())
+    {
+        try { pin = saphi_install_package(revision, assets); }
+        catch (const std::exception &e) { error = e.what(); }
+    }
+    if (companion.trackID)
     {
         try { saphi_install_package(companion, assets); }
-        catch (const std::exception &e) { error = std::string("Relic files unavailable: ") + e.what(); }
+        catch (const std::exception &e)
+        {
+            if (!error.empty()) error += "\n";
+            error += std::string("Relic files unavailable: ") + e.what();
+        }
     }
     auto &state = saphi_install_state();
     std::lock_guard<std::mutex> guard(state.mutex);
@@ -1863,7 +1882,7 @@ extern "C" const CustomSaphiRevision *CustomSaphi_FindRelicCompanion(const Custo
     return nullptr;
 }
 extern "C" int CustomSaphi_StartInstall(const CustomSaphiRevision *revision, const CustomSaphiRevision *companion,
-    const char *assets)
+    const char *assets, const char *installedRacePin)
 {
     if (!revision || !assets || !*assets || std::strlen(assets) > 31000 || revision->disabledReason[0] ||
         !std::memchr(revision->title,0,sizeof revision->title) || !std::memchr(revision->version,0,sizeof revision->version) ||
@@ -1886,15 +1905,27 @@ extern "C" int CustomSaphi_StartInstall(const CustomSaphiRevision *revision, con
                 !saphi_pair_matches(*companion, pair.relic_lev, pair.relic_lev_bytes, pair.relic_vrm, pair.relic_vrm_bytes))
                 continue;
             secondary = *companion;
-            // MR2 pins the target array to the companion and uses the race's lap count for both modes.
-            if (!secondary.relicTicks[0] && revision->current && revision->sourceLaps >= 1 && revision->sourceLaps <= 7)
+            // Older mode pair records relied on the current edition's shared lap count.
+            if (!secondary.relicTicks[0] && (pair.relic_laps ||
+                (revision->current && revision->sourceLaps >= 1 && revision->sourceLaps <= 7)))
             {
-                secondary.sourceLaps = revision->sourceLaps;
+                secondary.sourceLaps = pair.relic_laps ? pair.relic_laps : revision->sourceLaps;
                 std::copy(std::begin(pair.targets), std::end(pair.targets), secondary.relicTicks);
             }
             break;
         }
-    try { std::thread(saphi_install_worker, *revision, secondary, std::string(assets)).detach(); return 1; }
+    try
+    {
+        const std::string pin = installedRacePin ? installedRacePin : "";
+        if (installedRacePin && (!secondary.trackID || pin.size() != 64 ||
+            pin.find_first_not_of("0123456789abcdef") != std::string::npos))
+        {
+            state.state = -1;
+            return 0;
+        }
+        std::thread(saphi_install_worker, *revision, secondary, std::string(assets), pin).detach();
+        return 1;
+    }
     catch (const std::exception &e) { state.state = -1; state.error = e.what(); return 0; }
 }
 extern "C" int CustomSaphi_PollInstall(char pin[65], char *error, size_t errorSize)

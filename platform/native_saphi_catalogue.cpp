@@ -318,10 +318,17 @@ extern "C" int CustomSaphi_ParseCatalogue(const char *input, size_t size,
 extern "C" size_t CustomSaphi_Count(const CustomSaphiCatalogue *c) { return c ? c->rows.size() : 0; }
 extern "C" const CustomSaphiRevision *CustomSaphi_Row(const CustomSaphiCatalogue *c, size_t index)
 { return c && index < c->rows.size() ? &c->rows[index] : nullptr; }
-extern "C" void CustomSaphi_SetRelicRace(CustomSaphiCatalogue *c, size_t index, int laps, const int ticks[3])
+extern "C" void CustomSaphi_SetReviewedRace(CustomSaphiCatalogue *c, size_t index, int laps, const int ticks[3],
+    const char levSha256[65], const char vrmSha256[65])
 {
     auto &row = c->rows.at(index);
-    row.sourceLaps = laps;
-    std::copy_n(ticks, 3, row.relicTicks);
+    std::memcpy(row.lev.sha256, levSha256, sizeof row.lev.sha256);
+    std::memcpy(row.vrm.sha256, vrmSha256, sizeof row.vrm.sha256);
+    if (ticks[0] || !row.sourceLaps)
+    {
+        row.sourceLaps = laps;
+        row.reviewedRaceData = 1;
+        std::copy_n(ticks, 3, row.relicTicks);
+    }
 }
 extern "C" void CustomSaphi_Free(CustomSaphiCatalogue **c) { if (c) { delete *c; *c = nullptr; } }

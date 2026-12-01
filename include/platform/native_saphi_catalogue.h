@@ -31,6 +31,7 @@ struct CustomSaphiRevision
     int current;
     int sourceLaps; /* Track-level source metadata, zero if unspecified. */
     int relicTicks[3]; /* Source or reviewed targets for these files, in medal order. */
+    int reviewedRaceData;
     char disabledReason[129]; /* Ambiguous/missing pair remains visible. */
     /* Track author permission check (A4-74). authorID is Saphi's author_id,
        zero when absent or unreadable. saphiPermission is Saphi's own
@@ -63,7 +64,8 @@ int CustomSaphi_ParseCatalogue(const char *json, size_t size,
     struct CustomSaphiCatalogue **out, char *error, size_t errorSize);
 size_t CustomSaphi_Count(const struct CustomSaphiCatalogue *catalogue);
 const struct CustomSaphiRevision *CustomSaphi_Row(const struct CustomSaphiCatalogue *catalogue, size_t index);
-void CustomSaphi_SetRelicRace(struct CustomSaphiCatalogue *catalogue, size_t index, int laps, const int ticks[3]);
+void CustomSaphi_SetReviewedRace(struct CustomSaphiCatalogue *catalogue, size_t index, int laps, const int ticks[3],
+    const char levSha256[65], const char vrmSha256[65]);
 void CustomSaphi_Free(struct CustomSaphiCatalogue **catalogue);
 /* Main-thread network job. Poll: 0 running, 1 transfers completed catalogue,
    -1 idle, -2 failed. On failure the caller's prior catalogue is untouched. */
@@ -73,13 +75,13 @@ int CustomSaphi_PollRefresh(struct CustomSaphiCatalogue **out, char *error, size
    returns -1 idle, 0 running, or 1 with the number of successful repairs. */
 int CustomSaphi_StartMusicRepair(const struct CustomSaphiCatalogue *catalogue, const char *assets);
 int CustomSaphi_PollMusicRepair(int *available);
-/* Explicit download of the copied source revision. Installed result identifies
-   the complete immutable package; it does not certify any gameplay mode. */
 /* Returns the catalogue row with the exact MR2 Relic files, if available. */
 const struct CustomSaphiRevision *CustomSaphi_FindRelicCompanion(const struct CustomSaphiCatalogue *catalogue,
     const struct CustomSaphiRevision *race);
+/* Downloads the copied source revision. To repair only a companion, pass the
+   pin of the race package already verified by the Library. */
 int CustomSaphi_StartInstall(const struct CustomSaphiRevision *revision, const struct CustomSaphiRevision *companion,
-    const char *assets);
+    const char *assets, const char *installedRacePin);
 int CustomSaphi_PollInstall(char pin[65], char *error, size_t errorSize);
 #ifdef __cplusplus
 }

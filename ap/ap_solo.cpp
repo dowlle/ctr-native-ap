@@ -3530,6 +3530,7 @@ std::vector<APSoloModePair> AP_SoloKnownModePairs()
 		for (int i = 0; i < 3; i++)
 			p.targets[i] = r.targets[i];
 		p.source = r.registry ? "registry" : "built-in";
+		p.relicLaps = r.relic_laps;
 		out.push_back(std::move(p));
 	}
 	return out;

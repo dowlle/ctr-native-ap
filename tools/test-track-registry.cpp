@@ -330,6 +330,13 @@ int main(int argc, char **argv)
 		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1210, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
 		CHECK(!ap_track_registry_saphi_relic(60, 1208, 1209, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
 		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1209, lev.c_str(), 733041, vrm.c_str(), 458808).laps);
+		char expected_lev[65], expected_vrm[65];
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1209, "", 733040, "", 458808).laps);
+		auto missing_hashes = ap_track_registry_saphi_relic(59, 1208, 1209, "", 733040, "", 458808,
+			expected_lev, expected_vrm);
+		CHECK(missing_hashes.laps == 3 && expected_lev == lev && expected_vrm == vrm);
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1209, sha.c_str(), 733040, "", 458808,
+			expected_lev, expected_vrm).laps);
 	}
 
 	// 5. Offline without a cache: nothing located, with a reason.

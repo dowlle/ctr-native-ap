@@ -22,6 +22,7 @@ extern "C" {
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <filesystem>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -867,6 +868,11 @@ CustomPackageStoreEntry scan_entry(const std::string &prefix, const std::string 
     if (entry.verified)
     {
         CustomPackage_GetManifest(package, &entry.manifest);
+        std::error_code clockError;
+        const auto installed = std::filesystem::last_write_time(
+            std::filesystem::u8path(prefix + pin + "/manifest.json"), clockError);
+        entry.local.installedOrder = (clockError ? std::filesystem::file_time_type::min() : installed)
+            .time_since_epoch().count();
         std::memcpy(entry.local.uuid, entry.manifest.uuid, sizeof entry.local.uuid);
         entry.local.arcade = CustomOffline_PackageArcadeReason(package, entry.local.arcadeReason,
             sizeof entry.local.arcadeReason);
@@ -903,6 +909,8 @@ CustomPackageStoreEntry scan_entry(const std::string &prefix, const std::string 
                 if (track<=0 || lev<=0 || vrm<=0 || author.size()>=sizeof entry.local.author ||
                     std::any_of(author.begin(),author.end(),[](unsigned char c){return c<32 || c==127;})) continue;
                 entry.local.trackID=track;entry.local.levID=lev;entry.local.vrmID=vrm;entry.local.permissionTrackID=track;
+                entry.local.reviewedRaceData = entry.local.laps && source.contains("reviewed_race_data") &&
+                    source["reviewed_race_data"] == true;
                 if (source.contains("sca_media_id") && source["sca_media_id"].is_number_integer() && source["sca_media_id"]>0)
                     entry.local.scaID=source["sca_media_id"].get<int>();
                 std::memcpy(entry.local.author,author.c_str(),author.size()+1);

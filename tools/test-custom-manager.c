@@ -54,8 +54,8 @@ void CustomSaphi_Free(struct CustomSaphiCatalogue **p) { *p=NULL; }
 size_t CustomSaphi_Count(const struct CustomSaphiCatalogue *p) { return p ? 9:0; }
 const struct CustomSaphiRevision *CustomSaphi_Row(const struct CustomSaphiCatalogue *p,size_t i)
 { (void)p;return &rows[i]; }
-int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r,const struct CustomSaphiRevision *companion,const char *a)
-{ (void)r;(void)companion;(void)a;starts++;return 1; }
+int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r,const struct CustomSaphiRevision *companion,const char *a,const char *pin)
+{ (void)r;(void)companion;(void)a;(void)pin;starts++;return 1; }
 int CustomSaphi_StartMusicRepair(const struct CustomSaphiCatalogue *c,const char *a)
 { (void)c;(void)a;musicStarts++;musicResult=0;return 1; }
 int CustomSaphi_PollMusicRepair(int *repaired)
