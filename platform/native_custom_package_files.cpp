@@ -774,12 +774,17 @@ static bool package_capabilities(CustomPackageOwned *package, CustomPackageStore
     if (!CustomPackage_GetPairReport(package, &report)) return generatedTitle;
     const auto &m = report.measured;
     CustomPackageRelicTargets targets;
-    const char *relic = !m.relicCrates ? "No time crates"
-        : !CustomPackage_GetRelicTargets(package, &targets, nullptr, 0) ? "No relic times"
-        : excludeRelic ? "Relic excluded" : "";
+    unsigned int raceLaps = 0;
+    const char *relic = excludeRelic ? "Relic excluded"
+        : !m.relicCrates ? "No time crates"
+        : !CustomPackage_GetRaceLaps(package, &raceLaps, nullptr, 0) ? "No verified lap count"
+        : !CustomPackage_GetRelicTargets(package, &targets, nullptr, 0) ? "No verified Relic targets"
+        : targets.laps != raceLaps ? "Relic lap count differs" : "";
     const char *ctr = !(m.letterC == 1 && m.letterT == 1 && m.letterR == 1) ? "No CTR letters"
         : excludeTokens ? "Letters excluded" : "";
     entry.local.relic = !*relic;
+    if (entry.local.relic)
+        std::copy(std::begin(targets.ticks), std::end(targets.ticks), entry.local.relicTicks);
     entry.local.ctrChallenge = !*ctr;
     std::snprintf(entry.local.relicReason, sizeof entry.local.relicReason, "%s", relic);
     std::snprintf(entry.local.ctrChallengeReason, sizeof entry.local.ctrChallengeReason, "%s", ctr);

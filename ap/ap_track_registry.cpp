@@ -43,6 +43,9 @@ struct Revision
 	uint32_t lev_size = 0, vrm_size = 0;
 	int track_id = 0, lev_download = 0, vrm_download = 0;
 	std::string key, revision;
+	std::string patch;
+	int bigfile_index = -1;
+	ApTrackRelicRace relic;
 };
 // The downloadable revisions, plus what the permission check (A4-74) needs:
 // which track key a Saphi track id has, and each track's credited names.
@@ -174,6 +177,38 @@ void saphi_downloads(const nlohmann::json &revision, Revision &out)
 	}
 }
 
+void read_relic_race(const nlohmann::json &revision, Revision &row)
+{
+	const auto *race = member(revision, "relic_race");
+	const auto *modes = member(revision, "modes");
+	if (!race || !race->is_object() || revision.value("hash_state", nlohmann::json()) != "verified" ||
+	    !modes || !modes->is_array() || std::find(modes->begin(), modes->end(), "relic_race") == modes->end()) return;
+	ApTrackRelicRace result;
+	long long n;
+	const auto *laps = member(*race, "laps");
+	if (!laps || !positive(*laps, 7, n)) return;
+	result.laps = static_cast<int>(n);
+	const auto *targets = member(*race, "targets");
+	const char *tiers[] = {"sapphire", "gold", "platinum"};
+	for (int i = 0; i < 3; ++i)
+	{
+		const auto *tier = targets ? member(*targets, tiers[i]) : nullptr;
+		if (!tier || !positive(*tier, kMaxRelicTicks, n)) return;
+		result.ticks[i] = static_cast<int>(n);
+	}
+	if (!(result.ticks[0] > result.ticks[1] && result.ticks[1] > result.ticks[2])) return;
+	if (const auto *patch = member(*race, "xdelta"))
+	{
+		const auto *sha = member(*patch, "patch_sha256");
+		const auto *slot = member(*patch, "bigfile_index");
+		if (!sha || !slot || !slot->is_number_integer() || *slot < 0 || *slot > 65535 ||
+		    !hex64(*sha, row.patch)) return;
+		row.bigfile_index = slot->get<int>();
+	}
+	else if (!row.track_id || !row.lev_download || !row.vrm_download || row.lev_download == row.vrm_download) return;
+	row.relic = result;
+}
+
 // MR2: a track's optional `mode_pairs` (registry checker: race and relic name
 // two of this track's revisions, relic_targets slower to faster). A pair this
 // client cannot read in full is skipped, never half used: the client then
@@ -301,6 +336,7 @@ bool parse_index(const std::vector<unsigned char> &bytes, Index &index, std::str
 			row.key = key;
 			row.revision = short_text(member(revision, "revision"));
 			saphi_downloads(revision, row);
+			read_relic_race(revision, row);
 			if (!row.revision.empty() && ++label_count[row.revision] == 1) labelled.emplace(row.revision, row);
 			index.rows.push_back(std::move(row));
 		}
@@ -447,7 +483,46 @@ std::string lower(const char *s)
 	for (char &c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	return out;
 }
+
+template <typename SourceMatches>
+ApTrackRelicRace lookup_relic(const char *lev, uint32_t lev_bytes, const char *vrm,
+                             uint32_t vrm_bytes, SourceMatches source_matches)
+{
+	const auto lev_sha = lower(lev), vrm_sha = lower(vrm);
+	auto &state = registry_state();
+	std::lock_guard<std::mutex> lock(state.mutex);
+	ApTrackRelicRace result;
+	if (!state.index) return result;
+	for (const auto &row : state.index->rows)
+	{
+		if (!row.relic.laps || row.lev != lev_sha || row.vrm != vrm_sha ||
+		    row.lev_size != lev_bytes || row.vrm_size != vrm_bytes || !source_matches(row)) continue;
+		if (result.laps) return {};
+		result = row.relic;
+	}
+	return result;
+}
 } // namespace
+
+ApTrackRelicRace ap_track_registry_patch_relic(const char *patch_sha256, int bigfile_index,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes)
+{
+	const auto patch = lower(patch_sha256);
+	if (patch.empty() || bigfile_index < 0) return {};
+	return lookup_relic(lev, lev_bytes, vrm, vrm_bytes, [&](const Revision &row) {
+		return row.patch == patch && row.bigfile_index == bigfile_index;
+	});
+}
+
+ApTrackRelicRace ap_track_registry_saphi_relic(int track_id, int lev_id, int vrm_id,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes)
+{
+	if (track_id <= 0 || lev_id <= 0 || vrm_id <= 0) return {};
+	return lookup_relic(lev, lev_bytes, vrm, vrm_bytes, [&](const Revision &row) {
+		return row.patch.empty() && row.track_id == track_id &&
+		       row.lev_download == lev_id && row.vrm_download == vrm_id;
+	});
+}
 
 int ap_track_registry_parse_check(const std::vector<unsigned char> &bytes, std::string &error)
 {

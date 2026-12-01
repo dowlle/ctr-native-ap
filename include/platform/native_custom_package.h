@@ -142,6 +142,7 @@ struct CustomPackageLocalInfo
        excluded by the pack descriptor. ctrChallenge: exactly one C, one T and
        one R, not excluded. Reasons are short menu text, "" when allowed. */
     int relic, ctrChallenge;
+    int relicTicks[3]; /* Verified package targets, zero when Relic is unavailable. */
     char relicReason[48], ctrChallengeReason[48];
     /* Provenance of an imported package (metadata/xdelta-source.json). */
     int xdelta, bigfileIndex;

@@ -2067,6 +2067,10 @@ bool RecordDescriptor(int kind, const char *contentId, const char *revision, con
 	// title, author or capabilities: publish those, keep the player's laps.
 	if (keptOurs)
 	{
+		// A different source with no lap count cannot take over a verified
+		// Relic entry, even when both editions use the same course bytes.
+		if (kept.contains("relic_targets") && AP_SoloJsonString(kept, "uuid") != AP_SoloJsonString(fresh, "uuid"))
+			return true;
 		auto merged = AP_SoloMergeNeedsLaps(kept, fresh);
 		if (!merged.is_null())
 			merged = WithModePair(merged, kept);
@@ -3095,8 +3099,12 @@ extern "C" int AP_Solo_ExportTrackYaml(const CustomTrackLibraryEntry *entry, int
 		for (const std::string &name : {descriptorName, AP_SoloBuildDescriptorFileName(key, revision,
 		                                     AP_SoloBuildTag(descriptor.value("files", nlohmann::json())))})
 			if (merged.is_null() && !name.empty())
-				merged = AP_SoloMergeNeedsLaps(nlohmann::json::parse(
-					ReadSmallPlainFile(fs::u8path(SoloPath("tracks/" + name)), kDescriptorMax), nullptr, false), descriptor);
+			{
+				const auto kept = nlohmann::json::parse(
+				    ReadSmallPlainFile(fs::u8path(SoloPath("tracks/" + name)), kDescriptorMax), nullptr, false);
+				if (!kept.contains("relic_targets") || AP_SoloJsonString(kept, "uuid") == AP_SoloJsonString(descriptor, "uuid"))
+					merged = AP_SoloMergeNeedsLaps(kept, descriptor);
+			}
 		descriptor = merged;
 		if (descriptor.is_null())
 		{

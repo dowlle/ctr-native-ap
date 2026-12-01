@@ -304,6 +304,34 @@ int main(int argc, char **argv)
 	CHECK(lookup('a', 810876, 'b', 458808, &m) == AP_TRACK_REGISTRY_MATCH && m.saphi_track_id == 121);
 	CHECK(slurp(cache) == v1);
 
+	// Shared course bytes alone cannot identify the edition that supplied Relic data.
+	{
+		auto doc = json::parse(v1);
+		auto saphi = revision("1.1.0", '9', 'f', 733040, 458808, 1208, 1209);
+		auto patch = revision("LRG2Pancho", '9', 'f', 733040, 458808, 0, 0);
+		saphi["modes"] = patch["modes"] = {"relic_race"};
+		saphi["relic_race"] = {{"laps", 3}, {"targets", {{"sapphire", 62400}, {"gold", 48000}, {"platinum", 36480}}}};
+		patch["relic_race"] = {{"laps", 3}, {"targets", {{"sapphire", 86400}, {"gold", 48000}, {"platinum", 36480}}},
+		                       {"xdelta", {{"patch_sha256", h('c')}, {"bigfile_index", 17}}}};
+		doc["tracks"].push_back(track("sid-house", 59, json::array({saphi})));
+		doc["tracks"].push_back(track("sids-house", 0, json::array({patch})));
+		spit(cache, doc.dump());
+		ap_track_registry_test_reset();
+		ap_track_registry_prepare_identity(cache.c_str(), nullptr, nullptr);
+		CHECK(ap_track_registry_status(&source, nullptr, 0) == AP_TRACK_REGISTRY_DONE &&
+		      source == AP_TRACK_REGISTRY_SOURCE_CACHED);
+		const auto lev = h('9'), vrm = h('f'), sha = h('c');
+		auto from_patch = ap_track_registry_patch_relic(sha.c_str(), 17, lev.c_str(), 733040, vrm.c_str(), 458808);
+		auto from_saphi = ap_track_registry_saphi_relic(59, 1208, 1209, lev.c_str(), 733040, vrm.c_str(), 458808);
+		CHECK(from_patch.laps == 3 && from_patch.ticks[0] == 86400 && from_patch.ticks[1] == 48000 && from_patch.ticks[2] == 36480);
+		CHECK(from_saphi.laps == 3 && from_saphi.ticks[0] == 62400 && from_saphi.ticks[1] == 48000 && from_saphi.ticks[2] == 36480);
+		CHECK(!ap_track_registry_patch_relic(sha.c_str(), 55, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_patch_relic(h('d').c_str(), 17, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1210, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_saphi_relic(60, 1208, 1209, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1209, lev.c_str(), 733041, vrm.c_str(), 458808).laps);
+	}
+
 	// 5. Offline without a cache: nothing located, with a reason.
 	ap_track_registry_test_reset();
 	unlink(cache.c_str());

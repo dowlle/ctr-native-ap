@@ -38,6 +38,14 @@ static int MM_CustomSourcePreferred(const struct CustomSaphiRevision *a, const s
     if (order) return order>0;
     return (a->modeTags & 1) && !(b->modeTags & 1);
 }
+static int MM_CustomSourceNeedsRelicUpdate(const struct CustomSaphiRevision *source,
+    const struct CustomTrackLibraryEntry *installed)
+{
+    return source->relicTicks[0] && installed &&
+        strcmp(installed->local.relicReason, "No time crates") &&
+        (installed->local.laps != (unsigned int)source->sourceLaps ||
+         memcmp(installed->local.relicTicks, source->relicTicks, sizeof source->relicTicks));
+}
 static const struct CustomTrackLibraryEntry *MM_CustomSourceInstalled(const struct CustomSaphiRevision *source, int *older)
 {
     const struct CustomTrackLibraryEntry *exact=NULL;
@@ -46,9 +54,16 @@ static const struct CustomTrackLibraryEntry *MM_CustomSourceInstalled(const stru
     {
         const struct CustomTrackLibraryEntry *r=&s_contentLibrary.entries[i];
         if(!r->installed || r->local.trackID!=source->trackID) continue;
-        int sameTrackFiles=r->local.levID==source->lev.id && r->local.vrmID==source->vrm.id && !strcmp(r->version,source->version);
+        int sameTrackFiles=r->local.levID==source->lev.id && r->local.vrmID==source->vrm.id && !strcmp(r->version,source->version) &&
+            (!source->lev.sha256[0] || !strcmp(r->local.levSha256, source->lev.sha256)) &&
+            (!source->vrm.sha256[0] || !strcmp(r->local.vrmSha256, source->vrm.sha256));
         /* The same track files without the track's current music is an update. */
-        if(sameTrackFiles && (!source->sca.id || r->local.scaID==source->sca.id)) exact=r;
+        if(sameTrackFiles && (!source->sca.id || r->local.scaID==source->sca.id))
+        {
+            if (!exact || (MM_CustomSourceNeedsRelicUpdate(source, exact) &&
+                           !MM_CustomSourceNeedsRelicUpdate(source, r)))
+                exact=r;
+        }
         else if(sameTrackFiles || CustomRevision_Compare(source->version,r->version)>0) *older=1;
     }
     return exact;
@@ -102,10 +117,11 @@ static void MM_CustomManager_Poll(void)
 #ifdef CTR_AP
                 {
                     char publicationError[256];
+                    const int missingRelic = s_saphiMessage[0] != 0;
                     if (!AP_Solo_PublishInstalledStore(s_contentInstallPin, publicationError, sizeof publicationError))
                         snprintf(s_saphiMessage, sizeof s_saphiMessage,
                                  "Files installed, but Play Solo publication failed: %.170s", publicationError);
-                    else
+                    else if (!missingRelic)
                         snprintf(s_saphiMessage, sizeof s_saphiMessage, "Installed. Files verified and listed in Play Solo.");
                 }
 #else
@@ -153,7 +169,7 @@ static void MM_ConfigProc_TrackLibrary(struct RectMenu *menu, uint32_t *ot, stru
     if ((!s_saphiLoaded || (tapped & BTN_L2)) && !s_saphiRefreshBusy)
     {
         s_saphiLoaded = 1;
-        s_saphiRefreshBusy = CustomSaphi_StartRefresh();
+        s_saphiRefreshBusy = CustomSaphi_StartRefresh(NativeAssets_GetAssetDir());
         ap_track_consent_refresh_assets(NativeAssets_GetAssetDir()); /* A4-74 */
         if (!s_saphiRefreshBusy) snprintf(s_saphiMessage,sizeof s_saphiMessage,"Could not refresh Saphi. L2: Retry.");
         if (tapped & BTN_L2) s_contentStoreWanted = 1;
@@ -248,7 +264,7 @@ static void MM_ConfigProc_TrackLibrary(struct RectMenu *menu, uint32_t *ot, stru
         }
         else if (source && !source->disabledReason[0])
         {
-            s_saphiDownloading = CustomSaphi_StartInstall(source,NativeAssets_GetAssetDir());
+            s_saphiDownloading = CustomSaphi_StartInstall(source, NULL, NativeAssets_GetAssetDir());
             s_saphiFailed = !s_saphiDownloading;
             snprintf(s_saphiMessage,sizeof s_saphiMessage,"%s",s_saphiDownloading ? "Downloading and checking selected revision..." : "Could not start download.");
         }

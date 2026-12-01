@@ -104,16 +104,20 @@ int Platform_SetClipboardText(const char *text) { (void)text; clipboardSets++; r
 #define CAT_ROWS 12
 static struct CustomSaphiRevision cat[CAT_ROWS];
 static int catCount, refreshResult = -1, refreshStarts, installResult = -1, installStarts;
-int CustomSaphi_StartRefresh(void) { refreshStarts++; return 1; }
+int CustomSaphi_StartRefresh(const char *assets) { (void)assets; refreshStarts++; return 1; }
 int CustomSaphi_PollRefresh(struct CustomSaphiCatalogue **out, char *error, size_t n)
 { if (refreshResult == 1) *out = (void *)2; if (refreshResult == -2) snprintf(error, n, "Offline"); return refreshResult; }
 void CustomSaphi_Free(struct CustomSaphiCatalogue **p) { *p = NULL; }
 size_t CustomSaphi_Count(const struct CustomSaphiCatalogue *p) { return p ? (size_t)catCount : 0; }
 const struct CustomSaphiRevision *CustomSaphi_Row(const struct CustomSaphiCatalogue *p, size_t i) { (void)p; return &cat[i]; }
-int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r, const char *a) { (void)r; (void)a; installStarts++; return 1; }
+const struct CustomSaphiRevision *CustomSaphi_FindRelicCompanion(const struct CustomSaphiCatalogue *c,
+    const struct CustomSaphiRevision *r) { (void)c; (void)r; return NULL; }
+int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r, const struct CustomSaphiRevision *companion,
+    const char *a) { (void)r; (void)companion; (void)a; installStarts++; return 1; }
 int CustomSaphi_StartMusicRepair(const struct CustomSaphiCatalogue *c, const char *a) { (void)c; (void)a; return 1; }
 int CustomSaphi_PollMusicRepair(int *repaired) { (void)repaired; return -1; }
-int CustomSaphi_PollInstall(char pin[65], char *e, size_t n) { (void)e; (void)n; if (installResult == 1) strcpy(pin, "fixture"); return installResult; }
+int CustomSaphi_PollInstall(char pin[65], char *e, size_t n)
+{ if (installResult == 1) { strcpy(pin, "fixture"); if (e && n) e[0] = 0; } return installResult; }
 
 /* ---- the track author permission check (A4-74) ----
    The real resolver is ap/ap_track_consent.cpp (tools/test-track-consent.cpp);
@@ -1130,6 +1134,25 @@ int main(void)
     }
     seedSelected = 0; s_ctSub = CT_SUB_NONE; pkgStatus.state = CTR_CT_MANAGER_READY; permDenyCount = 0;
 
+    {
+        struct CustomTrackLibraryEntry entry = {0};
+        struct CustomSaphiRevision source = {0};
+        struct CT_LibView view = {0};
+        char modes[128];
+        source.sourceLaps = 3;
+        source.relicTicks[0] = 62400; source.relicTicks[1] = 48000; source.relicTicks[2] = 36480;
+        entry.installed = 1; entry.local.arcade = 1; entry.local.timeTrial = 1; entry.local.laps = 3;
+        strcpy(entry.local.relicReason, "No verified Relic targets");
+        view.installed = &entry;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&source, &entry));
+        CT_ModesText(&view, modes, sizeof modes);
+        CHECK(strstr(modes, "Arcade, Time Trial") && strstr(modes, "No verified Relic targets"));
+        memcpy(entry.local.relicTicks, source.relicTicks, sizeof source.relicTicks);
+        entry.local.relic = 1;
+        CHECK(!MM_CustomSourceNeedsRelicUpdate(&source, &entry));
+        CT_ModesText(&view, modes, sizeof modes);
+        CHECK(strstr(modes, "Relic Race") && strstr(modes, "Arcade, Time Trial"));
+    }
     CHECK(scrollBars > 0);
     printf("custom tracks screen: %d checks, %d failures\n", checks, failures);
     return failures != 0;

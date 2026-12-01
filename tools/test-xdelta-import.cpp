@@ -1451,7 +1451,7 @@ int main()
             CHECK(e.local.xdelta && !std::strcmp(e.local.patchSha256, s->patchSha256), "store scan reads xdelta provenance");
             if (e.local.bigfileIndex == 1)
             {
-                CHECK(!e.local.relic && !std::strcmp(e.local.relicReason, "No relic times"), "relic needs descriptor times");
+                CHECK(!e.local.relic && !std::strcmp(e.local.relicReason, "No verified lap count"), "relic needs authored laps");
                 CHECK(e.local.ctrChallenge && !e.local.ctrChallengeReason[0], "CTR Challenge from one C, T and R");
             }
             else CHECK(e.local.bigfileIndex == 9 && !e.local.ctrChallenge && !std::strcmp(e.local.ctrChallengeReason, "No CTR letters"),

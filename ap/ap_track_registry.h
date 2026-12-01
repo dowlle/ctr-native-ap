@@ -109,6 +109,18 @@ bool ap_https_get(const char *host, const std::string &path, size_t max_bytes,
 // with error set when the bytes are not a usable registry.
 int ap_track_registry_parse_check(const std::vector<unsigned char> &bytes, std::string &error);
 
+struct ApTrackRelicRace
+{
+	int laps = 0;
+	int ticks[3] = {};
+};
+
+// Exact file pins and source identity must both match. Ambiguity yields no data.
+ApTrackRelicRace ap_track_registry_patch_relic(const char *patch_sha256, int bigfile_index,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes);
+ApTrackRelicRace ap_track_registry_saphi_relic(int track_id, int lev_id, int vrm_id,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes);
+
 // The names a registry track credits, in registry order (permission check,
 // A4-74). False when the track is unknown or a credit is unreadable.
 bool ap_track_registry_credits(const std::string &track_key, std::vector<std::string> &names);
