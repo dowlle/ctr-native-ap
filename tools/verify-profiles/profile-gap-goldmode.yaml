@@ -1,6 +1,9 @@
 name: VerifySweepGGLD
 game: Crash Team Racing
 description: Gap profile, Oxide Final Challenge gated on GOLD relics (mode branch untested by the other profiles).
+requires:
+  game:
+    Crash Team Racing: 0.3.0
 Crash Team Racing:
   accessibility: full
   oxide_goal: 101_percent

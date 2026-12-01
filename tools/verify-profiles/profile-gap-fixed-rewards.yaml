@@ -1,0 +1,13 @@
+name: VerifySweepGPIN
+game: Crash Team Racing
+description: Four boss victories award their fixed Keys and five Gem Cup victories award their matching Gems. All nine prize checks must remain reachable with crystal arenas disabled.
+requires:
+  game:
+    Crash Team Racing: 0.3.0
+Crash Team Racing:
+  accessibility: full
+  cup_count: 5
+  cup_tracks: 'off'
+  crystal_challenge_count: 0
+  shuffle_keys: false
+  shuffle_gems: false

@@ -6,7 +6,7 @@ game: Crash Team Racing
 requires:
   version: 0.6.8
   game:
-    Crash Team Racing: 0.1.0
+    Crash Team Racing: 0.3.0
 
 Crash Team Racing:
   progression_balancing: normal
@@ -15,29 +15,23 @@ Crash Team Racing:
   oxide_final_challenge_unlock: any_relic_type
   oxide_final_challenge_relic_count: 16
   shuffle_gems: 'true'
-  include_gem_cups: 'true'
+  cup_count: 5
+  cup_tracks: 'off'
   shuffle_keys: 'true'
   trap_fill_percentage: 0
-  include_battle_arenas: 'true'
-  warp_pad_shuffle_categories:
-    ['crystals', 'tracks', 'cups']
-  warp_pad_shuffle_grouping: merged
+  crystal_challenge_count: 4
+  pad_placement: shuffle
   warppad_unlock_requirements: random_without_4_keys
   two_stage_density: full
-  requirement_variety: custom
   requirement_weights:
     {Trophy: 64, Key: 0, Sapphire Relic: 44, Gold Relic: 33, Platinum Relic: 22, Yellow CTR Token: 32, Yellow Gem: 16, Red CTR Token: 41, Red Gem: 20, Purple CTR Token: 50, Purple Gem: 25, Green CTR Token: 30, Green Gem: 15, Blue CTR Token: 25, Blue Gem: 13}
-  podium_placement_checks: 'true'
-  podium_finish_rungs: 'true'
-  podium_any_position_rung: 'true'
-  podium_held_rungs: 'true'
-  podium_held_fifth_rung: 'true'
+  podium_rungs: [held_1st, held_3rd, held_5th, finish_any, finish_on_podium]
   one_lap_cups: 'true'
   death_link: 'off'
   deathlink_amnesty: 1
-  sapphire_relic_count: 18
-  gold_relic_count: 18
-  platinum_relic_count: 18
+  item_pool:
+    base:
+      relics: {sapphire: 18, gold: 18, platinum: 18}
 
   local_items:
     []

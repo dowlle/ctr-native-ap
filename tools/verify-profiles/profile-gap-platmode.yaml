@@ -1,9 +1,14 @@
 name: VerifySweepGPLT
 game: Crash Team Racing
 description: Gap profile, Oxide Final Challenge gated on PLATINUM relics with platinum relic progression at full, the slider interplay the docstrings promise works.
+requires:
+  game:
+    Crash Team Racing: 0.3.0
 Crash Team Racing:
   accessibility: full
   oxide_goal: 101_percent
   oxide_final_challenge_unlock: platinum_relics
   oxide_final_challenge_relic_count: 10
-  platinum_relic_count: 18
+  item_pool:
+    base:
+      relics: {platinum: 18}
