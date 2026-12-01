@@ -356,6 +356,16 @@ static inline int AP_WinLogicCap(const AP_WinLogic *wl, const AP_WinLogicEnv *en
 	return 0;
 }
 
+static inline unsigned AP_WinLogicStatUpgrades(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
+                                               int racer, int stats_mode)
+{
+	long base = stats_mode == 1 ? AP_WL_PROGRESSIVE_BOOST_ID : AP_WL_BOOST_ITEM[racer];
+	unsigned owned = 0;
+	for (int axis = 0; axis < 3; ++axis)
+		if (AP_WinLogicCount(wl, env, base + 1 + axis) >= 1) owned |= 1u << axis;
+	return owned;
+}
+
 // Hint-only cap extension: all three stat chains must be held for the same
 // driveable racer that satisfies the boost requirement.
 static inline int AP_WinLogicStatCap(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
@@ -368,11 +378,8 @@ static inline int AP_WinLogicStatCap(const AP_WinLogic *wl, const AP_WinLogicEnv
 		return 0;
 	for (c = first; c < last; c++)
 	{
-		long base = stats_mode == 1 ? 35010027L : AP_WL_BOOST_ITEM[c];
 		if (AP_WinLogicDriveable(wl, env, c) && AP_WinLogicBoostOk(wl, env, boost, c) &&
-		    AP_WinLogicCount(wl, env, base + 1) >= 1 &&
-		    AP_WinLogicCount(wl, env, base + 2) >= 1 &&
-		    AP_WinLogicCount(wl, env, base + 3) >= 1)
+		    AP_WinLogicStatUpgrades(wl, env, c, stats_mode) == 7u)
 			return 1;
 	}
 	return 0;
@@ -386,43 +393,62 @@ static inline int AP_WinLogicStatCap(const AP_WinLogic *wl, const AP_WinLogicEnv
 // schema change minor 5): types 3 and 5 take 0..4 only, type 4 takes 0..2 or
 // the legacy -1 = Sapphire; the parser refuses any other colour for these
 // types, so the fallbacks below are unreachable on a VALID block (fail closed).
-static inline int AP_WinLogicReq(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int type,
-                                 int count, int colour)
+static inline long AP_WinLogicReqOwned(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
+                                     int type, int colour)
 {
 	long i, sum = 0;
 #define AP_WL_N(id) AP_WinLogicCount(wl, env, (id))
 	switch (type)
 	{
 	case 1: // Trophies
-		return AP_WL_N(35010000L) >= count;
+		return AP_WL_N(35010000L);
 	case 2: // Keys
-		return AP_WL_N(35010014L) >= count;
+		return AP_WL_N(35010014L);
 	case 3: // one token colour
-		return colour >= 0 && colour <= 4 && AP_WL_N(35010004L + colour) >= count;
+		return colour >= 0 && colour <= 4 ? AP_WL_N(35010004L + colour) : -1;
 	case 6: // any CTR Token, Purple included
 		for (i = 0; i < 5; i++)
 			sum += AP_WL_N(35010004L + i);
-		return sum >= count;
+		return sum;
 	case 4: // one relic tier: 0 Sapphire, 1 Gold, 2 Platinum; legacy -1 = Sapphire
 		if (colour < -1 || colour > 2)
-			return 0;
+			return -1;
 		i = colour < 0 ? 0 : colour;
-		return AP_WL_N(35010001L + i) >= count;
+		return AP_WL_N(35010001L + i);
 	case 5: // one gem colour
-		return colour >= 0 && colour <= 4 && AP_WL_N(35010009L + colour) >= count;
+		return colour >= 0 && colour <= 4 ? AP_WL_N(35010009L + colour) : -1;
 	case 8: // any Gem, Purple included
 		for (i = 0; i < 5; i++)
 			sum += AP_WL_N(35010009L + i);
-		return sum >= count;
+		return sum;
 	case 7: // any Relic
-		return AP_WL_N(35010001L) + AP_WL_N(35010002L) + AP_WL_N(35010003L) >= count;
+		return AP_WL_N(35010001L) + AP_WL_N(35010002L) + AP_WL_N(35010003L);
 	}
 #undef AP_WL_N
-	return 0; // type 0 is never emitted and the parser refuses it
+	return -1; // type 0 is never emitted and the parser refuses it
+}
+
+static inline int AP_WinLogicReq(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int type,
+                                 int count, int colour)
+{
+	long owned = AP_WinLogicReqOwned(wl, env, type, colour);
+	return owned >= 0 && owned >= count;
 }
 
 static inline int AP_WinLogicInLogic(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
                                      int checkIndex, int depth);
+
+static inline long AP_WinLogicItemsOwned(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
+                                        const AP_WinLogicNode *node)
+{
+	long owned = 0;
+	for (long i = 0; i < node->c; ++i)
+	{
+		long count = AP_WinLogicCount(wl, env, wl->ids[node->b + i]);
+		owned += node->tag == AP_WL_T_ITEMS_DISTINCT ? count >= 1 : count;
+	}
+	return owned;
+}
 
 static inline int AP_WinLogicEval(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
                                   int nodeIndex, int depth)
@@ -457,16 +483,8 @@ static inline int AP_WinLogicEval(const AP_WinLogic *wl, const AP_WinLogicEnv *e
 			sum += AP_WinLogicCount(wl, env, i);
 		return sum >= n->a;
 	case AP_WL_T_ITEMS_SUM:
-		sum = 0;
-		for (i = 0; i < n->c; i++)
-			sum += AP_WinLogicCount(wl, env, wl->ids[n->b + i]);
-		return sum >= n->a;
 	case AP_WL_T_ITEMS_DISTINCT:
-		sum = 0;
-		for (i = 0; i < n->c; i++)
-			if (AP_WinLogicCount(wl, env, wl->ids[n->b + i]) >= 1)
-				sum++;
-		return sum >= n->a;
+		return AP_WinLogicItemsOwned(wl, env, n) >= n->a;
 	case AP_WL_T_CAP:
 		return AP_WinLogicCap(wl, env, (int)n->a, (int)n->b);
 	case AP_WL_T_STATCAP:
@@ -885,6 +903,7 @@ int AP_LocationInLogic(long long code);
 // The same question as three answers (AP_PAD_LOGIC_*, ap_pad_logic_look.h): in
 // logic, out of logic, or no usable logic entry for the code.
 int AP_LocationLogicState(long long code);
+AP_WinLogicEnv AP_LocationLogicEnv(void);
 // Cup entry from the hub (AP_CupEnterFromHub) arms the cup decision.
 void AP_WinStakesOnCupEnter(void);
 // Every level start (AP_RaceAttempt_OnLevelStart): decide the race's stakes.
