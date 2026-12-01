@@ -10,7 +10,7 @@ import sys
 from urllib.request import urlopen
 
 
-REGISTRY_COMMIT = "134a0c8e32eb88964cbd13f8324b9f01a4360856"
+REGISTRY_COMMIT = "f5432fef7204c2b3c12f8afacd4473bafb9d8bfa"
 REGISTRY_URL = "https://raw.githubusercontent.com/dowlle/ctr-track-registry"
 OUTPUT = Path(__file__).resolve().parents[1] / "include/platform/native_saphi_sources.inc"
 MAX_REGISTRY_BYTES = 4 * 1024 * 1024

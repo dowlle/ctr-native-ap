@@ -370,10 +370,20 @@ static void sanity_versions() {
     const auto ids = plan_locations(legacy);
     expect(!legacy["content_plan"]["sanity"].contains("rules_version") && admit(legacy, ids),
            "older sanity room retains the Easy bridge selections");
-    for (const J &version : {J(0), J(7), J(true), J("1")}) {
-        J bad = legacy;
+    // This fixture uses Medium Shortcut Knowledge, so the version-1 Sewer
+    // rule leaves its selected bridge crates eligible.
+    std::ifstream versioned_in("tools/fixtures/content-plan/tribal-no-fruit-counts.json");
+    const J versioned = J::parse(versioned_in);
+    const auto versioned_ids = plan_locations(versioned);
+    for (int version : {6, 7}) {
+        J supported = versioned;
+        supported["content_plan"]["sanity"]["rules_version"] = version;
+        expect(admit(supported, versioned_ids), "supported sanity rules version admitted");
+    }
+    for (const J &version : {J(0), J(8), J(true), J("1")}) {
+        J bad = versioned;
         bad["content_plan"]["sanity"]["rules_version"] = version;
-        expect(!admit(bad, ids), "unsupported or noninteger sanity rules version refused");
+        expect(!admit(bad, versioned_ids), "unsupported or noninteger sanity rules version refused");
     }
 }
 
@@ -436,6 +446,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && std::string(argv[1]) == "--probe") probe(argv[2]);
     else { fixtures(); chain(); checked_is_not_reached(); first_race_won(); shop_key_budgets(); one_race_pad();
            probe("tools/fixtures/content-plan/sanity-verify.jsonl");
+           probe("tools/fixtures/content-plan/hot-air-skyway-crates.jsonl");
            probe("tools/fixtures/content-plan/oxide-pickups.jsonl");
            probe("tools/fixtures/content-plan/mask-verifier.jsonl");
            probe("tools/fixtures/content-plan/final-only-venue.jsonl"); sanity_versions(); markerless_finish_rules(); }

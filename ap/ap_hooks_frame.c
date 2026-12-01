@@ -789,6 +789,18 @@ void AP_OnFrame(struct GameTracker *gGT)
 	                  (unsigned)gGT->timer);
 #endif
 	// A4-60c: the hub behind name entry (handoff, camera, garage fallback).
+#if !defined(CTR_AP_AUTHORING)
+	if (s_detachedHubRow >= 0 || s_roomGate == ROOM_GATE_CONNECTING || s_roomGate == ROOM_GATE_CHANGED)
+	{
+		// Keep the network and local server moving while the save loader
+		// waits. No gameplay effect or check may observe the previous hub.
+		ap_net_hold_checks(1);
+		AP_NetTick(gGT);
+		AP_LinkTick(gGT);
+		AP_PerfFrameEnd();
+		return;
+	}
+#endif
 	AP_HubNameEntry_OnFrame(gGT);
 	AP_ArcadeCrystals_OnFrame(gGT);
 	// #375: a tracker start waits for its pad's hub, then for the pad.

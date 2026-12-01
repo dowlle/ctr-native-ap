@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Each part opens with a header comment and "#ifdef CTR_AP"; every file but the
 # last closes with "#endif // CTR_AP". ap_hooks.c also ends with a pointer to
 # the parts.
-PART_OPEN = "\n#ifdef CTR_AP\n\n"
+PART_OPEN = "\n#ifdef CTR_AP\n"
 PART_CLOSE = "#endif // CTR_AP\n"
 HOOKS_POINTER = ("// The rest of the ap_hooks unit continues in the ap_hooks_*.c files that\n"
                  "// game/game_unity.h includes right after this one (issue #305).\n\n")

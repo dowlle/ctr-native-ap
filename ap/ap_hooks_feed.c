@@ -8,6 +8,7 @@
 // in that order.
 
 #ifdef CTR_AP
+#include "ap_solo.h"
 
 // ---------------------------------------------------------------------------
 // AP ITEM FEED (display-only)
@@ -350,6 +351,8 @@ static void AP_FeedOnLocationSent(long code)
 		snprintf(itemS, sizeof itemS, "%s", AP_FEED_ITEM_UNKNOWN);
 	if (playerS[0] == '\0')
 		snprintf(playerS, sizeof playerS, "%s", "PLAYER");
+	const int save = AP_Solo_RecipientSave(player);
+	if (save >= 0) snprintf(playerS, sizeof playerS, "SLOT %d", save + 1);
 
 	// "%s TO %s": item (<=31) + " TO " + player (<=23) = 58 < AP_FEED_TEXT_CAP (64),
 	// so it never truncates. Class-coloured like a received line; a sent item is

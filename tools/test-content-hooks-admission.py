@@ -71,7 +71,11 @@ static int retail_letters_ready = 1;
 int AP_TrialLetters_Prepare(void) { return retail_letters_ready; }
 void AP_FeedNoticeLine(const char *text) { AP_LogLine(text); }
 const ctr_content_package *ap_content_plan_package(int index) { return index == 0 && plan_has_package ? &plan_package : NULL; }
-const char *ap_content_plan_package_json(int index) { return index == 0 && plan_has_package ? "{}" : ""; }
+const char *ap_content_plan_package_json(int index, int baked_wumpa)
+{
+	(void)baked_wumpa;
+	return index == 0 && plan_has_package ? "{}" : "";
+}
 /* Play Solo keeps the descriptor of a verified package (#89). */
 static int solo_descriptors_kept;
 static int solo_publish_ok = 1;

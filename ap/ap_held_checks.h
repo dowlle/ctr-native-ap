@@ -18,6 +18,7 @@ class APHeldChecks
 {
 public:
 	void hold(int64_t code) { checks_.insert(code); }
+	void acknowledge(int64_t code) { checks_.erase(code); }
 	int size() const { return (int)checks_.size(); }
 	bool empty() const { return checks_.empty(); }
 

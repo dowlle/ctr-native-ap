@@ -19,6 +19,7 @@
 #include <common.h>
 #include <platform/native_input.h>
 #include "ap_solo.h"
+#include "../ap/ap_save_room.h"
 struct sData sdata_static;
 struct Data data;
 NativeConfig g_config;
@@ -145,7 +146,8 @@ static const char *runtimeProblem; /* NULL: every file is there (PS1) */
 int AP_Solo_RuntimePresent(void) { return 1; }
 const char *AP_Solo_RuntimeProblem(void) { return runtimeProblem; }
 int ap_net_dial_blocked(void) { return 0; } // Box Author Mode off (ap/ap_author_gate.h)
-int AP_Solo_ListStart(void) { return 0; }
+static int listStarts;
+int AP_Solo_ListStart(void) { return listStarts; }
 int AP_Solo_DescribeStart(const char *y) { (void)y; describes++; return 1; }
 int AP_Solo_ImportRoomStart(const char *p) { (void)p; return 0; }
 int AP_Solo_ImportYamlStart(const char *p) { (void)p; return 0; }
@@ -153,11 +155,20 @@ int AP_Solo_TracksStart(const char *y) { (void)y; return 0; }
 int AP_Solo_SaveRoomYamlStart(const char *name) { (void)name; return 0; }
 const char *AP_Solo_JobResultYaml(void) { return ""; }
 int AP_Solo_GenerateStart(const char *a, const char *b, const char *c, int d) { (void)a; (void)c; (void)d; snprintf(generatedName, sizeof generatedName, "%s", b); return 0; }
+static int generatedPlayers, assignedRows[4], assignments;
+int AP_Solo_GeneratePlayers(const char *const *yamls, const char *const *names, int count, int options)
+{
+	(void)options;
+	CHECK(!strcmp(names[0], "RenamedPlayer") && !strcmp(names[1], "Polar"));
+	CHECK(!strcmp(yamls[0], "source2") && !strcmp(yamls[1], "source0"));
+	generatedPlayers = count; return 1;
+}
 int AP_Solo_JobState(void) { return jobState; }
 const char *AP_Solo_JobPhase(void) { return "Filling the multiworld with items, this takes a few seconds"; }
 const char *AP_Solo_JobErrorText(void) { return ""; }
 const char *AP_Solo_JobErrorOption(void) { return ""; }
-const char *AP_Solo_JobResultRoom(void) { return ""; }
+static const char *jobRoom = "";
+const char *AP_Solo_JobResultRoom(void) { return jobRoom; }
 void AP_Solo_JobCancel(void) { cancels++; }
 void AP_Solo_JobClear(void) {}
 int AP_Solo_RoomCount(void) { return rooms; }
@@ -179,11 +190,24 @@ int AP_Solo_StartGet(int i, struct APSoloStartInfo *o)
 	memset(o, 0, sizeof *o);
 	snprintf(o->label, sizeof o->label, "%s", i == 0 ? "Full Adventure" : i == 1 ? "Standard" : "my-imported-yaml-with-a-long-name.yaml");
 	o->isPreset = i < 2;
+	snprintf(o->path, sizeof o->path, "source%d", i);
 	if (!o->isPreset) snprintf(o->name, sizeof o->name, "ImportedPlayer");
 	return 1;
 }
 const char *AP_Solo_InboxPath(void) { return inbox; }
 int AP_Solo_RoomDelete(const char *r) { (void)r; return 1; }
+static int boundRow = -1, playRow = -1;
+int AP_SaveRoom_Read(int row, APSaveRoom *room) { (void)row; memset(room, 0, sizeof *room); return 1; }
+int AP_SaveRoom_BindSoloMany(const int *rows, const char *const *players, int count, const char *roomId)
+{
+	(void)roomId;
+	CHECK((count == 2 || count == 4) && !strcmp(players[0], "Coco") && !strcmp(players[1], "Polar"));
+	memcpy(assignedRows, rows, count * sizeof(int)); assignments++; return 1;
+}
+int AP_SaveRoom_FindSolo(const char *room, const char *player) { (void)room; (void)player; return boundRow; }
+int AP_SaveRoom_RequestPlay(int row) { playRow = row; return 1; }
+int AP_SaveRoom_BindSolo(int row, const char *room, const char *player) { (void)room; (void)player; boundRow = row; return 1; }
+void AP_SaveRoom_Describe(int row, char *out, int capacity) { (void)row; snprintf(out, capacity, "No room"); }
 int AP_Solo_OptionCount(void) { return OPTS; }
 int AP_Solo_OptionGet(int i, struct APSoloOptionInfo *o)
 {
@@ -297,6 +321,14 @@ const char *AP_Solo_SessionError(void)
 
 #include "../game/230/MM_CustomText.c"
 #include "text-box-layout-stub.h"
+static int s_roomDraftOnly, draftPicks;
+static char draftPlayer[64];
+static void SaveRoom_PickSolo(const char *id, const char *name, const char *seed)
+{
+	CHECK(id && *id && seed);
+	snprintf(draftPlayer,sizeof draftPlayer,"%s",name);
+	draftPicks++;
+}
 #include "../game/230/MM_Solo.c"
 
 /* No two texts overlap. */
@@ -373,6 +405,33 @@ int main(void)
 
 	s_soloRoom.checksDone = 0;
 	AP_Solo_RoomGet(1, &s_soloRoom);
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_BIND && playRow == -1);
+	frame(0, "bind saves");
+	frame(BTN_CROSS, "confirm save");
+	CHECK(boundRow == -1);
+	frame(BTN_DOWN, "change save");
+	frame(BTN_CROSS, "confirm other save");
+	CHECK(boundRow == -1);
+	tap(BTN_CROSS);
+	CHECK(boundRow == 1 && playRow == 1 && s_soloPage == SOLO_OFF);
+	playRow = -1;
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(playRow == 1);
+	/* Configuring an inactive save must neither steal a player nor launch it. */
+	playRow = -1;
+	MM_Solo_OpenForSave(2);
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_MESSAGE && boundRow == 1 && playRow == -1);
+	boundRow = -1;
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_BIND && s_soloSel == 2);
+	frame(BTN_DOWN, "configured save stays selected");
+	CHECK(s_soloSel == 2);
+	frame(BTN_CROSS, "confirm configured save");
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_OFF && boundRow == 2 && playRow == -1);
+	s_soloSettingsTarget = -1;
 	MM_Solo_Go(SOLO_DETAILS);
 	frame(0, "details");
 	MM_Solo_Go(SOLO_NEW);
@@ -388,6 +447,92 @@ int main(void)
 	snprintf(s_soloName, sizeof s_soloName, "RenamedPlayer");
 	tap(BTN_CROSS);
 	CHECK(strcmp(generatedName, "RenamedPlayer") == 0);
+	s_soloSel = 3;
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_PLAYERS);
+	frame(BTN_RIGHT, "add player");
+	CHECK(s_soloCount == 2 && s_soloSources[1] == s_soloSources[0]);
+	s_soloSel = 2;
+	frame(BTN_RIGHT, "second yaml");
+	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 2; tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_PLAYERS && s_soloSel == 2 && generatedPlayers == 0);
+	snprintf(s_soloExtraNames[0], sizeof s_soloExtraNames[0], "Polar");
+	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 2; tap(BTN_CROSS);
+	CHECK(generatedPlayers == 2 && s_soloPage == SOLO_BUSY);
+	jobState = AP_SOLO_JOB_FAILED; tap(0);
+	CHECK(s_soloPage == SOLO_GENERATION_ERROR);
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_REVIEW && !strcmp(s_soloExtraNames[0], "Polar"));
+	jobState = AP_SOLO_JOB_IDLE;
+	s_soloCount = 1;
+	boundRow = -1;
+	s_soloRoom.playerCount = 2;
+	strcpy(s_soloRoom.players[0].name, "Coco"); strcpy(s_soloRoom.players[1].name, "Polar");
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	frame(BTN_CROSS, "assign first");
+	tap(BTN_CROSS);
+	CHECK(!assignments && s_soloBindPlayer == 1);
+	frame(BTN_CROSS, "reject reused save");
+	CHECK(!assignments && s_soloConfirmRow == -1);
+	frame(BTN_DOWN, "different save"); frame(BTN_CROSS, "assign second"); tap(BTN_CROSS);
+	CHECK(assignments == 1 && assignedRows[0] == 0 && assignedRows[1] == 1 && s_soloPage == SOLO_ROSTER);
+	s_soloSel = 1; tap(BTN_CROSS);
+	CHECK(playRow == 1 && s_soloPage == SOLO_OFF);
+	playRow = -1;
+	MM_Solo_OpenForSave(3); MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(s_soloPage == SOLO_ROSTER && !s_soloBindAll);
+	s_soloRows[0] = 2;
+	s_soloSel = 0; tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_ROSTER && playRow == -1);
+	s_soloSel = 1; tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_BIND);
+	frame(BTN_UP, "keep requested settings save"); CHECK(s_soloSel == 3);
+	frame(BTN_CROSS, "confirm selected settings save"); tap(BTN_CROSS);
+	CHECK(boundRow == 3 && playRow == -1 && s_soloPage == SOLO_OFF);
+	const struct APSoloRoomInfo beforeDraft=s_soloRoom;
+	s_roomDraftOnly = 1;
+	MM_Solo_OpenForSave(3); MM_Solo_StartSession(s_soloRoom.roomId);
+	s_soloRows[0]=1; s_soloSel=0; tap(BTN_CROSS);
+	CHECK(!draftPicks && s_soloPage==SOLO_ROSTER);
+	s_soloRows[1]=-1; s_soloSel=1; tap(BTN_CROSS);
+	CHECK(draftPicks==1 && !strcmp(draftPlayer,"Polar") && boundRow==3 && assignments==1 && playRow==-1);
+	s_soloRoom.playerCount=1; boundRow=-1;
+	MM_Solo_OpenForSave(3); MM_Solo_StartSession(s_soloRoom.roomId);
+	CHECK(draftPicks==2 && !strcmp(draftPlayer,s_soloRoom.slot) && boundRow==-1 && playRow==-1);
+	MM_Solo_OpenForSave(3); sessionActive=1; MM_Solo_Go(SOLO_HOME);
+	frame(BTN_SQUARE,"draft picker cannot open delete or password settings");
+	CHECK(s_soloPage==SOLO_HOME && !strstr(drawn,"Stop the solo session") && !strstr(drawn,"DETAILS"));
+	tap(BTN_CROSS); CHECK(draftPicks==3 && playRow==-1);
+	sessionActive=0;
+	listStarts=1; jobRoom="room1"; jobState=AP_SOLO_JOB_DONE;
+	for (int i=0; i<2; ++i) {
+		s_soloBusyJob=i ? SOLO_JOB_IMPORT_ROOM : SOLO_JOB_GENERATE;
+		s_soloPage=SOLO_BUSY; tap(0);
+		CHECK(s_soloPage==SOLO_BUSY && s_soloBusyJob==SOLO_JOB_LIST);
+		tap(0);
+		CHECK(s_soloPage==SOLO_OFF && draftPicks==4+i && boundRow==-1 && playRow==-1);
+	}
+	listStarts=0; jobRoom=""; jobState=AP_SOLO_JOB_IDLE;
+	s_roomDraftOnly = 0;
+	s_soloRoom=beforeDraft;
+	MM_Solo_Open();
+	boundRow = -1;
+	s_soloRoom.playerCount = 4;
+	strcpy(s_soloRoom.players[2].name, "Pura"); strcpy(s_soloRoom.players[3].name, "Tiny");
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	frame(BTN_CROSS, "first of four"); tap(BTN_CROSS);
+	tap(BTN_TRIANGLE);
+	CHECK(assignments == 1);  /* No partial bindings after cancellation. */
+	MM_Solo_StartSession(s_soloRoom.roomId);
+	for (int i = 0; i < 4; i++)
+	{
+		s_soloSel = 3-i;
+		frame(BTN_CROSS, "assign four independently"); tap(BTN_CROSS);
+	}
+	CHECK(assignments == 2 && assignedRows[0] == 3 && assignedRows[1] == 2 && assignedRows[2] == 1 && assignedRows[3] == 0);
+	CHECK(s_soloPage == SOLO_ROSTER);
+	frame(0, "four player progress");
+	s_soloRoom.playerCount = 0;
 	MM_Solo_Go(SOLO_NEW);
 
 	/* Options, first level: the groups and Continue. */

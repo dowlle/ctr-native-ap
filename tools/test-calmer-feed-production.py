@@ -59,6 +59,8 @@ static long long ap_feed_hwm=-1;
 static int ctr_cfg_active(void) { return active; }
 static int AP_FeedConsumeSelfRung(long long item) { (void)item;return 0; }
 static int ap_net_self_slot(void) { return 1; }
+static int recipientSave = -1;
+static int AP_Solo_RecipientSave(int player) { return player == 2 ? recipientSave : -1; }
 static int ap_net_item_text(long long item,int player,char *a,int ac,char *b,int bc) {
     (void)item;(void)player;snprintf(a,ac,"WUMPA FRUIT");snprintf(b,bc,"OTHER");return 1;
 }
@@ -114,8 +116,9 @@ int main(void) {
     assert(ap_feed.qcount==6 && !strcmp(ap_feed.queue[5].text,"WUMPA FRUIT TO OTHER"));
     g_config.itemFeed=AP_ITEM_FEED_ALL;
     scout_flags=0;
+    recipientSave=2;
     AP_FeedOnLocationSent(100);
-    assert(ap_feed.qcount==7);
+    assert(ap_feed.qcount==7 && !strcmp(ap_feed.queue[6].text,"WUMPA FRUIT TO SLOT 3"));
     AP_FeedLinesReset(&ap_feed);
     AP_FeedTrapLine(13,0,1,AP_FEED_TRAP_ARMED,"NITRO DROP ARMED",1);
     assert(!ap_feed.qcount);

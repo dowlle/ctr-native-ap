@@ -219,6 +219,7 @@ typedef struct ctr_content_pad {
 typedef struct ctr_content_fill_crate {
     int16_t pos[3];
     uint8_t type;
+    int16_t rot[3];
 } ctr_content_fill_crate;
 /* WF1: a weapon crate a track fill adds to a LEV measured without any. Its
  * sanity ordinal follows the LEV's own crates in fill order. */
@@ -228,6 +229,11 @@ typedef struct ctr_content_fill_weapon {
     int16_t rot[3]; /* the donor InstDef rotation, x y z */
     uint8_t rank; /* box spot `needs` scale: 0 none, 1 boost, 2 usf */
 } ctr_content_fill_weapon;
+
+#define AP_CONTENT_MAX_FILL_FRUIT 16
+typedef struct ctr_content_fill_fruit {
+    int16_t pos[3], rot[3];
+} ctr_content_fill_fruit;
 
 typedef struct ctr_content_package {
     char id[65], content_id[65], uuid[37], revision[65];
@@ -247,6 +253,10 @@ typedef struct ctr_content_package {
     const ctr_content_fill_crate *fill_crates; /* owned by the parsed room */
     int fill_weapon_count;
     const ctr_content_fill_weapon *fill_weapons; /* owned by the parsed room */
+    int fill_letter_count;
+    int16_t fill_letters[3][4]; /* C/T/R order, x/y/z/yaw */
+    int fill_fruit_count;
+    ctr_content_fill_fruit fill_fruit[AP_CONTENT_MAX_FILL_FRUIT];
     int super_turbo_pads;  /* AP_CONTENT_SUPER_PADS_UNSTATED, 0 none, 1 at least one */
     /* Optional measured `weapon_crates` (#133 PR 4e): how many weapon crates
      * (PU_RANDOM_CRATE instances) the LEV holds, or
@@ -267,8 +277,8 @@ typedef struct ctr_content_package {
     char locator_sha256[65];  /* lowercase hex, "" when absent */
     char locator_name[65];    /* printable ASCII file name, "" when absent */
 } ctr_content_package;
-int ap_content_track_fill_available(const char *lev_sha, unsigned int laps);
-int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, unsigned int laps,
+int ap_content_track_fill_available(const char *lev_sha, const char *vrm_sha, unsigned int laps);
+int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, const char *vrm_sha, unsigned int laps,
                                  ctr_content_fill_crate *crates, int *targets);
 #define AP_CONTENT_UNSTATED (-1)
 #define AP_CONTENT_WEAPON_CRATES_UNSTATED (-1)
@@ -527,7 +537,7 @@ const ctr_content_pad *ap_content_plan_pad(int physical);
 const int64_t *ap_content_plan_tracker_locations(int node, int *count);
 const ctr_content_package *ap_content_plan_package(int index);
 /* The package's descriptor JSON as the room sent it, "" without one (#89). */
-const char *ap_content_plan_package_json(int index);
+const char *ap_content_plan_package_json(int index, int baked_wumpa);
 /* 1 when the active plan has a Cortex Vortex track entry (#133 PR 3c). */
 int ap_content_plan_cortex(void);
 const ctr_content_item *ap_content_plan_item(int64_t item);
