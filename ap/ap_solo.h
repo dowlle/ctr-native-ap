@@ -39,6 +39,12 @@ enum APSoloSessionState
 };
 
 #define AP_SOLO_TEXT 128
+#define AP_SOLO_MAX_PLAYERS 4
+
+struct APSoloPlayer {
+	char name[64];
+	int id, checksDone, checksTotal, goal;
+};
 
 struct APSoloRoomInfo
 {
@@ -51,6 +57,8 @@ struct APSoloRoomInfo
 	int checksTotal;
 	int versionMatches;         /* room world version equals this client */
 	char worldVersion[24];
+	int playerCount, done;
+	struct APSoloPlayer players[AP_SOLO_MAX_PLAYERS];
 };
 
 struct APSoloStartInfo
@@ -150,6 +158,8 @@ int AP_Solo_ExportTrackYaml(const struct CustomTrackLibraryEntry *entry, int sav
    The picked custom tracks are passed
    for both; a YAML keeps its own settings and gets the tracks added. */
 int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions);
+int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions);
+int AP_Solo_RecipientSave(int playerId); /* zero-based, -1 for an unbound or hosted player */
 int AP_Solo_JobState(void);
 const char *AP_Solo_JobPhase(void);
 const char *AP_Solo_JobErrorText(void);   /* player-facing */
@@ -161,6 +171,7 @@ void AP_Solo_JobClear(void);
 /* The last list result. Starts: presets, then saved YAMLs, then inbox. */
 int AP_Solo_RoomCount(void);
 int AP_Solo_RoomGet(int index, struct APSoloRoomInfo *out);
+int AP_Solo_CachedRoomLabel(const char *roomId, const char *player, char *out, int capacity);
 int AP_Solo_StartCount(void);
 int AP_Solo_StartGet(int index, struct APSoloStartInfo *out);
 const char *AP_Solo_InboxPath(void);
@@ -240,6 +251,7 @@ int AP_Solo_PickTake(char *out, int size);
 const char *AP_Solo_Password(void);
 int AP_Solo_SetPassword(const char *password);
 int AP_Solo_SessionStart(const char *roomId);
+int AP_Solo_SessionStartPlayer(const char *roomId, const char *player);
 int AP_Solo_SessionState(void);
 const char *AP_Solo_SessionError(void);
 const char *AP_Solo_SessionRoom(void);

@@ -169,10 +169,11 @@ def publish_yaml(staging, path):
                 raise OSError(error, os.strerror(error), path)
     os.link(staging, path)  # POSIX rename alone would replace an existing destination.
 
-def write_host_yaml(paths, doc, folder, prefix):
-    for entry in scope['_custom_tracks'](doc):
-        if isinstance(entry, dict) and 'content_id' in entry and 'track_key' not in entry:
-            entry['track_key'] = entry.pop('content_id')
+def write_host_yaml(paths, docs, folder, prefix):
+    for doc in docs:
+        for entry in scope['_custom_tracks'](doc):
+            if isinstance(entry, dict) and 'content_id' in entry and 'track_key' not in entry:
+                entry['track_key'] = entry.pop('content_id')
     paths.check_one(folder)
     os.makedirs(folder, exist_ok=True)
     scope['clear_tmp'](paths)
@@ -180,7 +181,12 @@ def write_host_yaml(paths, doc, folder, prefix):
     os.close(fd)
     path = os.path.join(folder, os.path.basename(staging))
     try:
-        scope['dump_yaml'](doc, staging)
+        if len(docs) == 1:
+            scope['dump_yaml'](docs[0], staging)
+        else:
+            import yaml
+            with open(staging, 'w', encoding='utf-8') as stream:
+                yaml.safe_dump_all(docs, stream, sort_keys=False, allow_unicode=True)
         publish_yaml(staging, path)
     except OSError as error:
         raise scope['SoloError']('export', f'Could not save the YAML. {error.strerror or error}') from error
@@ -195,14 +201,25 @@ def require_export_runtime():
         raise scope['SoloError']('export', 'Update the client with its matching Play Solo runtime and apworld to export YAML.')
     return cortex
 
-def save_current_setup(paths, source, name, settings, stamp, seed, preset, apworld_sha, tracks):
-    require_export_runtime()
-    doc = scope['apply_overrides'](scope['read_player_yaml'](source), name, settings)
+def prepare_export_document(paths, original, source, name, settings, stamp, tracks):
+    doc = scope['apply_overrides'](repair_legacy_cortex(original), name, settings)
     doc = apply_visible_tracks(paths, doc, tracks['assets'], tracks['picked'],
                                tracks['guaranteed'], tracks['page'])
-    if stamp:
+    if stamp or (getattr(paths, 'presets', None) and
+                 os.path.realpath(source).startswith(os.path.realpath(paths.presets) + os.sep)):
         doc = scope['stamp_requires'](doc)
-    return write_host_yaml(paths, doc, paths.yamls, 'room-')
+    return doc
+
+def save_current_setup(paths, source, name, settings, stamp, seed, preset, apworld_sha, tracks, players_file=None):
+    require_export_runtime()
+    if 'prepared_players' in scope:
+        # Use the runtime's player order, input validation and multi-document support.
+        # A YAML for a hosted room keeps its own DeathLink and accessibility settings.
+        scope['_prepare_document'] = prepare_export_document
+        with scope['prepared_players'](paths, source, name, settings, stamp, tracks, players_file) as (docs, _, _names):
+            return write_host_yaml(paths, docs, paths.yamls, 'room-')
+    doc = prepare_export_document(paths, scope['read_player_yaml'](source), source, name, settings, stamp, tracks)
+    return write_host_yaml(paths, [doc], paths.yamls, 'room-')
 
 def revision_order(revision):
     version = revision.split('+', 1)[0]
@@ -310,7 +327,7 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
            game: {'accessibility': 'full', 'custom_tracks': entries}}
     if cortex:
         doc[game]['cortex_vortex_track'] = 'in_pool'
-    result = write_host_yaml(paths, doc, os.path.join(paths.solo, 'exports'), 'ready-tracks-')
+    result = write_host_yaml(paths, [doc], os.path.join(paths.solo, 'exports'), 'ready-tracks-')
     return dict(result, exported=len(entries), omitted=omitted)
 
 # Use the bundled wrapper's parser, version check and isolated world bootstrap.

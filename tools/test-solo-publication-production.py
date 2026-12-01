@@ -41,12 +41,12 @@ static struct {
 } g_job;
 static bool runtime = true, link = false;
 namespace fs = std::filesystem;
-static std::string g_optionOverridesFile;
+static std::string g_optionOverridesFile, g_playersFile;
 static std::string ExportSources() { return "validated sources"; }
-static bool WriteJobSidecar(const char *stem, const std::string &contents) {
-    assert(std::string(stem) == "export-sources-" && contents == "validated sources");
-    g_optionOverridesFile = "export-sources.json";
-    std::ofstream(g_optionOverridesFile) << contents;
+static bool WriteJobSidecar(const std::string &contents, const char *stem, std::string &path) {
+    assert(std::string(stem) == "export-sources" && contents == "validated sources");
+    path = "export-sources.json";
+    std::ofstream(path) << contents;
     return true;
 }
 extern "C" int AP_Solo_RuntimePresent(void) { return runtime; }

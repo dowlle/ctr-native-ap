@@ -1089,6 +1089,13 @@ int main(void)
         revisit(); frame(0, "seed-manual-landing");
         CHECK(s_ctTab == CT_TAB_SEED && s_ctFocus == CT_FOCUS_TABS && s_ctListSel[CT_TAB_SEED] == 1 &&
               has("DK Pass") && !has("Install missing") && seedStarts == before);
+        room[1].scan = AP_SEED_SCAN_READY;
+        s_ctFocus = CT_FOCUS_LIST;
+        frame(0, "permission-seed-ready");
+        CHECK(has("DK Pass") && ap_seed_row_state(&s_ctSeedRows[1]) == AP_SEED_STATE_READY);
+        CHECK(!has("Install missing") && CT_SeedReady() == 2 && seedStarts == before);
+        CT_RequiredFiles(&s_ctSeedRows[1]);
+        CHECK(strstr(s_ctInfo, "Files verified."));
         room[1].scan = AP_SEED_SCAN_LOAD_FAILED;
         revisit(); frame(0, "seed-load-failed");
         CHECK(s_ctFocus == CT_FOCUS_TABS && has("Load failed") && seedStarts == before);

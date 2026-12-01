@@ -23,9 +23,11 @@ fixture = r'''
 #include "ap/ap_solo_logic.hpp"
 static std::vector<APSoloTrackInfo> g_tracks;
 static std::map<std::string, int> g_trackStarts;
+struct Lists { std::vector<APSoloRoomInfo> rooms; std::vector<APSoloStartInfo> starts; std::string inbox; };
+static Lists g_lists;
 static std::vector<APSoloOption> g_options;
 namespace fs = std::filesystem;
-static std::string g_optionOverridesFile;
+static std::string g_optionOverridesFile, g_playersFile;
 static struct { int state = AP_SOLO_JOB_IDLE; } g_job;
 static bool TrackPublicationBusy() { return false; }
 static bool StorePublicationBusy() { return false; }
@@ -47,18 +49,21 @@ struct Child {
         childArgs = a; return true;
     }
 };
-static struct { std::string roomId; Child child; int state, phaseStart; } g_session;
+static struct { std::string roomId, player; std::map<int, std::string> players; Child child; int state, phaseStart; } g_session;
+static int AP_SaveRoom_FindSolo(const char *room, const char *player) {
+    return !strcmp(room, "1234567890abcdef") && !strcmp(player, "Polar") ? 3 : -1;
+}
 #define AP_SOLO_GETPID() 123
 static int SDL_GetTicks() { return 42; }
 static std::string SoloPath(const std::string& s) { return s; }
 '''
-for signature in ('int WriteNewFile(', 'void ClearOptionOverrides()', 'bool WriteJobSidecar(', 'bool AddOptionOverrides(',
+for signature in ('bool CopyText(', 'static int ReadRoomPlayers(', 'void ParseList(', 'extern "C" int AP_Solo_CachedRoomLabel(',
+                  'int WriteNewFile(', 'void ClearOptionOverrides()', 'bool WriteJobSidecar(', 'bool AddJobFile(', 'bool AddOptionOverrides(',
                   'static bool SameTrackForPicks(',  # PS2: one copy of a track per seed
                   'extern "C" void AP_Solo_TrackCycle(int index)',
-                  'static int StartSoloSetupJob(',
-                  'extern "C" int AP_Solo_GenerateStart(',
-                  'extern "C" int AP_Solo_SaveRoomYamlStart(',
+                  'static int StartSetupJob(', 'static int StartSoloSetupJob(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_SaveRoomYamlStart(', 'extern "C" int AP_Solo_PlayersStart(',
                   'extern "C" int AP_Solo_SetPassword(const char *password)',
+                  'extern "C" int AP_Solo_RecipientSave(',
                   'bool SessionSpawn()'):
     fixture += function(signature)
 fixture += r'''
@@ -101,6 +106,13 @@ int main() {
     assert(!AP_Solo_SetPassword(std::string(64, 'x').c_str()));
     assert(AP_Solo_SetPassword(""));
     assert(SessionSpawn() && childArgs.size() == 5);
+    g_session.player = "Polar";
+    assert(SessionSpawn() && childArgs.size() == 7 && childArgs[5] == "--player" && childArgs[6] == "Polar");
+    g_session.roomId = "1234567890abcdef"; g_session.players = {{1, "Coco"}, {2, "Polar"}};
+    g_session.state = AP_SOLO_SESSION_LIVE;
+    assert(AP_Solo_RecipientSave(2) == 3 && AP_Solo_RecipientSave(1) == -1 && AP_Solo_RecipientSave(9) == -1);
+    g_session.state = AP_SOLO_SESSION_NONE;
+    assert(AP_Solo_RecipientSave(2) == -1);
     // An imported YAML's unchanged options and track page send no overrides,
     // including tracks selected by the YAML and unavailable extra fields.
     g_tracks = {track("package/baby-t/1.0"), track("package/other/1.0")};
@@ -145,6 +157,31 @@ int main() {
     assert(saved == nlohmann::json(AP_SoloSetArgs(g_options)));
     ClearOptionOverrides();
     assert(!fs::exists(sidecar));
+    const char *names[] = {"Coco", "N. Gin"};
+    const char *yamls[] = {"one.yaml", "another.yaml"};
+    assert(AP_Solo_PlayersStart(0, yamls, names, 2, 1));
+    assert(childArgs[3] == "--players-file" && childArgs[5] == "--set-file");
+    std::ifstream playersInput(childArgs[4]); playersInput >> saved;
+    assert(saved.size() == 2 && saved[1]["name"] == names[1] && saved[1]["yaml"] == fs::absolute(yamls[1]).string());
+    ClearOptionOverrides();
+    assert(!fs::exists(childArgs[4]) && !fs::exists(childArgs[6]));
+    assert(AP_Solo_PlayersStart(1, yamls, names, 2, 1));
+    assert(childArgs.front() == "export-room-yaml" && childArgs[3] == "--players-file");
+    assert(std::find(childArgs.begin(), childArgs.end(), "--tracks-page") != childArgs.end());
+    ClearOptionOverrides();
+    nlohmann::json room = {{"room_id","1234567890abcdef"},{"seed_name","Forest"},{"slot","Coco"},{"done",true}};
+    nlohmann::json slots = {{{"name","Coco"},{"slot_id",1},{"checks_done",5},{"locations_total",15},{"goal",true}},
+                            {{"name","Polar"},{"slot_id",2},{"checks_done",nullptr},{"locations_total",20},{"goal",nullptr}}};
+    room["slots"] = slots;
+    ParseList({{"rooms",{room}}});
+    assert(g_lists.rooms.size() == 1 && g_lists.rooms[0].playerCount == 2);
+    assert(g_lists.rooms[0].players[0].goal && g_lists.rooms[0].players[0].checksDone == 5);
+    assert(g_lists.rooms[0].players[1].checksDone == -1 && g_lists.rooms[0].players[1].checksTotal == 20);
+    char label[64];
+    assert(AP_Solo_CachedRoomLabel("1234567890abcdef","Polar",label,sizeof label) && !strcmp(label,"Solo: Forest, P2 of 2, done"));
+    room["slots"][1]["slot_id"] = 1;
+    ParseList({{"rooms",{room}}}); assert(g_lists.rooms.empty());
+    room.erase("slots"); ParseList({{"rooms",{room}}}); assert(g_lists.rooms.size() == 1);
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

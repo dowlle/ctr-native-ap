@@ -900,6 +900,15 @@ internal void NativeRenderer_ClearPresentationBars(void)
 
 void NativeRenderer_ResetDevice(void)
 {
+	// OpenGL presentation uses drawable pixels. The saved windowed rectangle
+	// is in SDL window coordinates and can still be the normal size when
+	// startup restores a maximized window.
+	int width, height;
+	if (SDL_GetWindowSizeInPixels(g_window, &width, &height) && width > 0 && height > 0)
+	{
+		g_windowWidth = width;
+		g_windowHeight = height;
+	}
 	NativeRenderer_UpdatePresentationViewport();
 	// A fullscreen toggle or resize can recreate the swap chain on some drivers.
 	// Resolve g_config.vsync again on the next Platform_BeginScene instead of
@@ -2014,10 +2023,22 @@ int NativeRenderer_DisplayRectToWindow(int x, int y, int w, int h, int *outX, in
 		return 0;
 	}
 
-	const int windowLeft = s_presentViewport.x + (left * s_presentViewport.w) / displayW;
-	const int windowTop = s_presentViewport.y + (top * s_presentViewport.h) / displayH;
-	const int windowRight = s_presentViewport.x + (right * s_presentViewport.w + displayW - 1) / displayW;
-	const int windowBottom = s_presentViewport.y + (bottom * s_presentViewport.h + displayH - 1) / displayH;
+	int windowWidth, windowHeight;
+	if (!SDL_GetWindowSize(g_window, &windowWidth, &windowHeight) || windowWidth <= 0 || windowHeight <= 0)
+	{
+		return 0;
+	}
+
+	// Convert each axis separately and divide once at the end, so an edge
+	// that lands on an exact window coordinate stays there when rounded.
+	const double width = (double)displayW * g_windowWidth;
+	const double height = (double)displayH * g_windowHeight;
+	const double originX = (double)s_presentViewport.x * displayW;
+	const double originY = (double)s_presentViewport.y * displayH;
+	const int windowLeft = (int)SDL_floor((originX + (double)left * s_presentViewport.w) * windowWidth / width);
+	const int windowTop = (int)SDL_floor((originY + (double)top * s_presentViewport.h) * windowHeight / height);
+	const int windowRight = (int)SDL_ceil((originX + (double)right * s_presentViewport.w) * windowWidth / width);
+	const int windowBottom = (int)SDL_ceil((originY + (double)bottom * s_presentViewport.h) * windowHeight / height);
 
 	if (outX != NULL)
 	{

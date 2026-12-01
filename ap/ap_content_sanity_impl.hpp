@@ -3,7 +3,7 @@ static void sanity_checks(const J &p, State &out, const J &registry, std::map<in
     const J &s = p.at("sanity");
     const int exclusion_version = s.contains("exclusion_version") ? number(s["exclusion_version"], 2, 2) : 1;
     const bool context = s.contains("logic_difficulty");
-    const int rules_version = s.contains("rules_version") ? number(s["rules_version"], 1, 6) : 0;
+    const int rules_version = s.contains("rules_version") ? number(s["rules_version"], 1, 7) : 0;
     J shape = s;
     shape.erase("rules_version");
     shape.erase("exclusion_version");

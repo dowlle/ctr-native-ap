@@ -13,6 +13,14 @@
 #include <platform/native_input.h>
 #include "../../ap/ap_race_attempt_logic.h"
 #include "../../ap/ap_net.h"
+#if !defined(CTR_AP_AUTHORING)
+#include "../../ap/ap_save_room.h"
+static int s_settingsRoomRow = -1;
+static struct RectMenu *s_roomReturn;
+static int s_roomEditing;
+static int s_roomDraftOnly;
+static void SaveRoom_PickSolo(const char *id, const char *name, const char *seed);
+#endif
 #include "../../ap/ap_boxes.h"             // AP_Boxes_ColourRowState: the Item Box Colours row
 #include "../../ap/ap_box_colour_logic.h"  // AP_BOX_COLOUR_ROW_SEED_OFF
 #include "../../ap/ap_looks.h"            // Joe Look row (character looks, JL2)
@@ -332,6 +340,11 @@ static int Config_HubSectionLocked(int sec)
 
 void MM_ConfigOpen(struct RectMenu *parent)
 {
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+	s_settingsRoomRow = -1;
+	s_roomReturn = NULL;
+	s_roomDraftOnly = 0;
+#endif
 	s_configParent = parent;
 	s_configChild = NULL;
 #ifdef CTR_AP
@@ -1107,8 +1120,13 @@ static int TextEdit_Update(void)
 		}
 		else // Enter -> persist the edited value
 		{
+#if !defined(CTR_AP_AUTHORING)
+			if (!s_roomEditing)
+#endif
+			{
 			NativeRenderer_CaptureWindowGeometry();
 			NativeConfig_Save();
+			}
 		}
 		NativeText_End();
 		s_connEditing = 0;
@@ -1219,6 +1237,7 @@ static void TextEdit_DrawHint(int y, uint32_t *ot)
 #if !defined(CTR_AP_AUTHORING)
 #include "MM_Solo.c" // #89 Play Solo pages, opened from the Connection page
 #define CONN_SOLO_ROWS 1
+#include "MM_SaveRoomSettings.c"
 
 // Play Solo opened from the title screen's PLAY SOLO row (decision 30): the
 // options menu opens on the Connection page with Play Solo already open, and
@@ -1257,18 +1276,19 @@ static int MM_Solo_ConsumesBack(void) { return 0; }
 
 static void MM_ConfigProc_Connection(struct RectMenu *menu, uint32_t *ot, struct GamepadBuffer *pad)
 {
-	char buf[160];
-	const int sec = s_currentSection;
-	const int numStrings = s_sectionCount[sec]; // uri / slot / password
-	const int numRows = numStrings + 1 + CONN_SOLO_ROWS; // + Connect (+ Play Solo)
-	const char *helpKey = NULL;
-	const int canConnect = !Config_FromHub() && g_config.uri[0] && g_config.slot[0];
-
 	int soloClosed = 0;
 #if !defined(CTR_AP_AUTHORING)
 	// Play Solo owns the whole page while one of its pages is open.
 	{
 		const int solo = MM_Solo_Frame(ot, pad);
+		const int requestedRow = AP_SaveRoom_TakePlayRequest();
+		if (requestedRow >= 0)
+		{
+			s_soloFromTitle = 0;
+			s_roomReturn = NULL;
+			SelectProfile_OpenBound(requestedRow);
+			return;
+		}
 		if (solo == 1)
 			return;
 		soloClosed = (solo == 2);
@@ -1280,7 +1300,15 @@ static void MM_ConfigProc_Connection(struct RectMenu *menu, uint32_t *ot, struct
 			return;
 		}
 	}
-#endif
+	if (!Config_FromHub()) AP_LinkRegNoticeFrame();
+	SaveRoom_Frame(menu, ot, pad, soloClosed);
+#else
+	char buf[160];
+	const int sec = s_currentSection;
+	const int numStrings = s_sectionCount[sec];
+	const int numRows = numStrings + 1;
+	const char *helpKey = NULL;
+	const int canConnect = !Config_FromHub() && g_config.uri[0] && g_config.slot[0];
 
 	// The Room links row lives on Options > Archipelago; this page only keeps
 	// the one-time notice for when another program owns room links (#334).
@@ -1484,6 +1512,7 @@ static void MM_ConfigProc_Connection(struct RectMenu *menu, uint32_t *ot, struct
 	// left on the row to put it.
 	if (s_connEditing)
 		TextEdit_DrawHint(startY + (numStrings + (editWithRoomVersions ? 5 : 4)) * rowSpacing, ot);
+#endif
 }
 
 #if defined(CTR_CUSTOM_TRACKS) && !defined(CTR_AP_AUTHORING)
@@ -1662,6 +1691,21 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 		OtherFX_Play(2, 1);
 		if (s_currentSection >= 0)
 		{
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+			if (s_roomReturn)
+			{
+				if (s_roomDraftOnly)
+				{
+					SaveRoom_FinishDraft(NULL);
+					return;
+				}
+				sdata->ptrDesiredMenu = s_roomReturn;
+				s_roomReturn = NULL;
+				RECTMENU_ClearInput();
+				return;
+			}
+			s_settingsRoomRow = -1;
+#endif
 			if (inControls)
 				NativeControls_Save();
 			menu->rowSelected = s_currentSection;

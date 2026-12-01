@@ -39,13 +39,18 @@ static bool fill_enabled() {
     const char *value = std::getenv("CTR_TRACK_FILL");
     return value && std::strcmp(value, "1") == 0;
 }
-struct FillIndexEntry { const char *sha, *path, *fill_sha; unsigned int laps; };
-static const FillIndexEntry *bundled_fill(const char *lev_sha, unsigned int laps) {
+struct FillIndexEntry {
+    const char *sha, *path, *fill_sha;
+    unsigned int laps;
+    const char *vrm = nullptr;
+};
+static const FillIndexEntry *bundled_fill(const char *lev_sha, const char *vrm_sha, unsigned int laps) {
     static constexpr FillIndexEntry index[] = {
 #include "ap_track_fill_index.inc"
     };
     for (const auto &row : index)
-        if (laps == row.laps && std::strcmp(lev_sha, row.sha) == 0) return &row;
+        if (laps == row.laps && std::strcmp(lev_sha, row.sha) == 0 &&
+            (!row.vrm || (vrm_sha && std::strcmp(vrm_sha, row.vrm) == 0))) return &row;
     return nullptr;
 }
 struct State {
@@ -236,18 +241,52 @@ static void fill_position(const J &pos, int16_t (&xyz)[3]) {
         xyz[axis] = (int16_t)number(pos[axis], -32768, 32767);
 }
 
-static void fill_record(const J &fill, const J &lev, int laps, const int (&targets)[3],
-                        std::vector<ctr_content_fill_crate> &out, std::vector<ctr_content_fill_weapon> &weapons_out) {
-    fields(fill, {"schema", "lev_sha256", "generator", "donors", "families",
-                  "counts", "relic_targets", "fill_sha256"});
+// The apworld's TRACK_KEY: lowercase words joined by single hyphens, at most 64.
+static bool authored_fill_source(const std::string &value) {
+    if (value.empty() || value.size() > 64 || value.front() == '-' || value.back() == '-') return false;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const char c = value[i];
+        if (c == '-') {
+            if (value[i - 1] == '-') return false;
+        } else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void fill_record(const J &fill, const J &lev, const J &vrm, int laps, const int (&targets)[3],
+                        std::vector<ctr_content_fill_crate> &out, std::vector<ctr_content_fill_weapon> &weapons_out,
+                        ctr_content_package &package) {
+    const bool authored = fill.is_object() && fill.contains("donors") && fill.at("donors") == J::array();
+    const bool pinned_vrm = fill.contains("vrm_sha256");
+    J shape = fill;
+    if (authored)
+        need(shape.erase("source") == 1, "unsupported or incomplete record fields");
+    if (pinned_vrm) shape.erase("vrm_sha256");
+    fields(shape, {"schema", "lev_sha256", "generator", "donors", "families",
+                   "counts", "relic_targets", "fill_sha256"});
     number(fill.at("schema"), 1, 1);
     need(fill.at("lev_sha256") == lev, "track fill LEV hash differs from the package pin");
+    if (pinned_vrm) {
+        const auto &pin = fill.at("vrm_sha256");
+        need(pin.is_string() && lower_hex(pin.get<std::string>(), 64) && pin == vrm,
+             "track fill VRM hash differs from the package pin");
+    }
     const auto &generator = fill.at("generator");
     fields(generator, {"name", "version"});
     need(generator.at("name") == "ctr-track-fill", "unsupported track fill generator");
     number(generator.at("version"), 1, 1);
     const auto &donors = fill.at("donors");
-    need(donors.is_array() && !donors.empty() && donors.size() <= 2, "track fill donor count");
+    if (authored) {
+        const auto &source = fill.at("source");
+        fields(source, {"kind", "provenance"});
+        const auto &provenance = source.at("provenance");
+        need(source.at("kind") == "authored" && provenance.is_string() &&
+             authored_fill_source(provenance.get_ref<const std::string &>()), "invalid authored track fill source");
+    } else {
+        need(donors.is_array() && !donors.empty() && donors.size() <= 2, "track fill donor count");
+    }
     std::set<std::string> seen{lev.get<std::string>()};
     bool has_ruled_donor = false;
     for (const auto &donor : donors) {
@@ -271,11 +310,42 @@ static void fill_record(const J &fill, const J &lev, int laps, const int (&targe
     const auto &counts = fill.at("counts");
     fields(families, {"time_crates", "letters", "fruit_crates", "loose_fruit", "weapon_crates", "grid"});
     fields(counts, {"time_crates", "letters", "fruit_crates", "loose_fruit", "weapon_crates", "grid"});
-    need(families.at("letters") == J::object(), "track fill letters are unsupported");
-    number(counts.at("letters"), 0, 0);
-    for (const char *name : {"fruit_crates", "loose_fruit"}) {
-        need(families.at(name) == J::array(), "unsupported track fill crate or fruit family");
-        number(counts.at(name), 0, 0);
+    const auto &letters = families.at("letters");
+    need(letters.is_object(), "track fill letter set");
+    package.fill_letter_count = letters.empty() ? 0 : 3;
+    number(counts.at("letters"), package.fill_letter_count, package.fill_letter_count);
+    if (!letters.empty()) {
+        need(pinned_vrm, "filled letters require a pinned LEV and VRM pair");
+        fields(letters, {"C", "T", "R"});
+        const char *glyphs[] = {"C", "T", "R"};
+        std::set<std::array<int16_t, 3>> positions;
+        for (int i = 0; i < 3; ++i) {
+            const auto &letter = letters.at(glyphs[i]);
+            fields(letter, {"pos", "rot_y"});
+            auto &anchor = package.fill_letters[i];
+            int16_t pos[3];
+            fill_position(letter.at("pos"), pos);
+            std::copy(pos, pos + 3, anchor);
+            anchor[3] = (int16_t)number(letter.at("rot_y"), -32768, 32767);
+            need(positions.insert({anchor[0], anchor[1], anchor[2]}).second,
+                 "track fill letters repeat a position");
+        }
+    }
+    need(families.at("loose_fruit") == J::array(), "unsupported track fill loose fruit");
+    number(counts.at("loose_fruit"), 0, 0);
+    const auto &fruit = families.at("fruit_crates");
+    need(fruit.is_array() && fruit.size() <= AP_CONTENT_MAX_FILL_FRUIT, "track fill Wumpa crate count");
+    package.fill_fruit_count = (int)fruit.size();
+    number(counts.at("fruit_crates"), package.fill_fruit_count, package.fill_fruit_count);
+    std::set<std::array<int16_t, 3>> fruit_positions;
+    for (int i = 0; i < package.fill_fruit_count; ++i) {
+        const auto &crate = fruit.at(i);
+        auto &item = package.fill_fruit[i];
+        fields(crate, {"pos", "rot"});
+        fill_position(crate.at("pos"), item.pos);
+        fill_position(crate.at("rot"), item.rot);
+        need(fruit_positions.insert({item.pos[0], item.pos[1], item.pos[2]}).second,
+             "track fill Wumpa crates repeat a position");
     }
     const auto &grid = families.at("grid");
     need(grid.is_null() || (grid.is_array() && grid.size() == 8), "track fill grid shape");
@@ -306,21 +376,31 @@ static void fill_record(const J &fill, const J &lev, int laps, const int (&targe
         need((source == "donor_ruling" || source == "start_ground" || source == "default_usf") &&
              (source != "start_ground" || item.rank == 0) && (source != "default_usf" || item.rank == 2),
              "invalid track fill weapon crate rank");
+        need(!authored || source != "donor_ruling",
+             "an authored track fill requires weapon crates ranked on the target alone");
         need(weapon_positions.insert({item.pos[0], item.pos[1], item.pos[2]}).second,
              "track fill weapon crates repeat a position");
         weapons_out.push_back(item);
     }
     const auto &crates = families.at("time_crates");
-    need(crates.is_array() && crates.size() <= AP_CONTENT_MAX_FILL_CRATES && (!crates.empty() || !weapons.empty()),
+    need(crates.is_array() && crates.size() <= AP_CONTENT_MAX_FILL_CRATES &&
+         (!crates.empty() || !weapons.empty() || !letters.empty() || !fruit.empty()),
          "track fill time crate count");
-    need(!has_ruled_donor || (donors.size() == 1 && crates.empty() && grid.is_null()),
+    need(!has_ruled_donor || (donors.size() == 1 && crates.empty() && letters.empty() && fruit.empty() && grid.is_null()),
          "a ruled weak donor requires a weapon-only fill");
+    need(!authored || (crates.empty() && letters.empty() && grid.is_null()),
+         "an authored track fill requires weapon crates ranked on the target alone or Wumpa crate placements");
     const int count = (int)crates.size();
     number(counts.at("time_crates"), count, count);
     out.reserve(count);
     for (const auto &crate : crates) {
-        fields(crate, {"pos", "type"});
         ctr_content_fill_crate item{};
+        if (crate.contains("rot")) {
+            fields(crate, {"pos", "type", "rot"});
+            fill_position(crate.at("rot"), item.rot);
+        } else {
+            fields(crate, {"pos", "type"});
+        }
         fill_position(crate.at("pos"), item.pos);
         item.type = (uint8_t)number(crate.at("type"), 1, 3);
         out.push_back(item);
@@ -470,13 +550,19 @@ static void package_record(const J &pkg, ctr_content_package &target,
     pin_pair(pkg["files"], hashes, target.lev_bytes, target.vrm_bytes, "package must pin exactly the LEV then the VRM");
     const J &files = pkg["files"];
     if (has_fill) {
-        fill_record(pkg.at("fill"), files[0].at("sha256"), target.laps, target.relic_targets, crates, weapons);
+        fill_record(pkg.at("fill"), files[0].at("sha256"), files[1].at("sha256"),
+                    target.laps, target.relic_targets, crates, weapons, target);
         need(crates.empty() || (relic && (target.capabilities & AP_CONTENT_CAP_TIME_TRIAL) && !relic_files),
              "track fill requires Relic Race on the main LEV and VRM pair");
         // The package keeps the measured count; weapon crates fill only a
         // LEV measured without any (WF1).
         need(weapons.empty() || (target.weapon_crates == 0 && !relic_files),
              "weapon crates fill only a LEV measured without weapon crates");
+        need(!target.fill_letter_count || (!relic_files && (target.capabilities & AP_CONTENT_CAP_ARCADE) &&
+                                          !(target.capabilities & AP_CONTENT_CAP_CTR_TOKENS)),
+             "letters fill only an arcade LEV without CTR letters");
+        need(!target.fill_fruit_count || (target.fruit_crates == 0 && !relic_files),
+             "Wumpa crates fill only a LEV measured without Wumpa crates");
         target.fill_crate_count = (int)crates.size();
         target.fill_crates = crates.data();
         target.fill_weapon_count = (int)weapons.size();
@@ -2081,8 +2167,9 @@ static void validate(const J &p, State &out) {
             if (placed) {
                 const char *key = canonical_track_key(record.content_id);
                 need(named && (mode_bits & (1u << AP_CONTENT_MODE_CTR)) && (caps & AP_CONTENT_CAP_ARCADE) &&
-                     (!dest.letter_glyphs[0] || track.at("letters") == "CNK") &&
-                     AP_PlacedLetters_Find(key, record.lev_sha256, record.vrm_sha256),
+                     (record.fill_letter_count ? !dest.letter_glyphs[0] :
+                      ((!dest.letter_glyphs[0] || track.at("letters") == "CNK") &&
+                       AP_PlacedLetters_Find(key, record.lev_sha256, record.vrm_sha256))),
                      "invalid placed letter revision");
                 dest.placed_letters = 1;
             }
@@ -3930,14 +4017,15 @@ extern "C" int ap_content_plan_present(void) {
     return content_plan::state.parsed && (ctr_cfg.schema_version == 18 || ctr_cfg.schema_version == 19)
         && !ctr_cfg.seed_rejected;
 }
-extern "C" int ap_content_track_fill_available(const char *lev_sha, unsigned int laps) {
-    return lev_sha && content_plan::fill_enabled() && content_plan::bundled_fill(lev_sha, laps);
+extern "C" int ap_content_track_fill_available(const char *lev_sha, const char *vrm_sha, unsigned int laps) {
+    return lev_sha && content_plan::fill_enabled() && content_plan::bundled_fill(lev_sha, vrm_sha, laps);
 }
-extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, unsigned int laps,
+extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, const char *vrm_sha,
+                                            unsigned int laps,
                                             ctr_content_fill_crate *crates, int *targets) {
     using namespace content_plan;
     if (!assets || !lev_sha || !crates || !targets || !fill_enabled()) return 0;
-    const auto *entry = bundled_fill(lev_sha, laps);
+    const auto *entry = bundled_fill(lev_sha, vrm_sha, laps);
     if (!entry) return 0;
     try {
         std::ifstream input(std::string(assets) + "/track_fill/" + entry->path, std::ios::binary | std::ios::ate);
@@ -3955,7 +4043,8 @@ extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev
         need(ticks[0] > ticks[1] && ticks[1] > ticks[2], "invalid bundled track fill targets");
         std::vector<ctr_content_fill_crate> parsed;
         std::vector<ctr_content_fill_weapon> weapons; // seeds only, not offline
-        fill_record(fill, lev_sha, entry->laps, ticks, parsed, weapons);
+        ctr_content_package package{};
+        fill_record(fill, lev_sha, vrm_sha ? J(vrm_sha) : J(), entry->laps, ticks, parsed, weapons, package);
         std::copy(parsed.begin(), parsed.end(), crates);
         std::copy(ticks, ticks + 3, targets);
         return (int)parsed.size();
@@ -4005,9 +4094,17 @@ extern "C" int ap_content_plan_sanity_pad(int physical, int family, int64_t *out
 extern "C" const ctr_content_package *ap_content_plan_package(int index) {
     return ap_content_plan_active() && index >= 0 && index < content_plan::state.package_count ? &content_plan::state.packages[index] : nullptr;
 }
-extern "C" const char *ap_content_plan_package_json(int index) {
-    return ap_content_plan_active() && index >= 0 && index < content_plan::state.package_count
-               ? content_plan::state.package_json[index].c_str() : "";
+extern "C" const char *ap_content_plan_package_json(int index, int baked_wumpa) {
+    using namespace content_plan;
+    const auto *package = ap_content_plan_package(index);
+    if (!package) return "";
+    auto &saved = state.package_json[index];
+    if (package->fill_fruit_count >= 2) {
+        auto descriptor = J::parse(saved);
+        descriptor["capabilities"]["wumpa"] = baked_wumpa != 0;
+        saved = descriptor.dump();
+    }
+    return saved.c_str();
 }
 extern "C" const ctr_content_checks *ap_content_plan_checks(void) {
     static const ctr_content_checks none{};
