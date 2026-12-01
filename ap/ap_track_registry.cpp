@@ -657,6 +657,22 @@ extern "C" int ap_track_registry_lookup(const char *lev_sha256, uint32_t lev_byt
 	                    : conflict ? AP_TRACK_REGISTRY_PIN_CONFLICT : AP_TRACK_REGISTRY_NOT_LISTED;
 }
 
+std::vector<ApTrackRegistrySourcePins> ap_track_registry_source_pins()
+{
+	std::shared_ptr<const Index> index;
+	{
+		RegistryState &s = registry_state();
+		std::lock_guard<std::mutex> lock(s.mutex);
+		index = s.index;
+	}
+	std::vector<ApTrackRegistrySourcePins> out;
+	if (index)
+		for (const auto &row : index->rows)
+			out.push_back({row.lev, row.vrm, row.lev_size, row.vrm_size,
+			               row.track_id && row.lev_download && row.vrm_download});
+	return out;
+}
+
 extern "C" int ap_track_registry_key_for_saphi(int saphi_track_id, char *key, int key_bytes)
 {
 	std::shared_ptr<const Index> index;

@@ -15,6 +15,8 @@
 #include <platform/native_custom_package.h>
 #include <platform/native_custom_track_library.h>
 #include <platform/native_track_credit.h>
+#include <platform/native_track_sources.h>
+#include "ap_cortex_track.h"
 #include "ap_track_registry.h"
 #include "ap_content_registry.hpp"
 #endif
@@ -411,8 +413,7 @@ void ClearOptionOverrides()
 	}
 }
 
-bool AddJobFile(const std::string &data, const char *prefix, const char *option, std::string &ownedPath,
-                std::vector<std::string> &args)
+bool WriteJobSidecar(const std::string &data, const char *prefix, std::string &ownedPath)
 {
 	if (SoloRootIsLink()) return false;
 	static unsigned serial = 0;
@@ -423,13 +424,20 @@ bool AddJobFile(const std::string &data, const char *prefix, const char *option,
 		if (!wrote) continue; // never replace someone else's file
 		ownedPath = path;
 		if (wrote != 1) { ClearOptionOverrides(); return false; }
-		args.push_back(option); args.push_back(path);
 		return true;
 	}
 	return false;
 }
 
-// The folder the client loads custom tracks from (assets/tracks/<key>/original).
+bool AddJobFile(const std::string &data, const char *prefix, const char *option, std::string &ownedPath,
+                std::vector<std::string> &args)
+{
+	if (!WriteJobSidecar(data, prefix, ownedPath)) return false;
+	args.push_back(option);
+	args.push_back(ownedPath);
+	return true;
+}
+
 bool AddOptionOverrides(const std::vector<std::string> &sets, std::vector<std::string> &args)
 {
 	const std::string data = nlohmann::json(sets).dump();
@@ -439,6 +447,7 @@ bool AddOptionOverrides(const std::vector<std::string> &sets, std::vector<std::s
 	return true;
 }
 
+// The folder the client loads custom tracks from (assets/tracks/<key>/original).
 std::string AssetsDir()
 {
 	const char *assets = NativeAssets_GetAssetDir();
@@ -802,7 +811,7 @@ void ParseList(const nlohmann::json &r)
 bool TrackPublicationBusy();
 bool StorePublicationBusy();
 bool TickTrackPublication();
-bool StartTrackPublication(const std::vector<std::string> &args);
+bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind = JOB_TRACKS);
 void CancelTrackPublication();
 void FinishTrackPublication();
 
@@ -1166,21 +1175,6 @@ extern "C" int AP_Solo_TracksStart(const char *yamlPath)
 	return StartTrackPublication(args) ? 1 : 0;
 }
 
-extern "C" int AP_Solo_SaveRoomYamlStart(const char *slotName)
-{
-	if (TrackPublicationBusy() || StorePublicationBusy())
-		return 0;
-	std::vector<std::string> args = {"save-room-yaml", "--assets", AssetsDir(), std::string("--name=") + slotName};
-	std::vector<std::pair<std::string, int>> picks;
-	for (const APSoloTrackInfo &track : g_tracks)
-		if (!track.needsLaps)
-			picks.emplace_back(track.id, track.pick);
-	for (const auto &arg : AP_SoloTrackArgs(picks))
-		if (arg != "--tracks-page")
-			args.push_back(arg);
-	return JobStart(JOB_SAVE_ROOM_YAML, args, kQuickLimitMs) ? 1 : 0;
-}
-
 extern "C" const char *AP_Solo_JobResultYaml(void)
 {
 	static std::string path;
@@ -1188,7 +1182,7 @@ extern "C" const char *AP_Solo_JobResultYaml(void)
 	return path.c_str();
 }
 
-static int GenerateSeed(std::vector<std::string> args, int useOptions, bool shareTracks)
+static int StartSetupJob(JobKind kind, std::vector<std::string> args, int useOptions, bool shareTracks)
 {
 	if (useOptions)
 	{
@@ -1209,30 +1203,71 @@ static int GenerateSeed(std::vector<std::string> args, int useOptions, bool shar
 			picks.emplace_back(t.id, t.pick);
 			tracksChanged = tracksChanged || t.pick != g_trackStarts[t.id];
 		}
-	if (tracksChanged || shareTracks)
+	// Export includes known Relic pins even when the imported picks are unchanged.
+	if (tracksChanged || shareTracks || kind == JOB_SAVE_ROOM_YAML)
 		for (const std::string &arg : AP_SoloTrackArgs(picks))
-			args.push_back(arg);
-	const bool started = JobStart(JOB_GENERATE, args, kGenerateLimitMs);
+			if (tracksChanged || shareTracks || arg != "--tracks-page")
+				args.push_back(arg);
+	const bool started = JobStart(kind, args, kind == JOB_GENERATE ? kGenerateLimitMs : kQuickLimitMs);
 	if (!started) ClearOptionOverrides();
 	return started ? 1 : 0;
 }
 
-extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+static int StartSoloSetupJob(JobKind kind, const char *command, const char *yamlPath, const char *slotName,
+                             const char *presetId, int useOptions)
 {
-	if (!yamlPath || !*yamlPath || g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || StorePublicationBusy())
+	if (!yamlPath || !*yamlPath || g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() ||
+	    StorePublicationBusy())
 		return 0;
-	std::vector<std::string> args = {"generate", "--yaml", yamlPath, "--assets", AssetsDir()};
-	if (slotName && *slotName) { args.push_back("--name"); args.push_back(slotName); }
+	std::vector<std::string> args = {command, "--yaml", yamlPath, "--assets", AssetsDir()};
+	if (slotName && *slotName)
+	{
+		if (kind == JOB_SAVE_ROOM_YAML)
+			args.push_back(std::string("--name=") + slotName);
+		else
+		{
+			args.push_back("--name");
+			args.push_back(slotName);
+		}
+	}
 	if (presetId && *presetId)
 	{
 		args.push_back("--preset");
 		args.push_back(presetId);
+		// A YAML this client builds from a preset says which versions made it.
 		args.push_back("--stamp-requires");
 	}
-	return GenerateSeed(std::move(args), useOptions, false);
+	return StartSetupJob(kind, std::move(args), useOptions, false);
 }
 
-extern "C" int AP_Solo_GeneratePlayers(const char *const *yamls, const char *const *names, int count, int useOptions)
+extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+{
+	return StartSoloSetupJob(JOB_GENERATE, "generate", yamlPath, slotName, presetId, useOptions);
+}
+
+extern "C" int AP_Solo_SaveRoomYamlStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)
+{
+	return StartSoloSetupJob(JOB_SAVE_ROOM_YAML, "export-room-yaml", yamlPath, slotName, presetId, useOptions);
+}
+
+extern "C" int AP_Solo_ExportReadyYamlStart(void)
+{
+#ifdef CTR_CUSTOM_PACKAGES
+	const auto targets = nlohmann::json(AP_CORTEX_RELIC_TARGETS.time);
+	return StartTrackPublication({"export-ready-yaml", targets.dump(), "--assets", AssetsDir()},
+	                             JOB_SAVE_ROOM_YAML) ? 1 : 0;
+#else
+	return 0;
+#endif
+}
+
+extern "C" void AP_Solo_ExportReadyYamlResult(char *out, size_t size)
+{
+	std::snprintf(out, size, "Exported %d tracks, %d omitted. Saved to: %s",
+	              g_job.result.value("exported", 0), g_job.result.value("omitted", 0), AP_Solo_JobResultYaml());
+}
+
+extern "C" int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions)
 {
 	if (g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || StorePublicationBusy()) return 0;
 	if (!yamls || !names || count < 2 || count > AP_SOLO_MAX_PLAYERS) return 0;
@@ -1250,13 +1285,13 @@ extern "C" int AP_Solo_GeneratePlayers(const char *const *yamls, const char *con
 		if (ec) { JobFail("yaml", "Could not open the selected YAML.", ""); return 1; }
 		players.push_back({{"name", names[i]}, {"yaml", path.u8string()}});
 	}
-	std::vector<std::string> args = {"generate", "--assets", AssetsDir()};
+	std::vector<std::string> args = {saveYaml ? "export-room-yaml" : "generate", "--assets", AssetsDir()};
 	if (!AddJobFile(players.dump(), "players", "--players-file", g_playersFile, args))
 	{
 		JobFail("player", "Could not save the player settings. Check free space and folder permissions.", "");
 		return 1;
 	}
-	return GenerateSeed(std::move(args), useOptions, true);
+	return StartSetupJob(saveYaml ? JOB_SAVE_ROOM_YAML : JOB_GENERATE, std::move(args), useOptions, true);
 }
 extern "C" const char *AP_Solo_JobPhase(void) { return g_job.phase.c_str(); }
 extern "C" int AP_Solo_JobState(void) { return g_job.state; }
@@ -2176,6 +2211,7 @@ struct StorePublication
 	std::vector<Descriptor> descriptors;
 	std::vector<Descriptor> hidden; // kind 3: Relic pairs of known race pairs (MR2), never listed
 	std::vector<APSoloModePair> modePairs; // registry mode_pairs, then the built-in table
+	std::string exportSources; // present only for a Library YAML export
 	std::map<std::string, std::set<std::string>> versionByPins; // lev|bytes|vrm|bytes -> verified versions
 	std::set<std::string> live; // StoreSignature of every verified package
 	mutable std::set<std::string> listed; // pins whose descriptor was written
@@ -2805,13 +2841,34 @@ bool TrackPublicationBusy()
 #endif
 }
 
-bool StartTrackPublication(const std::vector<std::string> &args)
+#ifdef CTR_CUSTOM_PACKAGES
+std::string ExportSources()
+{
+	auto registry = nlohmann::json::object();
+	for (const auto &source : ap_track_registry_source_pins())
+		registry[source.lev + ":" + source.vrm].push_back({source.lev_bytes, source.vrm_bytes, source.downloadable});
+	auto fallback = nlohmann::json::array();
+	auto patches = nlohmann::json::object();
+	for (const auto &source : g_trackSources)
+	{
+		const auto pair = std::string(source.lev) + ":" + source.vrm;
+		if (source.kind == TRACK_SOURCE_SAPHI && source.saphiTrack > 0 && source.levDownload > 0 && source.vrmDownload > 0)
+			fallback.push_back(pair);
+		else if (source.kind == TRACK_SOURCE_PATCH && source.page[0] && source.slot >= 0 && !patches.contains(pair))
+			patches[pair] = {{"kind", "xdelta"}, {"patch_sha256", source.patchSha256},
+			                 {"bigfile_index", source.slot}, {"source_url", source.page}, {"patch_name", source.patchFile}};
+	}
+	return nlohmann::json({{"registry", registry}, {"fallback", fallback}, {"patches", patches}}).dump();
+}
+#endif
+
+bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind)
 {
 #ifdef CTR_CUSTOM_PACKAGES
 	if (g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || !AP_Solo_RuntimePresent())
 		return false;
 	g_job.child.release();
-	g_job.kind = JOB_TRACKS;
+	g_job.kind = kind;
 	g_job.state = AP_SOLO_JOB_RUNNING;
 	g_job.phase = "Verifying installed tracks";
 	g_job.errorText.clear(); g_job.errorOption.clear(); g_job.resultRoom.clear();
@@ -2827,14 +2884,17 @@ bool StartTrackPublication(const std::vector<std::string> &args)
 	const std::string assets = AssetsDir();
 	try
 	{
-		g_trackPublication = std::async(std::launch::async, [assets] {
-			return CollectInstalledStore(assets, "", &g_trackPublicationCancel);
+		g_trackPublication = std::async(std::launch::async, [assets, kind] {
+			auto result = CollectInstalledStore(assets, "", &g_trackPublicationCancel);
+			if (kind == JOB_SAVE_ROOM_YAML && !result.failed && !g_trackPublicationCancel.load())
+				result.exportSources = ExportSources();
+			return result;
 		});
 	}
 	catch (const std::exception &e) { JobFail("publish", e.what(), ""); }
 	return true;
 #else
-	return JobStart(JOB_TRACKS, args, kQuickLimitMs);
+	return JobStart(kind, args, kQuickLimitMs);
 #endif
 }
 
@@ -2886,6 +2946,7 @@ bool TickTrackPublication()
 			return true;
 		}
 		g_trackPublishing = false;
+		auto sources = std::move(g_trackPublicationResult.exportSources);
 		g_trackPublicationResult = StorePublication();
 		g_storePublicationOwed = false; // every installed package was published
 		if (!g_trackPublicationFailure.empty())
@@ -2893,11 +2954,20 @@ bool TickTrackPublication()
 			JobFail("publish", g_trackPublicationFailure, "");
 			return true;
 		}
+		if (g_job.kind == JOB_SAVE_ROOM_YAML)
+		{
+			if (!WriteJobSidecar(sources, "export-sources", g_optionOverridesFile))
+			{
+				JobFail("export", "Could not save the track source list. Check free space and folder permissions.", "");
+				return true;
+			}
+			g_trackPublicationArgs.insert(g_trackPublicationArgs.begin() + 2, g_optionOverridesFile);
+		}
 		g_job.state = AP_SOLO_JOB_IDLE;
-		if (!JobStart(JOB_TRACKS, g_trackPublicationArgs, kQuickLimitMs))
+		if (!JobStart(g_job.kind, g_trackPublicationArgs, kQuickLimitMs))
 		{
 			// The menu is already busy on this job; an idle state would read as success.
-			g_job.kind = JOB_TRACKS;
+			ClearOptionOverrides();
 			JobFail("start", "the runtime is missing", "");
 		}
 		return true;
@@ -3513,6 +3583,24 @@ extern "C" void AP_Solo_Shutdown(void)
 std::vector<APSoloModePair> AP_SoloKnownModePairs()
 {
 	std::vector<APSoloModePair> out;
+	// Cortex Vortex also ships as two loose bundled files. The official Relic
+	// package is never independently selectable even if it is also installed.
+	APSoloModePair cortex;
+	cortex.trackKey = "cortex-vortex";
+	cortex.raceRevision = "1.1.5";
+	cortex.raceLev = CTR_CFG_CORTEX_LEV_SHA256;
+	cortex.raceVrm = CTR_CFG_CORTEX_VRM_SHA256;
+	cortex.raceLevBytes = 2484904;
+	cortex.raceVrmBytes = 458808;
+	cortex.relicRevision = "1.1.6";
+	cortex.relicLev = CTR_CFG_CORTEX_RELIC_LEV_SHA256;
+	cortex.relicVrm = CTR_CFG_CORTEX_RELIC_VRM_SHA256;
+	cortex.relicLevBytes = 2490444;
+	cortex.relicVrmBytes = 458808;
+	for (int tier = 0; tier < 3; tier++)
+		cortex.targets[tier] = AP_CORTEX_RELIC_TARGETS.time[tier];
+	cortex.source = "built-in";
+	out.push_back(std::move(cortex));
 	for (const ApTrackModePairPins &r : ap_track_mode_pairs())
 	{
 		APSoloModePair p;

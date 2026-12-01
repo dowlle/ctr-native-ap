@@ -188,6 +188,16 @@ int ap_net_slot_name(char *buf, int n) { snprintf(buf, (size_t)n, "AppieCTR"); r
 
 /* ---- release-profile package files ---- */
 static int relicSet, relicTicks[3], relicSaves, relicClears, yamlSaves, storeYamlCopies, storeYamlSaves;
+static int readyYamlState, readyYamlStarts;
+int AP_Solo_ExportReadyYamlStart(void) { readyYamlStarts++; readyYamlState = AP_SOLO_JOB_RUNNING; return 1; }
+void AP_Solo_ExportReadyYamlResult(char *out, size_t size)
+{
+    snprintf(out, size, "Exported 21 tracks, 2 omitted. Saved to: solo/exports/ready-tracks-17ac.yaml");
+}
+int AP_Solo_JobState(void) { return readyYamlState; }
+const char *AP_Solo_JobErrorText(void) { return "Could not save the YAML."; }
+void AP_Solo_JobClear(void) { readyYamlState = AP_SOLO_JOB_IDLE; }
+void AP_Solo_JobCancel(void) { AP_Solo_JobClear(); }
 int AP_Solo_ExportTrackYaml(const struct CustomTrackLibraryEntry *entry, int save, char *out, size_t size)
 {
     CHECK(entry && entry->installed);
@@ -559,6 +569,17 @@ int main(void)
     s_contentStoreWanted = 0;
     frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL); CHECK(s_contentStoreWanted == 1 && refreshStarts == 2);
     s_contentStoreWanted = 0; s_ctMessage[0] = 0;
+    frame(BTN_DOWN, "library-bulk-export"); CHECK(s_ctControlSel[0] == 4 && has("Export Ready YAML"));
+    frame(BTN_CROSS | BTN_SQUARE, NULL);
+    CHECK(readyYamlStarts == 1 && s_ctExporting && s_ctFocus == CT_FOCUS_CONTROLS);
+    revisit();
+    frame(BTN_R1, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctExporting);
+    readyYamlState = AP_SOLO_JOB_DONE;
+    frame(0, NULL); CHECK(!s_ctExporting && s_ctSub == CT_SUB_INFO);
+    revisit();
+    frame(0, "library-bulk-export-saved"); CHECK(has("Exported 21 tracks") && has("ready-tracks-17ac.yaml"));
+    frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_CONTROLS);
+    frame(BTN_UP, NULL);
     /* Search: the keyboard opens; cancel restores the old query. */
     frame(BTN_UP, NULL); frame(BTN_UP, NULL); CHECK(s_ctControlSel[0] == 1);
     strcpy(s_saphiQuery, "coco");

@@ -146,8 +146,10 @@ int AP_Solo_ImportYamlStart(const char *path);
 /* Installed custom tracks from the shared package store or a legacy room
    folder. Picks survive a new list for the tracks still listed. */
 int AP_Solo_TracksStart(const char *yamlPath);
-int AP_Solo_SaveRoomYamlStart(const char *slotName);
+int AP_Solo_SaveRoomYamlStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions);
 const char *AP_Solo_JobResultYaml(void);
+int AP_Solo_ExportReadyYamlStart(void);
+void AP_Solo_ExportReadyYamlResult(char *out, size_t size);
 struct CustomTrackLibraryEntry;
 int AP_Solo_ExportTrackYaml(const struct CustomTrackLibraryEntry *entry, int save,
                            char *out, size_t size);
@@ -156,7 +158,7 @@ int AP_Solo_ExportTrackYaml(const struct CustomTrackLibraryEntry *entry, int sav
    The picked custom tracks are passed
    for both; a YAML keeps its own settings and gets the tracks added. */
 int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions);
-int AP_Solo_GeneratePlayers(const char *const *yamls, const char *const *names, int count, int useOptions);
+int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions);
 int AP_Solo_RecipientSave(int playerId); /* zero-based, -1 for an unbound or hosted player */
 int AP_Solo_JobState(void);
 const char *AP_Solo_JobPhase(void);

@@ -30,7 +30,8 @@ fixture = r'''
 #include "ap/ap_solo.h"
 #include "ap/ap_solo_logic.hpp"
 #define CTR_CUSTOM_PACKAGES
-enum JobKind { JOB_NONE, JOB_TRACKS };
+enum JobKind { JOB_NONE, JOB_TRACKS, JOB_SAVE_ROOM_YAML };
+bool StartTrackPublication(const std::vector<std::string>& args, JobKind kind = JOB_TRACKS);
 static const uint64_t kQuickLimitMs = 60000;
 struct Child { void release() {} void kill() {} };
 static struct {
@@ -41,6 +42,13 @@ static struct {
 static bool runtime = true, link = false;
 namespace fs = std::filesystem;
 static std::string g_optionOverridesFile, g_playersFile;
+static std::string ExportSources() { return "validated sources"; }
+static bool WriteJobSidecar(const std::string &contents, const char *stem, std::string &path) {
+    assert(std::string(stem) == "export-sources" && contents == "validated sources");
+    path = "export-sources.json";
+    std::ofstream(path) << contents;
+    return true;
+}
 extern "C" int AP_Solo_RuntimePresent(void) { return runtime; }
 static bool SoloRootIsLink() { return link; }
 static std::string AssetsDir() { return "test-assets"; }
@@ -53,7 +61,7 @@ static int spawned, applied;
 static std::vector<std::string> childArgs;
 static bool JobStart(JobKind kind, const std::vector<std::string>& args, uint64_t limit) {
     assert(!TrackPublicationBusy() && g_job.state == AP_SOLO_JOB_IDLE);
-    assert(kind == JOB_TRACKS && limit == kQuickLimitMs);
+    assert(kind == g_job.kind && limit == kQuickLimitMs);
     childArgs = args; spawned++; g_job.state = AP_SOLO_JOB_RUNNING;
     return true;
 }
@@ -88,7 +96,7 @@ static bool ApplyStoreDescriptor(const StorePublication::Descriptor& d, const St
 '''
 for signature in ("void ClearOptionOverrides()", "bool StorePublicationBusy()", "void StartStoreWorker()",
                   "void SupersedeStorePublication(bool owe = false)", "void TickStorePublication()",
-                  "bool TrackPublicationBusy()", "bool StartTrackPublication(const std::vector<std::string> &args)",
+                  "bool TrackPublicationBusy()", "bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind)",
                   "bool TickTrackPublication()", "void CancelTrackPublication()", "void FinishTrackPublication()",
                   'extern "C" int AP_Solo_TracksStart(const char *yamlPath)',
                   'extern "C" void AP_Solo_JobCancel(void)',
@@ -153,6 +161,13 @@ int main() {
     releaseWorker = true; retire();
     assert(applied == 118 && spawned == 1);
     assert(childArgs == std::vector<std::string>({"tracks", "--assets", "test-assets", "--yaml", "chosen.yaml"}));
+
+    reset();
+    assert(StartTrackPublication({"export-ready-yaml", "[3,2,1]", "--assets", "test-assets"}, JOB_SAVE_ROOM_YAML));
+    enter(); releaseWorker = true; retire();
+    assert(childArgs == std::vector<std::string>({"export-ready-yaml", "[3,2,1]", "export-sources.json", "--assets", "test-assets"}));
+    AP_Solo_JobCancel();
+    assert(g_optionOverridesFile.empty() && !fs::exists("export-sources.json"));
 
     reset(); assert(AP_Solo_TracksStart(nullptr)); enter(); releaseWorker = true;
     while (applied < 2) { TickTrackPublication(); std::this_thread::yield(); }
