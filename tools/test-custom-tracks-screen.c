@@ -104,6 +104,8 @@ int Platform_SetClipboardText(const char *text) { (void)text; clipboardSets++; r
 #define CAT_ROWS 12
 static struct CustomSaphiRevision cat[CAT_ROWS];
 static int catCount, refreshResult = -1, refreshStarts, installResult = -1, installStarts;
+static const struct CustomSaphiRevision *testCompanion;
+static const char *repairedRacePin;
 int CustomSaphi_StartRefresh(const char *assets) { (void)assets; refreshStarts++; return 1; }
 int CustomSaphi_PollRefresh(struct CustomSaphiCatalogue **out, char *error, size_t n)
 { if (refreshResult == 1) *out = (void *)2; if (refreshResult == -2) snprintf(error, n, "Offline"); return refreshResult; }
@@ -111,9 +113,9 @@ void CustomSaphi_Free(struct CustomSaphiCatalogue **p) { *p = NULL; }
 size_t CustomSaphi_Count(const struct CustomSaphiCatalogue *p) { return p ? (size_t)catCount : 0; }
 const struct CustomSaphiRevision *CustomSaphi_Row(const struct CustomSaphiCatalogue *p, size_t i) { (void)p; return &cat[i]; }
 const struct CustomSaphiRevision *CustomSaphi_FindRelicCompanion(const struct CustomSaphiCatalogue *c,
-    const struct CustomSaphiRevision *r) { (void)c; (void)r; return NULL; }
+    const struct CustomSaphiRevision *r) { (void)c; (void)r; return testCompanion; }
 int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r, const struct CustomSaphiRevision *companion,
-    const char *a, const char *pin) { (void)r; (void)companion; (void)a; (void)pin; installStarts++; return 1; }
+    const char *a, const char *pin) { (void)r; (void)companion; (void)a; repairedRacePin = pin; installStarts++; return 1; }
 int CustomSaphi_StartMusicRepair(const struct CustomSaphiCatalogue *c, const char *a) { (void)c; (void)a; return 1; }
 int CustomSaphi_PollMusicRepair(int *repaired) { (void)repaired; return -1; }
 int CustomSaphi_PollInstall(char pin[65], char *e, size_t n)
@@ -396,6 +398,7 @@ static void entry(int i, const char *title, const char *version, int trackID, in
     snprintf(lib[i].local.uuid, sizeof lib[i].local.uuid, "uuid-%d", trackID ? trackID : 900 + i);
     lib[i].installed = 1; lib[i].local.trackID = trackID; lib[i].local.arcade = arcade; lib[i].local.timeTrial = 1;
     lib[i].local.laps = 3;
+    lib[i].local.hasRaceSettings = 1;
     lib[i].local.permissionTrackID = trackID;
     lib[i].local.xdelta = xdelta; lib[i].local.levID = trackID * 10; lib[i].local.vrmID = trackID * 10 + 1;
     if (!arcade) snprintf(lib[i].local.arcadeReason, sizeof lib[i].local.arcadeReason, "Grid: 3 of 8");
@@ -1142,6 +1145,7 @@ int main(void)
         source.sourceLaps = 3;
         source.relicTicks[0] = 62400; source.relicTicks[1] = 48000; source.relicTicks[2] = 36480;
         entry.installed = 1; entry.local.arcade = 1; entry.local.timeTrial = 1; entry.local.laps = 3;
+        entry.local.hasRaceSettings = 1;
         strcpy(entry.local.relicReason, "No verified Relic targets");
         view.installed = &entry;
         CHECK(MM_CustomSourceNeedsRelicUpdate(&source, &entry));
@@ -1190,6 +1194,29 @@ int main(void)
         CHECK(!MM_CustomSourceNeedsRelicUpdate(&authored, &lib[1]));
         CHECK(MM_CustomInstalledMetadataPreferred(&lib[1], &lib[0]));
         CHECK(!MM_CustomInstalledMetadataPreferred(&lib[0], &lib[1]));
+        lib[0].local.reviewedRaceData = 0;
+        lib[0].local.hasRaceSettings = 0;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&authored, &lib[0]));
+        authored.sourceLaps = 3;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&authored, &lib[0]));
+
+        entry(0, "Country Speedway", "1.3.0", 24, 1, 0);
+        catrow(0, "Country Speedway", "1.3.0", 24);
+        catrow(1, "Country Speedway", "1.3.1", 24);
+        cat[0].current = 1;
+        cat[0].sourceLaps = 3;
+        cat[0].sca.id = 800;
+        cat[1].lev.id = 906;
+        cat[1].vrm.id = 907;
+        memset(lib[0].manifestSha256, 'a', 64);
+        s_contentLibrary.count = 1;
+        testCompanion = &cat[1];
+        libraryBusy = seedBusy = s_saphiDownloading = 0;
+        int older = 0;
+        CHECK(!MM_CustomSourceInstalled(&cat[0], &older) && older);
+        CT_StartSaphiInstall(&cat[0], NULL);
+        CHECK(s_saphiDownloading && repairedRacePin == lib[0].manifestSha256);
+        testCompanion = NULL;
     }
     CHECK(scrollBars > 0);
     printf("custom tracks screen: %d checks, %d failures\n", checks, failures);

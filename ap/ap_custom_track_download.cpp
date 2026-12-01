@@ -1850,7 +1850,7 @@ void saphi_install_worker(CustomSaphiRevision revision, CustomSaphiRevision comp
     std::string error;
     if (pin.empty())
     {
-        try { pin = saphi_install_package(revision, assets); }
+        try { pin = saphi_install_package(revision, assets, companion.trackID != 0); }
         catch (const std::exception &e) { error = e.what(); }
     }
     if (companion.trackID)

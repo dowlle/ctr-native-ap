@@ -776,9 +776,10 @@ static bool package_capabilities(CustomPackageOwned *package, CustomPackageStore
     const auto &m = report.measured;
     CustomPackageRelicTargets targets;
     unsigned int raceLaps = 0;
+    entry.local.hasRaceSettings = CustomPackage_GetRaceLaps(package, &raceLaps, nullptr, 0);
     const char *relic = excludeRelic ? "Relic excluded"
         : !m.relicCrates ? "No time crates"
-        : !CustomPackage_GetRaceLaps(package, &raceLaps, nullptr, 0) ? "No verified lap count"
+        : !entry.local.hasRaceSettings ? "No verified lap count"
         : !CustomPackage_GetRelicTargets(package, &targets, nullptr, 0) ? "No verified Relic targets"
         : targets.laps != raceLaps ? "Relic lap count differs" : "";
     const char *ctr = !(m.letterC == 1 && m.letterT == 1 && m.letterR == 1) ? "No CTR letters"

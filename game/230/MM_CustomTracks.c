@@ -473,10 +473,10 @@ static void CT_BuildLibrary(void)
     s_ctItemCount = n;
 }
 
-static const struct CustomTrackLibraryEntry *CT_InstalledCompanion(const struct CustomSaphiRevision *companion)
+static const struct CustomTrackLibraryEntry *CT_InstalledGameplayFiles(const struct CustomSaphiRevision *source)
 {
-    if (!companion) return NULL;
-    struct CustomSaphiRevision raceFiles = *companion;
+    if (!source) return NULL;
+    struct CustomSaphiRevision raceFiles = *source;
     raceFiles.sca.id = 0;
     int older;
     return MM_CustomSourceInstalled(&raceFiles, &older);
@@ -485,7 +485,7 @@ static const struct CustomTrackLibraryEntry *CT_InstalledCompanion(const struct 
 static int CT_NeedsRelicFiles(const struct CustomSaphiRevision *race, const struct CustomSaphiRevision *companion)
 {
     if (!companion || !CT_RevisionAllowed(companion)) return 0;
-    const struct CustomTrackLibraryEntry *installed = CT_InstalledCompanion(companion);
+    const struct CustomTrackLibraryEntry *installed = CT_InstalledGameplayFiles(companion);
     return !installed || MM_CustomSourceNeedsRelicUpdate(companion, installed) ||
         (!installed->local.relic && race->current && race->sourceLaps >= 1 && race->sourceLaps <= 7 &&
          strcmp(installed->local.relicReason, "No time crates"));
@@ -493,7 +493,7 @@ static int CT_NeedsRelicFiles(const struct CustomSaphiRevision *race, const stru
 
 static int CT_NeedsRelicUpdate(const struct CustomSaphiRevision *source, const struct CustomTrackLibraryEntry *exact)
 {
-    return MM_CustomSourceNeedsRelicUpdate(source, exact) ||
+    return MM_CustomSourceNeedsRelicUpdate(source, exact ? exact : CT_InstalledGameplayFiles(source)) ||
         CT_NeedsRelicFiles(source, CustomSaphi_FindRelicCompanion(s_saphiCatalogue, source));
 }
 
@@ -507,7 +507,7 @@ static const char *CT_InstalledRelicReason(const struct CT_LibView *v)
         const struct CustomSaphiRevision *companion = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, v->source);
         if (companion)
         {
-            const struct CustomTrackLibraryEntry *installed = CT_InstalledCompanion(companion);
+            const struct CustomTrackLibraryEntry *installed = CT_InstalledGameplayFiles(companion);
             unsigned int reviewedLaps = 0;
             if (companion->reviewedRaceData) reviewedLaps = companion->sourceLaps;
             else if (installed && installed->local.reviewedRaceData) reviewedLaps = installed->local.laps;
@@ -665,7 +665,7 @@ static int CT_LibraryActions(const struct CT_LibItem *item, const struct CT_LibV
     }
     else if (item->kind == CT_ITEM_PACKAGE)
         snprintf(label, sizeof label, "Download v%.24s", v->version);
-    else if (v->source && v->exact && CT_NeedsRelicUpdate(v->source, v->exact))
+    else if (v->source && v->installed && CT_NeedsRelicUpdate(v->source, v->exact))
         snprintf(label, sizeof label, "Update Relic data");
     else if (v->source && v->exact)
         snprintf(label, sizeof label, "Recheck files");
@@ -707,7 +707,8 @@ static void CT_StartSaphiInstall(const struct CustomSaphiRevision *r, const stru
 {
     const struct CustomSaphiRevision *companion = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, r);
     const int needsCompanion = CT_NeedsRelicFiles(r, companion);
-    const int needsRace = !exact || MM_CustomSourceNeedsRelicUpdate(r, exact);
+    const struct CustomTrackLibraryEntry *race = !exact && needsCompanion ? CT_InstalledGameplayFiles(r) : exact;
+    const int needsRace = !race || MM_CustomSourceNeedsRelicUpdate(r, race);
     if (!needsRace && !needsCompanion)
     {
         s_contentStoreWanted = 1;
@@ -723,7 +724,7 @@ static void CT_StartSaphiInstall(const struct CustomSaphiRevision *r, const stru
         return;
     }
     s_saphiDownloading = CustomSaphi_StartInstall(r, needsCompanion ? companion : NULL,
-        NativeAssets_GetAssetDir(), needsRace ? NULL : exact->manifestSha256);
+        NativeAssets_GetAssetDir(), needsRace ? NULL : race->manifestSha256);
     snprintf(s_saphiMessage, sizeof s_saphiMessage, "%s",
              s_saphiDownloading ? "Downloading and checking the selected revision..." : "Could not start the download.");
     CT_SetMessage(s_saphiMessage);

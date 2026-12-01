@@ -42,15 +42,16 @@ static int MM_CustomSourceNeedsRelicUpdate(const struct CustomSaphiRevision *sou
     const struct CustomTrackLibraryEntry *installed)
 {
     if (!installed) return 0;
+    const int lapsNeedUpdate = !installed->local.hasRaceSettings ||
+        installed->local.laps != (unsigned int)source->sourceLaps;
     if (installed->local.reviewedRaceData && !source->reviewedRaceData)
     {
         // A split race's inferred laps yield when its current source supplies laps.
-        return !installed->local.relic && source->current && source->sourceLaps > 0 &&
-            installed->local.laps != (unsigned int)source->sourceLaps;
+        return !installed->local.relic && source->current && source->sourceLaps > 0 && lapsNeedUpdate;
     }
     const int compareTargets = source->relicTicks[0] && strcmp(installed->local.relicReason, "No time crates");
-    const int compareLaps = compareTargets || (source->reviewedRaceData && !source->relicTicks[0]);
-    return (compareLaps && installed->local.laps != (unsigned int)source->sourceLaps) ||
+    const int compareLaps = source->sourceLaps > 0 && (source->current || source->reviewedRaceData || compareTargets);
+    return (compareLaps && lapsNeedUpdate) ||
         (compareTargets && memcmp(installed->local.relicTicks, source->relicTicks, sizeof source->relicTicks));
 }
 
@@ -58,6 +59,7 @@ static int MM_CustomInstalledMetadataPreferred(const struct CustomTrackLibraryEn
     const struct CustomTrackLibraryEntry *b)
 {
     if (a->local.relic != b->local.relic) return a->local.relic;
+    if (a->local.hasRaceSettings != b->local.hasRaceSettings) return a->local.hasRaceSettings;
     if (!a->local.relic && a->local.laps && b->local.laps && a->local.laps != b->local.laps &&
         a->local.reviewedRaceData != b->local.reviewedRaceData)
         return !a->local.reviewedRaceData;
