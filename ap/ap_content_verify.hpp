@@ -57,6 +57,7 @@ static const struct { const char *content_id, *revision, *lev_sha256; int rank; 
     {"country-speedway", "1.3.1", "504946fdd87d040cce6dfadcf158759b53962d2a08b41002ad97949051b3d996", 0, 6},
     {"haven-stadium", "1.1.0", "37f2daddfe7fd988b091b914536737f77a3ac07384e120a25b7e3d69386e3188", 1, 6},
     {"inferno-island", "1.3.0", "d8863cf0274fc29ac8e2118e666604ddc80ebbe49d5c747dd91acec6a07dfd32", 0, 6},
+    {"yoshi-circuit", "1.1.0", "5728e57919f873d84c84e8372db4b44bc104c9d7472e89be127def6012293ecf", 1, 7},
 };
 static const int64_t kItemBase = 35010000, kKeyItem = 35010014;
 static const int64_t kItemsanityFirst = 35016000, kItemsanityLast = 35016021;
