@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -154,27 +156,34 @@ bool IsStableTag(const std::string &tag)
 static bool ParseRunningVersion(const std::string &version, int parts[4], bool &prerelease)
 {
 	const size_t hyphen = version.find('-');
-	const std::string numeric = version.substr(0, hyphen);
 	prerelease = hyphen != std::string::npos;
 	// The release tooling accepts a nonempty ASCII alphanumeric, dot or hyphen
 	// suffix on a three-component version (e.g. alpha7, beta.1 or rc-1).
 	if (prerelease &&
-	    (hyphen + 1 == version.size() || std::count(numeric.begin(), numeric.end(), '.') != 2 ||
+	    (hyphen + 1 == version.size() ||
 	     version.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-", hyphen + 1) !=
 	         std::string::npos))
 		return false;
 
 	// Keep support for older numeric builds, including the fourth component.
-	// Reject overlong fields before AP_VersionParse can truncate them.
-	size_t digits = 0;
-	for (const char *p = AP_VersionDigits(numeric.c_str()); p < numeric.c_str() + numeric.size(); ++p)
+	// Any overflowing field is greater than every allowed stable tag field.
+	std::fill(parts, parts + 4, 0);
+	const char *next = AP_VersionDigits(version.c_str());
+	const char *end = version.c_str() + (prerelease ? hyphen : version.size());
+	for (int i = 0; i < 4; ++i)
 	{
-		if (*p == '.' && digits != 0)
-			digits = 0;
-		else if (*p < '0' || *p > '9' || ++digits > 9)
+		const auto field = std::from_chars(next, end, parts[i]);
+		if (field.ec == std::errc::invalid_argument)
 			return false;
+		if (field.ec == std::errc::result_out_of_range)
+			parts[i] = INT_MAX;
+		if (field.ptr == end)
+			return i == 2 || (i == 3 && !prerelease);
+		if (*field.ptr != '.')
+			return false;
+		next = field.ptr + 1;
 	}
-	return digits != 0 && AP_VersionParse(numeric.c_str(), parts);
+	return false;
 }
 
 static bool IsNewerStableRelease(const std::string &tag, const std::string &running)

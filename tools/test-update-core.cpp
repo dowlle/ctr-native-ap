@@ -1833,11 +1833,12 @@ static void TestPrereleaseUpgrade()
 	const std::string stable = "v0.3.0";
 	const std::string alpha = "v0.3.0-alpha7";
 	for (const char *running : {"v0.3.0-alpha7", "v0.3.0-beta.1", "v0.3.0-rc-1",
-	                            "0.3.0-rc-prep1", "v0.3.0-alpha.1-Preview", "v0.2.9-rc1"})
+	                            "0.3.0-rc-prep1", "v0.3.0-alpha.1-Preview", "v0.2.9-rc1",
+	                            "v0.0000000003.0-alpha8", "v0.2.9999999999-alpha1"})
 		CHECK(ShouldOffer(stable, running, ""));
 	for (const char *running : {"v0.3.0", "0.3.0", "v0.3.0.1", "v0.3.1-alpha1",
 	                            "v0.3.0-", "v0.3.0-rc+meta", "v0.3.0-alpha_7", "v0.3.0.1-beta1",
-	                            "v0.2.9999999999-alpha1", "v0.2.9.", "unknown", ""})
+	                            "v0.3.9999999999-alpha1", "v0.2.9.", "unknown", ""})
 		CHECK(!ShouldOffer(stable, running, ""));
 	CHECK(!ShouldOffer(stable, std::string("v0.2.9\0junk", 12), ""));
 	CHECK(!ShouldOffer(stable, alpha, stable));
@@ -1874,6 +1875,8 @@ static void TestPrereleaseUpgrade()
 	{
 		const Bytes &download = platform == PLATFORM_WINDOWS ? zip : tar;
 		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, alpha, platform, download), OK);
+		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, "v0.0000000003.0-alpha8", platform, download),
+		         OK);
 		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, stable, platform, download),
 		         ERR_NOT_NEWER);
 		CHECK_EQ(VerifyRelease(key.pubB64, manifest, signature, offer.tag, "v0.3.1-beta1", platform, download),
@@ -1909,7 +1912,9 @@ static void TestPrereleaseUpgrade()
 		CHECK(fs.replaceFile(nullptr, OldPath(in.exe), in.exe));
 		CHECK_EQ(StartupCheck(fs, in.exe, alpha), STARTUP_ROLLED_BACK);
 		CHECK(!fs.exists(nullptr, MarkerPath(in.exe)) && ReadText(in.exe) == "OLD EXE");
-		CHECK(ReadText(OldPath(in.apworld)) == "OLD WORLD" && !NoRuntimeLeftovers(in, false));
+		CHECK(ReadText(OldPath(in.apworld)) == "OLD WORLD");
+		const std::string oldRuntime = OldPath(in.dir + "/solo-runtime");
+		CHECK(ReadText(oldRuntime + "/RUNTIME.txt") == "OLD RT" && ReadText(oldRuntime + "/stale.py") == "STALE");
 		CHECK(Untouched(in) && SoloUntouched(in));
 		RemoveAll(dir);
 	}
