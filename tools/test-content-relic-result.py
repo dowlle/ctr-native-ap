@@ -133,6 +133,14 @@ int main(void) {
  assert(AP_NotifyStandaloneRelic(86400)==2 && game.fillRelicTier==1); cases++;
  reset(0); package.fill_crate_count=3;
  assert(AP_NotifyStandaloneRelic(96000)==1 && game.fillRelicTier==0 && sdata->relicTime_1min==1); cases++;
+ /* Sid's House: an existing Saphi room retains its saved Sapphire target.
+    New exports for both editions pin the approved target. */
+ reset(0);
+ package.relic_targets[0]=62400; package.relic_targets[1]=48000; package.relic_targets[2]=36480;
+ assert(AP_StandaloneRelicTarget(0)==62400 && AP_NotifyStandaloneRelic(72000)==0 && sentCount==0); cases++;
+ reset(0);
+ package.relic_targets[0]=86400; package.relic_targets[1]=48000; package.relic_targets[2]=36480;
+ assert(AP_StandaloneRelicTarget(0)==86400 && AP_NotifyStandaloneRelic(72000)==1 && sentCodes[0]==35012009); cases++;
  /* Retail tracks keep their retail targets. */
  reset(1);
  assert(AP_StandaloneRelicTarget(1)==110000);

@@ -33,7 +33,8 @@ static bool TrackPublicationBusy() { return false; }
 static bool StorePublicationBusy() { return false; }
 static bool SoloRootIsLink() { return false; }
 static void JobFail(const char*, const char*, const char*) { assert(false); }
-static const int JOB_GENERATE = 1, kGenerateLimitMs = 120000;
+enum JobKind { JOB_GENERATE, JOB_SAVE_ROOM_YAML };
+static const int kGenerateLimitMs = 120000, kQuickLimitMs = 60000;
 static std::string g_sessionPassword;
 static bool active;
 extern "C" int AP_Solo_SessionActive(void) { return active; }
@@ -57,10 +58,10 @@ static int SDL_GetTicks() { return 42; }
 static std::string SoloPath(const std::string& s) { return s; }
 '''
 for signature in ('bool CopyText(', 'static int ReadRoomPlayers(', 'void ParseList(', 'extern "C" int AP_Solo_CachedRoomLabel(',
-                  'int WriteNewFile(', 'void ClearOptionOverrides()', 'bool AddJobFile(', 'bool AddOptionOverrides(',
+                  'int WriteNewFile(', 'void ClearOptionOverrides()', 'bool WriteJobSidecar(', 'bool AddJobFile(', 'bool AddOptionOverrides(',
                   'static bool SameTrackForPicks(',  # PS2: one copy of a track per seed
                   'extern "C" void AP_Solo_TrackCycle(int index)',
-                  'static int GenerateSeed(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_GeneratePlayers(',
+                  'static int StartSetupJob(', 'static int StartSoloSetupJob(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_SaveRoomYamlStart(', 'extern "C" int AP_Solo_PlayersStart(',
                   'extern "C" int AP_Solo_SetPassword(const char *password)',
                   'extern "C" int AP_Solo_RecipientSave(',
                   'bool SessionSpawn()'):
@@ -132,11 +133,17 @@ int main() {
     g_tracks[0].pick = AP_SOLO_TRACK_OFF;
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.back() == "--tracks-page");
+    assert(AP_Solo_SaveRoomYamlStart("imported.yaml", "ImportedPlayer", "", 1));
+    assert(childArgs.front() == "export-room-yaml" && childArgs.back() == "--tracks-page");
+    assert(childArgs[7] == "goal_wumpa=200");
     // Returning every row to its initial pick restores the untouched path.
     g_tracks[0].pick = AP_SOLO_TRACK_POOL;
     g_options[0].value = g_options[0].initial;
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.size() == 7);
+    assert(AP_Solo_SaveRoomYamlStart("imported.yaml", "-Name", "", 1));
+    assert((childArgs == std::vector<std::string>{"export-room-yaml", "--yaml", "imported.yaml",
+        "--assets", "assets", "--name=-Name", "--track", "package/baby-t/1.0"}));
     // Unedited imported names, including weighted expressions, are not sent.
     assert(AP_Solo_GenerateStart("imported.yaml", "", "", 1));
     assert(childArgs.size() == 5);
@@ -152,12 +159,16 @@ int main() {
     assert(!fs::exists(sidecar));
     const char *names[] = {"Coco", "N. Gin"};
     const char *yamls[] = {"one.yaml", "another.yaml"};
-    assert(AP_Solo_GeneratePlayers(yamls, names, 2, 1));
+    assert(AP_Solo_PlayersStart(0, yamls, names, 2, 1));
     assert(childArgs[3] == "--players-file" && childArgs[5] == "--set-file");
     std::ifstream playersInput(childArgs[4]); playersInput >> saved;
     assert(saved.size() == 2 && saved[1]["name"] == names[1] && saved[1]["yaml"] == fs::absolute(yamls[1]).string());
     ClearOptionOverrides();
     assert(!fs::exists(childArgs[4]) && !fs::exists(childArgs[6]));
+    assert(AP_Solo_PlayersStart(1, yamls, names, 2, 1));
+    assert(childArgs.front() == "export-room-yaml" && childArgs[3] == "--players-file");
+    assert(std::find(childArgs.begin(), childArgs.end(), "--tracks-page") != childArgs.end());
+    ClearOptionOverrides();
     nlohmann::json room = {{"room_id","1234567890abcdef"},{"seed_name","Forest"},{"slot","Coco"},{"done",true}};
     nlohmann::json slots = {{{"name","Coco"},{"slot_id",1},{"checks_done",5},{"locations_total",15},{"goal",true}},
                             {{"name","Polar"},{"slot_id",2},{"checks_done",nullptr},{"locations_total",20},{"goal",nullptr}}};

@@ -22,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -304,6 +305,41 @@ int main(int argc, char **argv)
 	CHECK(lookup('a', 810876, 'b', 458808, &m) == AP_TRACK_REGISTRY_MATCH && m.saphi_track_id == 121);
 	CHECK(slurp(cache) == v1);
 
+	// Shared course bytes alone cannot identify the edition that supplied Relic data.
+	{
+		auto doc = json::parse(v1);
+		auto saphi = revision("1.1.0", '9', 'f', 733040, 458808, 1208, 1209);
+		auto patch = revision("LRG2Pancho", '9', 'f', 733040, 458808, 0, 0);
+		saphi["modes"] = patch["modes"] = {"relic_race"};
+		saphi["relic_race"] = {{"laps", 3}, {"targets", {{"sapphire", 62400}, {"gold", 48000}, {"platinum", 36480}}}};
+		patch["relic_race"] = {{"laps", 3}, {"targets", {{"sapphire", 86400}, {"gold", 48000}, {"platinum", 36480}}},
+		                       {"xdelta", {{"patch_sha256", h('c')}, {"bigfile_index", 17}}}};
+		doc["tracks"].push_back(track("sid-house", 59, json::array({saphi})));
+		doc["tracks"].push_back(track("sids-house", 0, json::array({patch})));
+		spit(cache, doc.dump());
+		ap_track_registry_test_reset();
+		ap_track_registry_prepare_identity(cache.c_str(), nullptr, nullptr);
+		CHECK(ap_track_registry_status(&source, nullptr, 0) == AP_TRACK_REGISTRY_DONE &&
+		      source == AP_TRACK_REGISTRY_SOURCE_CACHED);
+		const auto lev = h('9'), vrm = h('f'), sha = h('c');
+		auto from_patch = ap_track_registry_patch_relic(sha.c_str(), 17, lev.c_str(), 733040, vrm.c_str(), 458808);
+		auto from_saphi = ap_track_registry_saphi_relic(59, 1208, 1209, lev.c_str(), 733040, vrm.c_str(), 458808);
+		CHECK(from_patch.laps == 3 && from_patch.ticks[0] == 86400 && from_patch.ticks[1] == 48000 && from_patch.ticks[2] == 36480);
+		CHECK(from_saphi.laps == 3 && from_saphi.ticks[0] == 62400 && from_saphi.ticks[1] == 48000 && from_saphi.ticks[2] == 36480);
+		CHECK(!ap_track_registry_patch_relic(sha.c_str(), 55, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_patch_relic(h('d').c_str(), 17, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1210, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_saphi_relic(60, 1208, 1209, lev.c_str(), 733040, vrm.c_str(), 458808).laps);
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1209, lev.c_str(), 733041, vrm.c_str(), 458808).laps);
+		char expected_lev[65], expected_vrm[65];
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1209, "", 733040, "", 458808).laps);
+		auto missing_hashes = ap_track_registry_saphi_relic(59, 1208, 1209, "", 733040, "", 458808,
+			expected_lev, expected_vrm);
+		CHECK(missing_hashes.laps == 3 && expected_lev == lev && expected_vrm == vrm);
+		CHECK(!ap_track_registry_saphi_relic(59, 1208, 1209, sha.c_str(), 733040, "", 458808,
+			expected_lev, expected_vrm).laps);
+	}
+
 	// 5. Offline without a cache: nothing located, with a reason.
 	ap_track_registry_test_reset();
 	unlink(cache.c_str());
@@ -402,6 +438,27 @@ int main(int argc, char **argv)
 	// with targets. Unreadable pairs are skipped whole; the built-in table
 	// follows the registry's pairs and released clients ignore the field.
 	{
+		const auto builtin = ap_track_builtin_mode_pairs();
+		const auto country = std::find_if(builtin.begin(), builtin.end(), [](const auto &pair) {
+			return pair.key == "country-speedway";
+		});
+		CHECK(country != builtin.end() && country->relic_laps == 3);
+		if (country != builtin.end())
+		{
+			auto race = revision("1.3.0", 'a', 'b', country->race_lev_bytes, country->race_vrm_bytes, 896, 897);
+			auto relic = revision("1.3.1", 'c', 'd', country->relic_lev_bytes, country->relic_vrm_bytes, 906, 907);
+			race["files"]["lev"]["sha256"] = country->race_lev;
+			race["files"]["vrm"]["sha256"] = country->race_vrm;
+			relic["files"]["lev"]["sha256"] = country->relic_lev;
+			relic["files"]["vrm"]["sha256"] = country->relic_vrm;
+			auto legacy = track("country-speedway", 24, {race, relic});
+			legacy["mode_pairs"] = json::array({{{"race", "1.3.0"}, {"relic", "1.3.1"},
+			    {"relic_targets", {{"sapphire", 72000}, {"gold", 57600}, {"platinum", 43200}}}}});
+			serve(true, json{{"schema_version", 1}, {"tracks", json::array({legacy})}}.dump());
+			CHECK(ap_track_registry_refresh(nullptr) == 1 && wait_done(&source) == AP_TRACK_REGISTRY_DONE);
+			const auto resolved = ap_track_mode_pairs();
+			CHECK(!resolved.empty() && resolved[0].registry && resolved[0].relic_laps == 3);
+		}
 		auto rev = [](const char *label, char lev, char vrm) {
 			return json{{"revision", label}, {"hash_state", "verified"},
 			            {"files", {{"lev", {{"sha256", std::string(64, lev)}, {"size", 1000}}},
@@ -440,7 +497,6 @@ int main(int argc, char **argv)
 		// The rest of the registry still reads with mode_pairs present.
 		CHECK(ap_track_registry_parse_check(doc(json::array({{{"race", "1.3.0"}, {"relic", "1.3.1"}, {"relic_targets", targets}}})), error) == 0);
 		// The built-in table: six tracks, each a valid pair.
-		const auto builtin = ap_track_builtin_mode_pairs();
 		CHECK(builtin.size() == 6);
 		for (const auto &row : builtin)
 			CHECK(!row.registry && row.race_lev.size() == 64 && row.relic_lev.size() == 64 && row.race_lev != row.relic_lev &&

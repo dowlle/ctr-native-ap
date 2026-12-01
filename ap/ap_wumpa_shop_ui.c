@@ -39,8 +39,10 @@ static struct
 	int msgFrames;
 	char msg[48];
 	long long buying;     // code of the purchase in flight, -1 none
+	int hintsPending;
+	unsigned int hintsRevision;
 	int hinted[AP_WUMPA_SHOP_HUBS];
-	char hintedSeed[96]; // the seed and slot the hinted flags belong to
+	char hintedSeed[108]; // the room, seed and slot the hinted flags belong to
 } ap_wshop = {.buying = -1};
 
 // The green load/save rows with WUMPA SHOP first (ap_wumpa_shop_menu.h).
@@ -80,10 +82,11 @@ static void AP_WShopSay(const char *text)
 	ap_wshop.msgFrames = AP_WSHOP_MSG_FRAMES;
 }
 
-static void AP_WShopHint(int hub)
+// Returns 0 when an enabled disguise mode must retry a failed submission.
+static int AP_WShopHint(int hub)
 {
 	long long codes[AP_WUMPA_SHOP_MAX_SLOTS];
-	char seed[40], slot[24], room[32], id[96];
+	char seed[40], slot[24], room[32], id[sizeof ap_wshop.hintedSeed];
 	int n = 0, k;
 	seed[0] = slot[0] = room[0] = '\0';
 	ap_net_seed_name(seed, (int)sizeof seed);
@@ -98,7 +101,7 @@ static void AP_WShopHint(int hub)
 	}
 	if (!ctr_wumpa_shop.hints || ap_wshop.hinted[hub] || !ap_net_is_connected() ||
 	    !AP_WumpaShopUsable(&ctr_wumpa_shop))
-		return;
+		return 1;
 	for (k = 0; k < ctr_wumpa_shop.slots; k++)
 	{
 		long long code = ctr_wumpa_shop.slot[hub][k].code;
@@ -106,18 +109,21 @@ static void AP_WShopHint(int hub)
 		int known, keep;
 		if (ap_net_location_checked(code) || ap_net_wumpa_bought(code))
 			continue;
-		// A2-23: progression only. Items not scouted yet: try again next open.
+		// Use real scout flags. Never hint an unclassified shelf in disguise mode.
 		// The lookup is its own statement: C leaves argument order unspecified.
 		known = ap_net_scout_known(code, NULL, NULL, &flags);
+		if (ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF && (!known || (flags & AP_ITEM_FLAG_TRAP)))
+			continue;
 		keep = AP_HintFilter_Progression(ctr_cfg.shop_hints_progression_only, known, flags);
 		if (keep == AP_HINT_LATER)
-			return;
+			return 1;
 		if (keep == AP_HINT_KEEP)
 			codes[n++] = code;
 	}
+	if (n > 0 && !ap_net_wumpa_hint(codes, n) && ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF)
+		return 0;
 	ap_wshop.hinted[hub] = 1;
-	if (n > 0)
-		ap_net_wumpa_hint(codes, n);
+	return 1;
 }
 
 int AP_WumpaShopGreenMenuRow(struct RectMenu *menu, int row)
@@ -139,7 +145,9 @@ int AP_WumpaShopGreenMenuRow(struct RectMenu *menu, int row)
 	ap_wshop.msg[0] = '\0';
 	ap_wshop.msgFrames = 0;
 	AP_LogLine("[AP WUMPA SHOP] page opened\n");
-	AP_WShopHint(hub);
+	ap_wshop.hintsPending = ctr_wumpa_shop.hints && ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF;
+	if (ctr_cfg.shop_trap_items == AP_SHOP_TRAPS_OFF)
+		AP_WShopHint(hub);
 	return AP_WSHOP_GREEN_HANDLED;
 }
 
@@ -232,6 +240,7 @@ static void AP_WShopClose(void)
 {
 	ap_wshop.open = 0;
 	ap_wshop.buying = -1;
+	ap_wshop.hintsPending = 0;
 }
 
 // A4-58: a level load closes the page with the rest of the hub save box
@@ -275,15 +284,19 @@ static void AP_WShopDrawRow(int hub, int k, int y, int selected)
 	}
 	{
 		char alias[40];
-		if (known && AP_ItemDisplayAlias(item, alias, (int)sizeof alias))
+		int remoteTrap = ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF &&
+		                 (flags & AP_ITEM_FLAG_TRAP) && player != ap_net_self_slot();
+		if (known && !remoteTrap && AP_ItemDisplayAlias(item, alias, (int)sizeof alias))
 			AP_CeremonySanitize(alias, itemS, (int)sizeof itemS);
 	}
 	state = AP_WShopSlotState(hub, k);
 	if (known)
 	{
-		const char *disguise = AP_TrapDisplayShopName(ctr_cfg.trap_display, ctr_cfg.trap_display_salt,
-		                                            s->code, flags, state == AP_WUMPA_SLOT_SOLD);
-		if (disguise)
+		char disguise[AP_SHOP_TRAP_NAME_CAP];
+		flags = AP_ShopTrapDisplay(ctr_cfg.shop_trap_items, ctr_cfg.shop_trap_items_salt,
+		                           ctr_cfg.trap_display, ctr_cfg.trap_display_salt,
+		                           s->code, flags, state == AP_WUMPA_SLOT_SOLD, disguise);
+		if (disguise[0])
 			snprintf(itemS, sizeof itemS, "%s", disguise);
 	}
 	if (AP_CeremonyNameIsBlank(itemS))
@@ -292,9 +305,7 @@ static void AP_WShopDrawRow(int hub, int k, int y, int selected)
 		snprintf(name, sizeof name, "%s (%s)", itemS, playerS);
 	else
 		snprintf(name, sizeof name, "%s", itemS);
-	color = known ? AP_ClassFontColor(AP_TrapDisplayShopFlags(ctr_cfg.trap_display, ctr_cfg.trap_display_salt,
-	                                                          s->code, flags))
-	              : WHITE;
+	color = known ? AP_ClassFontColor(flags) : WHITE;
 	switch (state)
 	{
 	case AP_WUMPA_SLOT_SOLD:
@@ -408,6 +419,23 @@ int AP_WumpaShopMenuFrame(void)
 		AP_WShopClose();
 		return 0;
 	}
+
+	// Wait for the complete scout response so opening early cannot leak a trap
+	// hint or require a second visit to hint the other shelves.
+	if (ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF)
+	{
+		unsigned int revision = ctr_cfg_parse_revision();
+		if (ap_wshop.hintsRevision != revision)
+		{
+			// A packet queued on the previous connection may have been lost.
+			// The server only announces new hints for create_as_hint=2.
+			ap_wshop.hintsRevision = revision;
+			memset(ap_wshop.hinted, 0, sizeof ap_wshop.hinted);
+			ap_wshop.hintsPending = ctr_wumpa_shop.hints;
+		}
+	}
+	if (ap_wshop.hintsPending && ap_net_is_connected() && ap_net_scouts_ready())
+		ap_wshop.hintsPending = !AP_WShopHint(ap_wshop.hub);
 
 	// A purchase in flight settles when the room answers.
 	if (ap_wshop.buying >= 0 && !ap_net_wumpa_pending())

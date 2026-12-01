@@ -21,6 +21,30 @@ int source_integer(const json &value, int maximum)
         throw std::runtime_error("Invalid Saphi source integer");
     return value.get<int>();
 }
+void source_relic_ticks(const json &track, int (&ticks)[3])
+{
+    constexpr int maxCentis = 60 * 60 * 100 - 1;
+    const auto times = track.find("target_times");
+    if (times == track.end() || !times->is_array()) return;
+    const char *kinds[] = {"relic_sapphire", "relic_gold", "relic_platinum"};
+    int result[3] = {};
+    for (const auto &row : *times)
+    {
+        if (!row.is_object()) continue;
+        const auto kind = row.value("kind", json());
+        for (int i = 0; i < 3; ++i)
+        {
+            if (kind != kinds[i]) continue;
+            const auto time = row.find("time");
+            if (result[i] || time == row.end() || !time->is_number_integer() ||
+                *time < 1 || *time > maxCentis) return;
+            // Same conversion as the Relic editor: first tick showing this hundredth.
+            result[i] = (time->get<int>() * 96 + 9) / 10;
+        }
+    }
+    if (result[0] > result[1] && result[1] > result[2] && result[2] > 0)
+        std::copy(std::begin(result), std::end(result), ticks);
+}
 template<size_t N> void source_text(const json &value, char (&out)[N], bool empty = false)
 {
     if (!value.is_string()) throw std::runtime_error("Invalid Saphi display text");
@@ -207,8 +231,9 @@ extern "C" int CustomSaphi_ParseCatalogue(const char *input, size_t size,
                 base.authorID = track["author_id"].get<int>();
             const int trackPermission = saphi_permission(track, nullptr);
             base.creditRequired = saphi_credit_required(track);
-            if (track.contains("lap_count") && !track["lap_count"].is_null())
-                base.sourceLaps = source_integer(track["lap_count"], 2147483647);
+            if (auto laps = track.find("lap_count"); laps != track.end() &&
+                laps->is_number_integer() && *laps >= 1 && *laps <= 127)
+                base.sourceLaps = laps->get<int>();
             const auto &downloads = track.at("downloads");
             if (!downloads.is_array() || downloads.size() > 512) throw std::runtime_error("Too many Saphi media rows");
             struct Pair { CustomSaphiRevision revision{}; int levCount = 0, vrmCount = 0; bool levCurrent = false, vrmCurrent = false;
@@ -233,6 +258,8 @@ extern "C" int CustomSaphi_ParseCatalogue(const char *input, size_t size,
                 if (type == "lev") { pair.revision.lev = file; pair.levCount++; pair.levCurrent = media["is_current"]; pair.levPermission = saphi_permission(track, &media); }
                 else { pair.revision.vrm = file; pair.vrmCount++; pair.vrmCurrent = media["is_current"]; pair.vrmPermission = saphi_permission(track, &media); }
             }
+            CustomSaphiRevision *currentRelic = nullptr;
+            size_t currentRelicCount = 0;
             for (auto &item : pairs)
             {
                 auto &pair = item.second;
@@ -244,11 +271,22 @@ extern "C" int CustomSaphi_ParseCatalogue(const char *input, size_t size,
                     std::snprintf(pair.revision.disabledReason, sizeof pair.revision.disabledReason,
                         "Files not hosted");
                 pair.revision.current = pair.levCurrent && pair.vrmCurrent;
+                if (pair.revision.current && (pair.revision.modeTags & 4))
+                {
+                    ++currentRelicCount;
+                    if (!pair.revision.disabledReason[0] && pair.revision.lev.sha256[0] && pair.revision.vrm.sha256[0])
+                        currentRelic = &pair.revision;
+                }
                 pair.revision.saphiPermission = saphi_revision_permission(trackPermission, pair.levPermission, pair.vrmPermission);
                 if (pair.revision.current) pair.revision.sca = sca;
                 else if (!pair.revision.disabledReason[0])
                     pair.revision.historicalSca = CustomSaphi_SelectMusic(downloads, id, 3, pair.revision.version);
-                result->rows.push_back(pair.revision);
+            }
+            if (currentRelicCount == 1 && currentRelic && base.sourceLaps >= 1 && base.sourceLaps <= 7)
+                source_relic_ticks(track, currentRelic->relicTicks);
+            for (const auto &item : pairs)
+            {
+                result->rows.push_back(item.second.revision);
                 if (result->rows.size() > 1024) throw std::runtime_error("Too many Saphi revisions");
             }
         }
@@ -280,4 +318,17 @@ extern "C" int CustomSaphi_ParseCatalogue(const char *input, size_t size,
 extern "C" size_t CustomSaphi_Count(const CustomSaphiCatalogue *c) { return c ? c->rows.size() : 0; }
 extern "C" const CustomSaphiRevision *CustomSaphi_Row(const CustomSaphiCatalogue *c, size_t index)
 { return c && index < c->rows.size() ? &c->rows[index] : nullptr; }
+extern "C" void CustomSaphi_SetReviewedRace(CustomSaphiCatalogue *c, size_t index, int laps, const int ticks[3],
+    const char levSha256[65], const char vrmSha256[65])
+{
+    auto &row = c->rows.at(index);
+    std::memcpy(row.lev.sha256, levSha256, sizeof row.lev.sha256);
+    std::memcpy(row.vrm.sha256, vrmSha256, sizeof row.vrm.sha256);
+    if (ticks[0] || !row.sourceLaps)
+    {
+        row.sourceLaps = laps;
+        row.reviewedRaceData = 1;
+        std::copy_n(ticks, 3, row.relicTicks);
+    }
+}
 extern "C" void CustomSaphi_Free(CustomSaphiCatalogue **c) { if (c) { delete *c; *c = nullptr; } }

@@ -542,6 +542,7 @@ struct APSoloModePair
 	uint64_t raceLevBytes = 0, raceVrmBytes = 0, relicLevBytes = 0, relicVrmBytes = 0;
 	int targets[3] = {0, 0, 0}; // sapphire, gold, platinum in 960 Hz ticks
 	std::string source;         // "registry" or "built-in", for the log
+	int relicLaps = 0;          // zero when the pair has no reviewed lap count
 };
 
 // Registry mode_pairs first, then the built-in table (ap_solo.cpp).
@@ -620,6 +621,8 @@ static inline int AP_SoloApplyModePair(nlohmann::json &d, const std::vector<APSo
 			note = "it already names a Relic pair";
 		else if (!d.contains("laps"))
 			note = "it waits for its lap count";
+		else if (p.relicLaps && d["laps"] != p.relicLaps)
+			note = "its laps differ from the reviewed Relic Race";
 		else if (caps == d.end() || !caps->is_object())
 			note = "it has no capabilities";
 		else if (caps->value("relic", false) || d.contains("relic_targets"))

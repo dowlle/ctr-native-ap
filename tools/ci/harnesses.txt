@@ -235,6 +235,7 @@ tools/test-solo-layout.c
 tools/test-menu-labels.c
 tools/test-menu-actions.py
 tools/test-solo-selection-production.py
+tools/test-solo-yaml-export-production.py
 tools/test-hidden-patch-tracks-production.py
 tools/test-solo-publication-production.py
 tools/test-solo-descriptor-records-production.py
@@ -371,6 +372,7 @@ tools/test-track-registry-download-production.py
 tools/test-solo-seed-keys-production.py
 tools/test-feed-trap-lines.c
 tools/test-track-sources.c
+cmd pinned Saphi table :: python3 tools/generate-saphi-table.py --check
 tools/test-custom-finish.c
 tools/test-track-display-name-production.py
 tools/test-boss-reverb-production.py

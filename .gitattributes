@@ -2,3 +2,4 @@
 *.sh text eol=lf
 *.py text eol=lf
 *.yml text eol=lf
+include/platform/native_saphi_sources.inc text eol=lf

@@ -409,6 +409,8 @@ size_t cut_vrm(const unsigned char *p, size_t size)
     return 0;
 }
 
+#include "native_xdelta_reviewed_packs.hpp"
+
 /* ---- Pack descriptor (<patch stem>.ctrpack.json), reviewed offline. */
 struct TrackMeta
 {
@@ -1326,6 +1328,7 @@ extern "C" int XdeltaImport_Scan(const XdeltaImportRequest *request, XdeltaImpor
         /* 2. The optional pack descriptor. */
         Descriptor descriptor;
         bool haveDescriptor = false;
+        bool bundledDescriptor = false;
         {
             std::string path = request->descriptorPath ? request->descriptorPath
                                                        : path_dir(patchPath) + "/" + path_stem(patchPath) + ".ctrpack.json";
@@ -1340,15 +1343,27 @@ extern "C" int XdeltaImport_Scan(const XdeltaImportRequest *request, XdeltaImpor
                     if (size && std::fread(bytes.data(), 1, bytes.size(), file.get()) != bytes.size())
                         throw std::runtime_error("Cannot read the descriptor");
                     descriptor = parse_descriptor(bytes, summary.patchSha256);
-                    scan->sourceUrl = descriptor.sourceUrl;
                     haveDescriptor = true;
-                    set_text(summary.descriptorSha256, sizeof summary.descriptorSha256, descriptor.sha256);
                 }
                 catch (const std::exception &e)
                 {
                     set_text(summary.descriptorNote, sizeof summary.descriptorNote,
                              limit_codepoints(std::string("Pack descriptor not used: ") + e.what(), 90));
                 }
+            }
+            if (!request->descriptorPath && std::strcmp(summary.patchSha256, kLrg2Patch) == 0 &&
+                (!haveDescriptor || descriptor.sha256 == kLrg2OlderDescriptor))
+            {
+                const auto *first = reinterpret_cast<const unsigned char *>(kLrg2Descriptor);
+                descriptor = parse_descriptor({first, first + sizeof kLrg2Descriptor - 1}, summary.patchSha256);
+                haveDescriptor = true;
+                bundledDescriptor = true;
+                set_text(summary.descriptorNote, sizeof summary.descriptorNote, "Using reviewed Lolo Racing GP 2 metadata");
+            }
+            if (haveDescriptor)
+            {
+                scan->sourceUrl = descriptor.sourceUrl;
+                set_text(summary.descriptorSha256, sizeof summary.descriptorSha256, descriptor.sha256);
             }
         }
 
@@ -1514,6 +1529,24 @@ extern "C" int XdeltaImport_Scan(const XdeltaImportRequest *request, XdeltaImpor
 #endif
             const char *hiddenReason = "This level was left unused in the adventure.";
             const std::string vrmHash = hex_sha256(candidate.vrm.data(), candidate.vrm.size());
+#ifdef CTR_TRACK_IDENTITY_LIVE
+            TrackMeta reviewedMeta;
+            if (bundledDescriptor || !meta || (!meta->excludeRelic && (!meta->laps || !meta->relic)))
+            {
+                const auto reviewed = ap_track_registry_patch_relic(summary.patchSha256, c.index,
+                    levHash.c_str(), candidate.lev.size(), vrmHash.c_str(), candidate.vrm.size());
+                if (reviewed.laps && (bundledDescriptor || !meta ||
+                    ((!meta->laps || meta->laps == (unsigned)reviewed.laps) && !meta->relic)))
+                {
+                    if (meta) reviewedMeta = *meta;
+                    reviewedMeta.laps = reviewed.laps;
+                    reviewedMeta.relic = true;
+                    std::copy(std::begin(reviewed.ticks), std::end(reviewed.ticks), reviewedMeta.ticks);
+                    meta = &reviewedMeta;
+                }
+            }
+#endif
+            (void)bundledDescriptor;
             /* Name sources in order: the pack descriptor, the curated table of
                tester names (patch hash and slot), the known-track table,
                then a plain label the player can edit before installing. */

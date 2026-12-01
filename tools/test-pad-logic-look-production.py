@@ -49,7 +49,18 @@ assert "AP_PadLogicLook" not in state and "AP_LocationLogicState" not in state
 assert pads.count("AP_PadLogicLook(") == 2  # the definition and its one caller
 
 cls = body(logic, "int AP_LocationLogicState(long long code)")
-assert "AP_PadLogicStateOf(&ctr_win_logic, &env, (long)code)" in cls and "AP_WinEnvNow()" in cls
+assert "AP_PadLogicStateOf(&ctr_win_logic, &env, (long)code)" in cls and "AP_LocationLogicEnv()" in cls
+display_env = body(logic, "AP_WinLogicEnv AP_LocationLogicEnv(void)")
+assert "AP_WinEnvNow()" in display_env
+assert "env.item_count = AP_LocationItemCount;" in display_env
+assert "env.item_count_includes_start = 1;" in display_env
+assert "env.unreliable = g_location_tally.overflow;" in display_env
+explain = body(tracker, "static void AP_TrackerDrawCheckRow(")
+assert "AP_LocationLogicEnv()" in explain and "AP_TrackerLogicReason(&ctr_win_logic, &env," in explain
+draw = body(tracker, "static void AP_TrackerDraw(void)")
+checks_open = draw.index("if (ap_tracker.checks_open && ap_tracker.count)")
+assert "AP_TrackerDrawChecks();\n\t\treturn;" in draw[checks_open:]
+assert checks_open < draw.index("AP_TrackerDrawGoals();") < draw.index("AP_TrackerDrawLegend();")
 assert "#include \"ap_pad_logic_look.h\"" in hooks_h
 
 # The three surfaces and the rebuild key read AP_PadLook, nothing private.

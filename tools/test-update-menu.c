@@ -17,8 +17,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <common.h>
+#include <text_box.h>
 #include "ap_hooks.h"
-#include "ap_version.h"
+#define AP_VERSION_H
+// Keep the two identities distinct even when the source is stamped for stable.
+#define CTR_AP_COMPAT_VERSION "v0.3.0"
+#define CTR_AP_VERSION "v0.3.0-alpha8-linux-and-steamdeck-candidate-1"
 #include "ap_link.h"
 #include "platform/native_config.h"
 #include "ap_update.h"
@@ -31,16 +35,21 @@ NativeConfig g_config;
 static int fake_status = AP_UPD_NONE;
 static int fake_solo, fake_startup, fake_apply_result = 1, fake_relaunch = 1;
 static int checks_started, downloads, cancels, dismissals, applies, relaunches, confirms, saves, quits;
+static int check_used_build_version, startup_used_build_version;
 static char checked_declined[32], base_dir[32];
 
 void ap_update_set_asset_dir(const char *dir) { (void)dir; }
 void ap_update_set_base_dir(const char *dir) { snprintf(base_dir, sizeof base_dir, "%s", dir); }
-int ap_update_startup(const char *running_tag) { (void)running_tag; return fake_startup; }
+int ap_update_startup(const char *running_tag)
+{
+	startup_used_build_version = running_tag && strcmp(running_tag, CTR_AP_VERSION) == 0;
+	return fake_startup;
+}
 void ap_update_confirm_started(void) { ++confirms; }
 void ap_update_check_start(const char *running_tag, const char *declined)
 {
-	(void)running_tag;
 	++checks_started;
+	check_used_build_version = running_tag && strcmp(running_tag, CTR_AP_VERSION) == 0;
 	snprintf(checked_declined, sizeof checked_declined, "%s", declined);
 }
 int ap_update_status(char *tag, int tag_bytes, int *progress_permille)
@@ -71,12 +80,20 @@ int ap_update_relaunch(void) { ++relaunches; return fake_relaunch; }
 
 // ── the game around it ──
 static char screen[8][64];
-static int lines;
+static int lines, showing_version_box;
 void DecalFont_DrawLineOT(char *str, int posX, int posY, s16 fontType, int flags, uint32_t *ot)
 {
 	(void)posX; (void)posY; (void)fontType; (void)flags; (void)ot;
 	if (lines < 8)
 		snprintf(screen[lines++], sizeof screen[0], "%s", str);
+}
+void DecalFont_DrawLineBox(const char *text, int x, int y, int width, short font, int flags,
+                           int mode, int slot, unsigned int *ot)
+{
+	if (mode == TEXT_MARQUEE && slot == TEXT_SLOT_UPDATE && width > 0 &&
+	    strcmp(text, "You have " CTR_AP_VERSION ".") == 0)
+		showing_version_box = 1;
+	DecalFont_DrawLineOT((char *)text, x, y, font, flags, ot);
 }
 void RECTMENU_DrawInnerRect(RECT *r, int x, uint32_t *ot) { (void)r; (void)x; (void)ot; }
 void AP_AppendLog(const char *line) { (void)line; }
@@ -132,7 +149,7 @@ static int shown(const char *text)
 // One frame on the settled main menu. Returns what RECTMENU would see.
 static int frame(int tap)
 {
-	lines = 0;
+	lines = showing_version_box = 0;
 	sdata->frameCounter++;
 	sdata->buttonTapPerPlayer[0] = (u32)tap;
 	AP_UpdateTick(&gt);
@@ -161,6 +178,7 @@ static void reset_all(void)
 	downloads = cancels = dismissals = applies = relaunches = confirms = saves = quits = checks_started = 0;
 	g_config.updateCheck = true;
 	g_config.updateDeclined[0] = 0;
+	check_used_build_version = startup_used_build_version = 0;
 	unsetenv("SteamGameId");
 	at_menu();
 }
@@ -169,8 +187,8 @@ static void test_gates(void)
 {
 	reset_all();
 	fake_status = AP_UPD_OFFER;
-	expect(frame(0) == 1 && shown("v9.9.9 AVAILABLE") && shown("You have " CTR_AP_COMPAT_VERSION),
-	       "the offer shows on the settled main menu with both versions");
+	expect(frame(0) == 1 && shown("v9.9.9 AVAILABLE") && showing_version_box,
+	       "the offer shows both versions and scrolls the full build label if needed");
 	expect(downloads == 0, "nothing downloads before the player confirms");
 
 	gt.gameMode1 = 0;
@@ -208,6 +226,8 @@ static void test_offer(void)
 	fake_status = AP_UPD_OFFER;
 	frame(0);
 	expect(checks_started == 1, "the check starts once on launch");
+	expect(check_used_build_version, "selection and download receive the build version");
+	expect(startup_used_build_version, "startup recovery receives the build version");
 	frame(0);
 	expect(checks_started == 1, "and not again");
 	frame(BTN_TRIANGLE);

@@ -88,7 +88,7 @@ static const char *const s_box_track_names[CTR_CFG_BOX_TRACK_COUNT] = {
 	"SLIDE_COLISEUM", "TURBO_TRACK"
 };
 
-extern "C" unsigned int ctr_cfg_box_placement_revision(void)
+extern "C" unsigned int ctr_cfg_parse_revision(void)
 {
 	return s_seedcfg_parse_revision;
 }
@@ -1659,6 +1659,8 @@ void ap_seedcfg_parse_json(const nlohmann::json &j)
 	ctr_cfg.shop_hints_progression_only = 0;
 	ctr_cfg.trap_display = 0;
 	ctr_cfg.trap_display_salt = 0;
+	ctr_cfg.shop_trap_items = 0;
+	ctr_cfg.shop_trap_items_salt = 0;
 	ctr_cfg.seed_box_locations = 0;
 	// Podium checks -> disabled + all rungs absent (-1) until parsed below.
 	ctr_cfg.podium_enabled = 0;
@@ -1699,8 +1701,8 @@ void ap_seedcfg_parse_json(const nlohmann::json &j)
 	static const char *const kAdditiveContentFields[] = {"reserve_top_up", "spoiler_items", "pad_hints_wait_for_spoiler",
 	                                                    "pad_hints_progression_only", "shop_hints_progression_only",
 	                                                    "pad_approach_hints"};
-	// Trap Display (ruled 2026-11-06) adds two integer fields the same way.
-	static const char *const kAdditiveIntFields[] = {"trap_display", "trap_display_salt"};
+	static const char *const kAdditiveIntFields[] = {"trap_display", "trap_display_salt",
+	                                                "shop_trap_items", "shop_trap_items_salt"};
 	// Character looks (JL2) add one list of item names, present only when the
 	// YAML allows a look. Native reads nothing from it: looks are driven by
 	// received items. It is metadata for trackers and the [AP CFG] log.
@@ -1760,6 +1762,20 @@ void ap_seedcfg_parse_json(const nlohmann::json &j)
 			if (j["ctr_options"].contains("character_looks") && j["ctr_options"]["character_looks"].is_array())
 				ap_cfg_log("[AP CFG] character_looks: %d look(s) allowed in the item pool\n",
 				           (int)j["ctr_options"]["character_looks"].size());
+			{
+				const auto &options = j["ctr_options"];
+				auto modeField = options.find("shop_trap_items");
+				auto saltField = options.find("shop_trap_items_salt");
+				long long mode, salt;
+				if (modeField != options.end() && saltField != options.end() &&
+				    hit_int(*modeField, &mode) && mode >= 1 && mode <= 3 &&
+				    hit_int(*saltField, &salt) && salt >= 0 && salt <= 0x7fffffffLL)
+				{
+					ctr_cfg.shop_trap_items = (int)mode;
+					ctr_cfg.shop_trap_items_salt = (unsigned)salt;
+					ap_cfg_log("[AP CFG] shop_trap_items=%d\n", ctr_cfg.shop_trap_items);
+				}
+			}
 			{
 				// Display only, so a value this build does not know shows traps
 				// as traps instead of refusing the room.

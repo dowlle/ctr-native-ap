@@ -397,8 +397,19 @@ passed the client's checks.
 
 To use a Ready track with a public source, open **Options > Custom Tracks**,
 select the track and choose **Export YAML**. Copy or save the entry and add it
-to the `custom_tracks` list of the player YAML. To export your track selections
-in a player YAML, choose **Save YAML for a room** in **Play Solo > Custom Tracks**.
+to the `custom_tracks` list of the player YAML. In the Library controls,
+**Export Ready YAML** saves a complete player YAML in `solo/exports`. It uses
+one room-ready revision per installed track with a public download or patch
+source. When a track's race and Relic Race use separate files, it exports both
+pairs in one entry.
+
+Choose **Save YAML for a room** on the **Play Solo > Review** or **Custom
+Tracks** screen to save the current player name, preset or imported options,
+and any edited options and track picks in `solo/yamls`. With two to four local
+players, this saves one YAML containing a document for each player, in the
+selected order, with that player's name and chosen settings. Both actions show the
+saved path. Use the saved player YAML with Archipelago's room generator.
+
 Each entry uses `track_key`, and includes file checks, the lap count and the
 track's capabilities. A track with restart points and AI paths
 (`checkpoints` and `ai_nav`) can also race a boss.

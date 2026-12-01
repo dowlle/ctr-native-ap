@@ -313,9 +313,8 @@ int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max)
 			}
 			else if (row->scan != AP_SEED_SCAN_READY)
 			{
-				struct TrackSource found;
-				if (TrackSources_Find(pkg->lev_sha256, pkg->vrm_sha256, &found) && found.kind == TRACK_SOURCE_PATCH)
-					TrackSources_Hint(pkg->lev_sha256, pkg->vrm_sha256, row->source_hint, sizeof row->source_hint);
+				TrackSources_HintKind(pkg->lev_sha256, pkg->vrm_sha256, TRACK_SOURCE_PATCH,
+				                      row->source_hint, sizeof row->source_hint);
 			}
 			// Merged mode builds: a main pair that is already installed (by patch
 			// import or by hand) needs no source of its own; the relic pair

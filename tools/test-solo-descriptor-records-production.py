@@ -622,6 +622,20 @@ int main(int, char **argv) {
         assert(read("tracks/" + n) == saphi && read("tracks/" + lb) == lrg2 && !fs::exists(base + "/solo/tracks/" + sb));
         assert(!loggedFile("refused"));
 
+        // A patch with the same course bytes but no authored laps or targets
+        // cannot replace the verified Relic entry from the other edition.
+        clean();
+        auto verifiedRelic = nlohmann::json::parse(saphi);
+        verifiedRelic["uuid"] = "11111111-2222-5333-8444-555555555555";
+        verifiedRelic["relic_targets"] = {{"sapphire", 62400}, {"gold", 48000}, {"platinum", 36480}};
+        auto otherEdition = verifiedRelic;
+        otherEdition["uuid"] = "22222222-2222-5333-8444-555555555555";
+        otherEdition.erase("laps");
+        otherEdition.erase("relic_targets");
+        write("tracks/" + n, verifiedRelic.dump());
+        assert(AP_Solo_RecordImportedTrack("nina", "1.0.0", otherEdition.dump().c_str(), 1));
+        assert(read("tracks/" + n) == verifiedRelic.dump());
+
         // b) Install order Saphi then import: the importer's fresh LRG2 build
         // waits for laps under its own name; the installed Saphi build keeps
         // its entry (main replaced it, and Play Solo lost the Saphi build).

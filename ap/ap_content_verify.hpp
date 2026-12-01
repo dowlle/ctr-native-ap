@@ -57,6 +57,7 @@ static const struct { const char *content_id, *revision, *lev_sha256; int rank; 
     {"country-speedway", "1.3.1", "504946fdd87d040cce6dfadcf158759b53962d2a08b41002ad97949051b3d996", 0, 6},
     {"haven-stadium", "1.1.0", "37f2daddfe7fd988b091b914536737f77a3ac07384e120a25b7e3d69386e3188", 1, 6},
     {"inferno-island", "1.3.0", "d8863cf0274fc29ac8e2118e666604ddc80ebbe49d5c747dd91acec6a07dfd32", 0, 6},
+    {"yoshi-circuit", "1.1.0", "5728e57919f873d84c84e8372db4b44bc104c9d7472e89be127def6012293ecf", 1, 7},
 };
 static const int64_t kItemBase = 35010000, kKeyItem = 35010014;
 static const int64_t kItemsanityFirst = 35016000, kItemsanityLast = 35016021;
@@ -77,7 +78,7 @@ struct Node { Op op; int count; std::vector<int64_t> codes; std::vector<int> kid
 struct Region { std::vector<int> gates; int lock = -1; bool income = false, mask = false; };
 struct Route {
     int region = -1, stage = -1, lock = -1, need = 0;
-    bool boss = false, mask = false;
+    bool boss = false, mask = false, boost_with_mask = false;
     std::vector<int64_t> first;
 };
 // SHOP: a Wumpa Shop slot, its hub's Key floor (`target`) and income.
@@ -87,7 +88,7 @@ struct Loc {
     int64_t code = 0;
     Kind kind = PAD;
     int region = -1, lock = -1, boost = 0, arm = ARM_NONE, arm_families = 0, weapon = -1, target = -1;
-    bool stats = false, door = false, mask = false;
+    bool stats = false, door = false, mask = false, boost_with_mask = false;
     std::vector<int> stages;          // PAD: one stage-2 gate per route, all set, else empty
     std::vector<int64_t> first;       // PAD: the first race's checks, one needed, for a check of a later race
     std::vector<Route> routes;        // SHARED, LEG, ITEMSANITY, HIT
@@ -613,6 +614,7 @@ static Model build() {
         const J &first = routes.at(0);
         const auto boost = state.boosts.find(L.code);
         L.boost = boost == state.boosts.end() ? 0 : boost->second;
+        L.boost_with_mask = c.contains("boost_with_mask");
         L.stats = state.stat_checks.count(L.code) != 0;
         L.lock = lock_of(*pads.at(first.at("own_pad_id").get<std::string>()));
         L.door = door.count(L.code) != 0;
@@ -661,7 +663,7 @@ static Model build() {
         // stage gate and first race; a cup route needs the finish of every
         // earlier leg; a boss route its encounter. The check's rank is on top,
         // bound to the route pad's racer lock.
-        if (kind == "weapon_crate" || kind == "wumpa_crate" || kind == "wumpa_fruit" ||
+        if (L.boost_with_mask || kind == "weapon_crate" || kind == "wumpa_crate" || kind == "wumpa_fruit" ||
             ((kind == "wumpa" || kind == "podium") &&
              std::any_of(routes.begin(), routes.end(), [](const J &r) { return !r.at("leg_id").is_null() || !r.at("encounter_id").is_null(); }))) {
             L.kind = RACE;
@@ -672,6 +674,7 @@ static Model build() {
                 R.lock = lock_of(*pads.at(r.at("own_pad_id").get<std::string>()));
                 R.mask = needs_mask(r);
                 R.need = L.boost;
+                R.boost_with_mask = L.boost_with_mask && (r.at("mode") == "trophy" || r.at("mode") == "ctr");
                 if (!r.at("leg_id").is_null())
                     R.need = std::max(R.need, leg_boost(*entries.at(r["entry_id"].get<std::string>()),
                                                         r.at("leg_id").get<std::string>(), false, tracks, packages, o));
@@ -858,6 +861,10 @@ struct Sweep {
     // with_boost for one route of a RACE check (row 10i): the route's rank on
     // its pad's racer lock; the weapon alternative only at the check's rank.
     bool route_boost(const Loc &L, const Route &r) const {
+        if (L.boost_with_mask)
+            return (r.need && AP_VerifyCapabilityGate(&o, dense, r.lock, r.need, 0)) ||
+                   (r.boost_with_mask && mask_gate(m.itemsanity) &&
+                    AP_VerifyCapabilityGate(&o, dense, r.lock, kUsf, 0));
         if (!r.need && !L.stats) return true;
         if (AP_VerifyCapabilityGate(&o, dense, r.lock, r.need, L.stats)) return true;
         if (r.need != L.boost) return false;

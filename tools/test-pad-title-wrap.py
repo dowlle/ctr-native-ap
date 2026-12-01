@@ -18,6 +18,7 @@ allows (105 bytes), and checks for each name that:
 It also pins the wiring in AH_WarpPad.c: the credit keeps its scroll, the retail name keeps the
 old single line, the racer line and the feed move with the name. Run from the repository root.
 """
+import ast
 from pathlib import Path
 import json
 import re
@@ -61,8 +62,12 @@ for m in re.finditer(r'\{"[a-z0-9-]+", "([^"]+)"\}', source("platform/native_tra
     names.add(m.group(1))
 for m in re.finditer(r'\{"[0-9a-f]{64}", "([^"]+)"\}', source("platform/native_xdelta_names.hpp")):
     names.add(m.group(1))
-for m in re.finditer(r'TS_(?:SAPHI|PATCH)\("[0-9a-f]{64}", "[0-9a-f]{64}", "([^"]+)"', source("include/platform/native_track_sources.inc")):
+for m in re.finditer(r'TS_PATCH\("[0-9a-f]{64}", "[0-9a-f]{64}", "([^"]+)"', source("include/platform/native_track_sources.inc")):
     names.add(m.group(1))
+for m in re.finditer(r'TS_SAPHI\("[0-9a-f]{64}", "[0-9a-f]{64}", ("(?:[^"\\]|\\[0-7]{3})*")',
+                     source("include/platform/native_saphi_sources.inc")):
+    # The generator writes non-ASCII title bytes as fixed-width octal escapes.
+    names.add(ast.literal_eval("b" + m.group(1)).decode("utf-8"))
 roster = sorted({fold_banner(n) for n in names if n.strip()})
 assert len(roster) > 120, len(roster)
 assert "NINA'S NIGHTMARE" in roster

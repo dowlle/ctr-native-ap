@@ -104,16 +104,22 @@ int Platform_SetClipboardText(const char *text) { (void)text; clipboardSets++; r
 #define CAT_ROWS 12
 static struct CustomSaphiRevision cat[CAT_ROWS];
 static int catCount, refreshResult = -1, refreshStarts, installResult = -1, installStarts;
-int CustomSaphi_StartRefresh(void) { refreshStarts++; return 1; }
+static const struct CustomSaphiRevision *testCompanion;
+static const char *repairedRacePin;
+int CustomSaphi_StartRefresh(const char *assets) { (void)assets; refreshStarts++; return 1; }
 int CustomSaphi_PollRefresh(struct CustomSaphiCatalogue **out, char *error, size_t n)
 { if (refreshResult == 1) *out = (void *)2; if (refreshResult == -2) snprintf(error, n, "Offline"); return refreshResult; }
 void CustomSaphi_Free(struct CustomSaphiCatalogue **p) { *p = NULL; }
 size_t CustomSaphi_Count(const struct CustomSaphiCatalogue *p) { return p ? (size_t)catCount : 0; }
 const struct CustomSaphiRevision *CustomSaphi_Row(const struct CustomSaphiCatalogue *p, size_t i) { (void)p; return &cat[i]; }
-int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r, const char *a) { (void)r; (void)a; installStarts++; return 1; }
+const struct CustomSaphiRevision *CustomSaphi_FindRelicCompanion(const struct CustomSaphiCatalogue *c,
+    const struct CustomSaphiRevision *r) { (void)c; (void)r; return testCompanion; }
+int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r, const struct CustomSaphiRevision *companion,
+    const char *a, const char *pin) { (void)r; (void)companion; (void)a; repairedRacePin = pin; installStarts++; return 1; }
 int CustomSaphi_StartMusicRepair(const struct CustomSaphiCatalogue *c, const char *a) { (void)c; (void)a; return 1; }
 int CustomSaphi_PollMusicRepair(int *repaired) { (void)repaired; return -1; }
-int CustomSaphi_PollInstall(char pin[65], char *e, size_t n) { (void)e; (void)n; if (installResult == 1) strcpy(pin, "fixture"); return installResult; }
+int CustomSaphi_PollInstall(char pin[65], char *e, size_t n)
+{ if (installResult == 1) { strcpy(pin, "fixture"); if (e && n) e[0] = 0; } return installResult; }
 
 /* ---- the track author permission check (A4-74) ----
    The real resolver is ap/ap_track_consent.cpp (tools/test-track-consent.cpp);
@@ -182,6 +188,16 @@ int ap_net_slot_name(char *buf, int n) { snprintf(buf, (size_t)n, "AppieCTR"); r
 
 /* ---- release-profile package files ---- */
 static int relicSet, relicTicks[3], relicSaves, relicClears, yamlSaves, storeYamlCopies, storeYamlSaves;
+static int readyYamlState, readyYamlStarts;
+int AP_Solo_ExportReadyYamlStart(void) { readyYamlStarts++; readyYamlState = AP_SOLO_JOB_RUNNING; return 1; }
+void AP_Solo_ExportReadyYamlResult(char *out, size_t size)
+{
+    snprintf(out, size, "Exported 21 tracks, 2 omitted. Saved to: solo/exports/ready-tracks-17ac.yaml");
+}
+int AP_Solo_JobState(void) { return readyYamlState; }
+const char *AP_Solo_JobErrorText(void) { return "Could not save the YAML."; }
+void AP_Solo_JobClear(void) { readyYamlState = AP_SOLO_JOB_IDLE; }
+void AP_Solo_JobCancel(void) { AP_Solo_JobClear(); }
 int AP_Solo_ExportTrackYaml(const struct CustomTrackLibraryEntry *entry, int save, char *out, size_t size)
 {
     CHECK(entry && entry->installed);
@@ -392,6 +408,7 @@ static void entry(int i, const char *title, const char *version, int trackID, in
     snprintf(lib[i].local.uuid, sizeof lib[i].local.uuid, "uuid-%d", trackID ? trackID : 900 + i);
     lib[i].installed = 1; lib[i].local.trackID = trackID; lib[i].local.arcade = arcade; lib[i].local.timeTrial = 1;
     lib[i].local.laps = 3;
+    lib[i].local.hasRaceSettings = 1;
     lib[i].local.permissionTrackID = trackID;
     lib[i].local.xdelta = xdelta; lib[i].local.levID = trackID * 10; lib[i].local.vrmID = trackID * 10 + 1;
     if (!arcade) snprintf(lib[i].local.arcadeReason, sizeof lib[i].local.arcadeReason, "Grid: 3 of 8");
@@ -552,6 +569,17 @@ int main(void)
     s_contentStoreWanted = 0;
     frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL); CHECK(s_contentStoreWanted == 1 && refreshStarts == 2);
     s_contentStoreWanted = 0; s_ctMessage[0] = 0;
+    frame(BTN_DOWN, "library-bulk-export"); CHECK(s_ctControlSel[0] == 4 && has("Export Ready YAML"));
+    frame(BTN_CROSS | BTN_SQUARE, NULL);
+    CHECK(readyYamlStarts == 1 && s_ctExporting && s_ctFocus == CT_FOCUS_CONTROLS);
+    revisit();
+    frame(BTN_R1, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctExporting);
+    readyYamlState = AP_SOLO_JOB_DONE;
+    frame(0, NULL); CHECK(!s_ctExporting && s_ctSub == CT_SUB_INFO);
+    revisit();
+    frame(0, "library-bulk-export-saved"); CHECK(has("Exported 21 tracks") && has("ready-tracks-17ac.yaml"));
+    frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_CONTROLS);
+    frame(BTN_UP, NULL);
     /* Search: the keyboard opens; cancel restores the old query. */
     frame(BTN_UP, NULL); frame(BTN_UP, NULL); CHECK(s_ctControlSel[0] == 1);
     strcpy(s_saphiQuery, "coco");
@@ -1130,6 +1158,87 @@ int main(void)
     }
     seedSelected = 0; s_ctSub = CT_SUB_NONE; pkgStatus.state = CTR_CT_MANAGER_READY; permDenyCount = 0;
 
+    {
+        struct CustomTrackLibraryEntry entry = {0};
+        struct CustomSaphiRevision source = {0};
+        struct CT_LibView view = {0};
+        char modes[128];
+        source.sourceLaps = 3;
+        source.relicTicks[0] = 62400; source.relicTicks[1] = 48000; source.relicTicks[2] = 36480;
+        entry.installed = 1; entry.local.arcade = 1; entry.local.timeTrial = 1; entry.local.laps = 3;
+        entry.local.hasRaceSettings = 1;
+        strcpy(entry.local.relicReason, "No verified Relic targets");
+        view.installed = &entry;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&source, &entry));
+        CT_ModesText(&view, modes, sizeof modes);
+        CHECK(strstr(modes, "Arcade, Time Trial") && strstr(modes, "No verified Relic targets"));
+        memcpy(entry.local.relicTicks, source.relicTicks, sizeof source.relicTicks);
+        entry.local.relic = 1;
+        CHECK(!MM_CustomSourceNeedsRelicUpdate(&source, &entry));
+        CT_ModesText(&view, modes, sizeof modes);
+        CHECK(strstr(modes, "Relic Race") && strstr(modes, "Arcade, Time Trial"));
+    }
+    {
+        entry(0, "Sid House", "1.1.0", 59, 1, 0);
+        entry(1, "Sid House", "1.1.0", 59, 1, 0);
+        lib[0].local.relic = lib[1].local.relic = 1;
+        lib[0].local.relicTicks[0] = 62400;
+        lib[1].local.relicTicks[0] = 86400;
+        lib[1].local.reviewedRaceData = 1;
+        s_contentLibrary.entries = lib;
+        s_contentLibrary.count = 2;
+        s_saphiCatalogue = NULL;
+        s_ctFilter = CT_FILTER_INSTALLED;
+        s_saphiQuery[0] = 0;
+        CT_BuildLibrary();
+        int selected = 0;
+        for (int i = 0; i < s_ctItemCount; ++i)
+        {
+            if (s_ctItems[i].kind != CT_ITEM_INSTALLED) continue;
+            struct CT_LibView view;
+            CT_View(&s_ctItems[i], &view);
+            if (view.trackID != 59) continue;
+            CHECK(view.installed == &lib[1] && view.installed->local.relicTicks[0] == 86400);
+            selected++;
+        }
+        CHECK(selected == 1 && lib[0].local.relicTicks[0] == 62400);
+
+        entry(0, "Country Speedway", "1.3.0", 24, 1, 0);
+        entry(1, "Country Speedway", "1.3.0", 24, 1, 0);
+        lib[0].local.laps = 3;
+        lib[0].local.reviewedRaceData = 1;
+        lib[1].local.laps = 2;
+        struct CustomSaphiRevision authored = {0};
+        authored.current = 1;
+        authored.sourceLaps = 2;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&authored, &lib[0]));
+        CHECK(!MM_CustomSourceNeedsRelicUpdate(&authored, &lib[1]));
+        CHECK(MM_CustomInstalledMetadataPreferred(&lib[1], &lib[0]));
+        CHECK(!MM_CustomInstalledMetadataPreferred(&lib[0], &lib[1]));
+        lib[0].local.reviewedRaceData = 0;
+        lib[0].local.hasRaceSettings = 0;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&authored, &lib[0]));
+        authored.sourceLaps = 3;
+        CHECK(MM_CustomSourceNeedsRelicUpdate(&authored, &lib[0]));
+
+        entry(0, "Country Speedway", "1.3.0", 24, 1, 0);
+        catrow(0, "Country Speedway", "1.3.0", 24);
+        catrow(1, "Country Speedway", "1.3.1", 24);
+        cat[0].current = 1;
+        cat[0].sourceLaps = 3;
+        cat[0].sca.id = 800;
+        cat[1].lev.id = 906;
+        cat[1].vrm.id = 907;
+        memset(lib[0].manifestSha256, 'a', 64);
+        s_contentLibrary.count = 1;
+        testCompanion = &cat[1];
+        libraryBusy = seedBusy = s_saphiDownloading = 0;
+        int older = 0;
+        CHECK(!MM_CustomSourceInstalled(&cat[0], &older) && older);
+        CT_StartSaphiInstall(&cat[0], NULL);
+        CHECK(s_saphiDownloading && repairedRacePin == lib[0].manifestSha256);
+        testCompanion = NULL;
+    }
     CHECK(scrollBars > 0);
     printf("custom tracks screen: %d checks, %d failures\n", checks, failures);
     return failures != 0;

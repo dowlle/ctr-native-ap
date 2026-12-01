@@ -109,10 +109,34 @@ bool ap_https_get(const char *host, const std::string &path, size_t max_bytes,
 // with error set when the bytes are not a usable registry.
 int ap_track_registry_parse_check(const std::vector<unsigned char> &bytes, std::string &error);
 
+struct ApTrackRelicRace
+{
+	int laps = 0;
+	int ticks[3] = {};
+};
+
+// Exact file pins and source identity must both match. When a Saphi catalogue
+// omits a hash, a 65-byte expected output can supply it for download verification.
+// Ambiguity yields no data.
+ApTrackRelicRace ap_track_registry_patch_relic(const char *patch_sha256, int bigfile_index,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes);
+ApTrackRelicRace ap_track_registry_saphi_relic(int track_id, int lev_id, int vrm_id,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes,
+	char *expected_lev = nullptr, char *expected_vrm = nullptr);
+
 // The names a registry track credits, in registry order (permission check,
 // A4-74). False when the track is unknown or a credit is unreadable.
 bool ap_track_registry_credits(const std::string &track_key, std::vector<std::string> &names);
 std::string ap_track_registry_canonical_key(const std::string &key);
+
+// Validated size and source information for the YAML export's pin lookup.
+struct ApTrackRegistrySourcePins
+{
+	std::string lev, vrm;
+	uint32_t lev_bytes, vrm_bytes;
+	bool downloadable;
+};
+std::vector<ApTrackRegistrySourcePins> ap_track_registry_source_pins();
 
 // Merged mode builds (MR2): a track whose race modes are in one LEV/VRM pair
 // and whose Relic Race is in another, with the Relic targets its track entry
@@ -124,6 +148,7 @@ struct ApTrackModePairPins
 	uint32_t race_lev_bytes = 0, race_vrm_bytes = 0, relic_lev_bytes = 0, relic_vrm_bytes = 0;
 	int targets[3] = {0, 0, 0}; // sapphire, gold, platinum
 	bool registry = false;      // from the registry's mode_pairs, else the built-in table
+	int relic_laps = 0;         // when reviewed for the exact Relic pair
 };
 
 // The registry's mode_pairs (live or cached copy) first, then the client's

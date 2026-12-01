@@ -46,6 +46,8 @@ static void load_cache() { g_pairs.insert(g_pairs.end(), g_cachePairs.begin(), g
 extern "C" void ap_track_registry_prepare_identity(const char *, int (*)(const void *), const void *) { load_cache(); }
 extern "C" int ap_track_registry_status(int *, char *, int) { return g_registryStatus; }
 extern "C" int ap_track_registry_refresh(const char *) { load_cache(); return 1; }
+ApTrackRelicRace ap_track_registry_saphi_relic(int, int, int, const char *, uint32_t, const char *, uint32_t,
+                                             char *, char *) { return {}; }
 std::string ap_track_registry_canonical_key(const std::string &key) { return key; }
 std::vector<APSoloModePair> AP_SoloKnownModePairs() { return g_pairs; }
 '''
