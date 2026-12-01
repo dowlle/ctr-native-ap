@@ -215,7 +215,7 @@ int AP_UpdateMenuFrame(void)
 		if (!g_config.updateCheck)
 			break; // switched off after the check started
 		snprintf(title, sizeof title, "UPDATE %s AVAILABLE", tag);
-	snprintf(line, sizeof line, "You have %s.", CTR_AP_VERSION);
+		snprintf(line, sizeof line, "You have %s.", CTR_AP_VERSION);
 		ap_upd_prompting = 1;
 		gGT->demoCountdownTimer = 900;
 		AP_UpdateDraw(title, line, "Updates this game client.", "Hosts need the new apworld.",
