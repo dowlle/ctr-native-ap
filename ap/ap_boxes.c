@@ -894,7 +894,7 @@ static void AP_BoxesRebuild(struct GameTracker *gGT, int level)
 	AP_BoxesClear();
 	s_level = level;
 	s_boxesPlaceGen = AP_Author_PlacementGeneration();
-	s_boxesCfgRev = ctr_cfg_box_placement_revision();
+	s_boxesCfgRev = ctr_cfg_parse_revision();
 	s_advMode = AP_BoxesRaceCarriesBoxes(gGT);
 	s_boxPresent = AP_BoxesPadRoutePolicy(gGT, level);
 
@@ -1434,7 +1434,7 @@ void AP_Boxes_OnFrame(struct GameTracker *gGT)
 	// after the pad opened, and the acceptance row is precisely that the boxes
 	// appear on the running race once the item lands.
 	if (level != s_level || AP_Author_PlacementGeneration() != s_boxesPlaceGen ||
-	    ctr_cfg_box_placement_revision() != s_boxesCfgRev ||
+	    ctr_cfg_parse_revision() != s_boxesCfgRev ||
 	    AP_BoxesRaceCarriesBoxes(gGT) != s_advMode ||
 	    AP_BoxesPadRoutePolicy(gGT, level) != s_boxPresent)
 		AP_BoxesRebuild(gGT, level);

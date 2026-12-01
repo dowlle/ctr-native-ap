@@ -614,6 +614,8 @@ typedef struct
 	// 1 as_progression, 2 mixed with trap_display_salt. Display only.
 	int trap_display;
 	unsigned trap_display_salt;
+	int shop_trap_items;
+	unsigned shop_trap_items_salt;
 	// ctr_options.box_locations (always emitted on ordinary rooms, present on a
 	// content-plan envelope exactly with its item_boxes record). Absent is off.
 	// Read only so Spoiler Items knows the seed has AP boxes, and therefore an
@@ -849,8 +851,8 @@ extern ctr_seed_config ctr_cfg;
 // Checks the authored count before a retail track may expose any box checks.
 // Logs each distinct mismatch once per parsed room; also refuses a malformed map.
 int ctr_cfg_box_placement_valid(int levelID, int nativeCount);
-// Changes on every slot-data parse so a live race rebuilds after reconnect.
-unsigned int ctr_cfg_box_placement_revision(void);
+// Changes on every slot-data parse, including reconnect to the same slot.
+unsigned int ctr_cfg_parse_revision(void);
 extern AP_CrystalChecks ctr_crystal_checks;
 extern AP_CupSweepConfig ctr_cup_sweeps;
 extern AP_WumpaShopConfig ctr_wumpa_shop;
