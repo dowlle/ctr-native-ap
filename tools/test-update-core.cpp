@@ -1991,7 +1991,10 @@ static void TestPrereleaseUpgrade()
 		CHECK_EQ(Apply(fs, in.exe, staged, offer.tag), OK);
 		// The player restores the old executable before reaching the menu.
 		CHECK(fs.replaceFile(nullptr, OldPath(in.exe), in.exe));
-		CHECK_EQ(StartupCheck(fs, in.exe, alpha), STARTUP_ROLLED_BACK);
+		const int restored = platform == PLATFORM_LINUX
+		                         ? ap_update_startup(alpha.c_str())
+		                         : StartupCheck(fs, in.exe, alpha);
+		CHECK_EQ(restored, STARTUP_ROLLED_BACK);
 		CHECK(!fs.exists(nullptr, MarkerPath(in.exe)) && ReadText(in.exe) == "OLD EXE");
 		CHECK(ReadText(OldPath(in.apworld)) == "OLD WORLD");
 		const std::string oldRuntime = OldPath(in.dir + "/solo-runtime");
