@@ -22,6 +22,7 @@ extern "C" {
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <filesystem>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -774,12 +775,18 @@ static bool package_capabilities(CustomPackageOwned *package, CustomPackageStore
     if (!CustomPackage_GetPairReport(package, &report)) return generatedTitle;
     const auto &m = report.measured;
     CustomPackageRelicTargets targets;
-    const char *relic = !m.relicCrates ? "No time crates"
-        : !CustomPackage_GetRelicTargets(package, &targets, nullptr, 0) ? "No relic times"
-        : excludeRelic ? "Relic excluded" : "";
+    unsigned int raceLaps = 0;
+    entry.local.hasRaceSettings = CustomPackage_GetRaceLaps(package, &raceLaps, nullptr, 0);
+    const char *relic = excludeRelic ? "Relic excluded"
+        : !m.relicCrates ? "No time crates"
+        : !entry.local.hasRaceSettings ? "No verified lap count"
+        : !CustomPackage_GetRelicTargets(package, &targets, nullptr, 0) ? "No verified Relic targets"
+        : targets.laps != raceLaps ? "Relic lap count differs" : "";
     const char *ctr = !(m.letterC == 1 && m.letterT == 1 && m.letterR == 1) ? "No CTR letters"
         : excludeTokens ? "Letters excluded" : "";
     entry.local.relic = !*relic;
+    if (entry.local.relic)
+        std::copy(std::begin(targets.ticks), std::end(targets.ticks), entry.local.relicTicks);
     entry.local.ctrChallenge = !*ctr;
     std::snprintf(entry.local.relicReason, sizeof entry.local.relicReason, "%s", relic);
     std::snprintf(entry.local.ctrChallengeReason, sizeof entry.local.ctrChallengeReason, "%s", ctr);
@@ -862,6 +869,11 @@ CustomPackageStoreEntry scan_entry(const std::string &prefix, const std::string 
     if (entry.verified)
     {
         CustomPackage_GetManifest(package, &entry.manifest);
+        std::error_code clockError;
+        const auto installed = std::filesystem::last_write_time(
+            std::filesystem::u8path(prefix + pin + "/manifest.json"), clockError);
+        entry.local.installedOrder = (clockError ? std::filesystem::file_time_type::min() : installed)
+            .time_since_epoch().count();
         std::memcpy(entry.local.uuid, entry.manifest.uuid, sizeof entry.local.uuid);
         entry.local.arcade = CustomOffline_PackageArcadeReason(package, entry.local.arcadeReason,
             sizeof entry.local.arcadeReason);
@@ -898,6 +910,8 @@ CustomPackageStoreEntry scan_entry(const std::string &prefix, const std::string 
                 if (track<=0 || lev<=0 || vrm<=0 || author.size()>=sizeof entry.local.author ||
                     std::any_of(author.begin(),author.end(),[](unsigned char c){return c<32 || c==127;})) continue;
                 entry.local.trackID=track;entry.local.levID=lev;entry.local.vrmID=vrm;entry.local.permissionTrackID=track;
+                entry.local.reviewedRaceData = entry.local.laps && source.contains("reviewed_race_data") &&
+                    source["reviewed_race_data"] == true;
                 if (source.contains("sca_media_id") && source["sca_media_id"].is_number_integer() && source["sca_media_id"]>0)
                     entry.local.scaID=source["sca_media_id"].get<int>();
                 std::memcpy(entry.local.author,author.c_str(),author.size()+1);

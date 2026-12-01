@@ -47,21 +47,21 @@ int XdeltaImport_ReplacedCount(void) { return 0; }
 int XdeltaImport_ReplacedCopy(int i,char a[65],char b[65],char c[37],char d[65],char e[65]) { (void)i;(void)a;(void)b;(void)c;(void)d;(void)e; return 0; }
 int XdeltaImport_KeptOldCopies(void) { return 0; }
 int OtherFX_Play(u32 a,int b) { (void)a;(void)b;return 0; }
-int CustomSaphi_StartRefresh(void) { return 1; }
+int CustomSaphi_StartRefresh(const char *assets) { (void)assets; return 1; }
 int CustomSaphi_PollRefresh(struct CustomSaphiCatalogue **out,char *error,size_t n)
 { if(refreshResult==1)*out=(void*)2; if(refreshResult==-2)snprintf(error,n,"Offline"); return refreshResult; }
 void CustomSaphi_Free(struct CustomSaphiCatalogue **p) { *p=NULL; }
 size_t CustomSaphi_Count(const struct CustomSaphiCatalogue *p) { return p ? 9:0; }
 const struct CustomSaphiRevision *CustomSaphi_Row(const struct CustomSaphiCatalogue *p,size_t i)
 { (void)p;return &rows[i]; }
-int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r,const char *a)
-{ (void)r;(void)a;starts++;return 1; }
+int CustomSaphi_StartInstall(const struct CustomSaphiRevision *r,const struct CustomSaphiRevision *companion,const char *a,const char *pin)
+{ (void)r;(void)companion;(void)a;(void)pin;starts++;return 1; }
 int CustomSaphi_StartMusicRepair(const struct CustomSaphiCatalogue *c,const char *a)
 { (void)c;(void)a;musicStarts++;musicResult=0;return 1; }
 int CustomSaphi_PollMusicRepair(int *repaired)
 { int s=musicResult;if(s==1){*repaired=1;musicResult=-1;}return s; }
 int CustomSaphi_PollInstall(char pin[65],char *e,size_t n)
-{ (void)e;(void)n;if(installResult==1)strcpy(pin,"fixture");return installResult; }
+{ if(installResult==1){strcpy(pin,"fixture");if(e&&n)e[0]=0;}return installResult; }
 int AP_Solo_PublishInstalledStore(const char *pin,char *error,size_t n)
 { (void)pin;publishCalls++;if(!publishOK)snprintf(error,n,"Index unavailable");return publishOK; }
 static char drawn[4096];

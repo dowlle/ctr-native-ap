@@ -294,6 +294,18 @@ static void CT_LibraryMarqueeOwner(const struct CT_LibItem *item, const struct C
     DecalFont_ResetLineBox(TEXT_SLOT_LIBRARY);
 }
 
+static int CT_SourcePreferred(const struct CustomSaphiRevision *a, const struct CustomSaphiRevision *b)
+{
+    if (a->current == b->current && ((a->modeTags ^ b->modeTags) & 1) &&
+        ((a->modeTags | b->modeTags) & 4) && !a->disabledReason[0] && !b->disabledReason[0])
+    {
+        const int aPaired = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, a) != NULL;
+        const int bPaired = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, b) != NULL;
+        if (aPaired != bPaired) return aPaired;
+    }
+    return MM_CustomSourcePreferred(a, b);
+}
+
 static const struct CustomSaphiRevision *CT_PreferredSource(int trackID)
 {
     const struct CustomSaphiRevision *best = NULL;
@@ -302,7 +314,8 @@ static const struct CustomSaphiRevision *CT_PreferredSource(int trackID)
     for (i = 0; i < CustomSaphi_Count(s_saphiCatalogue); i++)
     {
         const struct CustomSaphiRevision *r = CustomSaphi_Row(s_saphiCatalogue, i);
-        if (r->trackID == trackID && (!best || MM_CustomSourcePreferred(r, best))) best = r;
+        if (r->trackID != trackID) continue;
+        if (!best || CT_SourcePreferred(r, best)) best = r;
     }
     return best;
 }
@@ -324,6 +337,10 @@ static void CT_View(const struct CT_LibItem *item, struct CT_LibView *v)
     }
     if (v->source) v->exact = MM_CustomSourceInstalled(v->source, &v->older);
     if (!v->installed) v->installed = v->exact;
+    else if (v->exact && !strcmp(v->exact->version, v->installed->version) &&
+             v->exact->local.levID == v->installed->local.levID &&
+             v->exact->local.vrmID == v->installed->local.vrmID)
+        v->installed = v->exact;
     v->package = item->kind == CT_ITEM_PACKAGE || (v->trackID > 0 && v->trackID == CT_PackageTrackID());
     if (v->source) v->allowed = CT_RevisionAllowed(v->source);
     else if (item->kind == CT_ITEM_PACKAGE)
@@ -385,8 +402,16 @@ static void CT_BuildLibrary(void)
             for (at = 0; at < n; at++)
                 if (r->local.uuid[0] && !strcmp(r->local.uuid, s_contentLibrary.entries[s_ctItems[at].index].local.uuid)) break;
             if (at == n) { s_ctItems[n].kind = CT_ITEM_INSTALLED; s_ctItems[n++].index = i; }
-            else if (CustomRevision_Compare(r->version, s_contentLibrary.entries[s_ctItems[at].index].version) > 0)
-                s_ctItems[at].index = i;
+            else
+            {
+                const struct CustomTrackLibraryEntry *previous = &s_contentLibrary.entries[s_ctItems[at].index];
+                const int sameSaphi = r->local.trackID > 0 && r->local.trackID == previous->local.trackID;
+                const int split = sameSaphi && r->local.arcade != previous->local.arcade &&
+                    (r->local.relic || previous->local.relic);
+                const int newer = CustomRevision_Compare(r->version, previous->version);
+                if (split ? r->local.arcade : (newer > 0 || (!newer && MM_CustomInstalledMetadataPreferred(r, previous))))
+                    s_ctItems[at].index = i;
+            }
         }
     s_ctNotAllowed = 0;
     {
@@ -413,7 +438,7 @@ static void CT_BuildLibrary(void)
                 for (at = installedRows; at < n; at++)
                     if (CustomSaphi_Row(s_saphiCatalogue, s_ctItems[at].index)->trackID == r->trackID) break;
                 if (at == n) { s_ctItems[n].kind = CT_ITEM_CATALOGUE; s_ctItems[n++].index = i; }
-                else if (MM_CustomSourcePreferred(r, CustomSaphi_Row(s_saphiCatalogue, s_ctItems[at].index)))
+                else if (CT_SourcePreferred(r, CustomSaphi_Row(s_saphiCatalogue, s_ctItems[at].index)))
                     s_ctItems[at].index = i;
             }
         /* A hidden track with an allowed revision listed, or installed, is not counted. */
@@ -448,13 +473,70 @@ static void CT_BuildLibrary(void)
     s_ctItemCount = n;
 }
 
-static const char *CT_ModesText(const struct CT_LibView *v)
+static const struct CustomTrackLibraryEntry *CT_InstalledGameplayFiles(const struct CustomSaphiRevision *source)
+{
+    if (!source) return NULL;
+    struct CustomSaphiRevision raceFiles = *source;
+    raceFiles.sca.id = 0;
+    int older;
+    return MM_CustomSourceInstalled(&raceFiles, &older);
+}
+
+static int CT_NeedsRelicFiles(const struct CustomSaphiRevision *race, const struct CustomSaphiRevision *companion)
+{
+    if (!companion || !CT_RevisionAllowed(companion)) return 0;
+    const struct CustomTrackLibraryEntry *installed = CT_InstalledGameplayFiles(companion);
+    return !installed || MM_CustomSourceNeedsRelicUpdate(companion, installed) ||
+        (!installed->local.relic && race->current && race->sourceLaps >= 1 && race->sourceLaps <= 7 &&
+         strcmp(installed->local.relicReason, "No time crates"));
+}
+
+static int CT_NeedsRelicUpdate(const struct CustomSaphiRevision *source, const struct CustomTrackLibraryEntry *exact)
+{
+    return MM_CustomSourceNeedsRelicUpdate(source, exact ? exact : CT_InstalledGameplayFiles(source)) ||
+        CT_NeedsRelicFiles(source, CustomSaphi_FindRelicCompanion(s_saphiCatalogue, source));
+}
+
+static const char *CT_InstalledRelicReason(const struct CT_LibView *v)
+{
+    const struct CustomPackageLocalInfo *local = &v->installed->local;
+    if (local->relic) return "";
+    if (v->source && !strcmp(v->source->lev.sha256, local->levSha256) &&
+                     !strcmp(v->source->vrm.sha256, local->vrmSha256))
+    {
+        const struct CustomSaphiRevision *companion = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, v->source);
+        if (companion)
+        {
+            const struct CustomTrackLibraryEntry *installed = CT_InstalledGameplayFiles(companion);
+            unsigned int reviewedLaps = 0;
+            if (companion->reviewedRaceData) reviewedLaps = companion->sourceLaps;
+            else if (installed && installed->local.reviewedRaceData) reviewedLaps = installed->local.laps;
+            if (reviewedLaps && local->laps != reviewedLaps)
+                return local->laps ? "Relic lap count differs" : "No verified lap count";
+            return installed && installed->local.relic ? "" :
+                installed && installed->local.relicReason[0] ? installed->local.relicReason :
+                CT_RevisionAllowed(companion) ? "Relic files need download" : "Relic download unavailable";
+        }
+    }
+    return local->relicReason[0] ? local->relicReason : "No verified Relic metadata";
+}
+
+static void CT_ModesText(const struct CT_LibView *v, char *out, size_t size)
 {
     if (v->installed && v->installed->installed)
-        return v->installed->local.arcade ? (v->installed->local.timeTrial ? "Arcade, Time Trial" : "Arcade") :
-               v->installed->local.timeTrial ? "Time Trial only" : "No races";
-    if (v->source) return (v->source->modeTags & 1) ? "Arcade tagged" : (v->source->modeTags & 2) ? "Time Trial tagged" : "Other modes";
-    return AP_CustomContentStatus()->state == CTR_CT_MANAGER_READY ? "Files verified" : "";
+    {
+        const struct CustomPackageLocalInfo *local = &v->installed->local;
+        const char *races = local->arcade ? (local->timeTrial ? "Arcade, Time Trial" : "Arcade") :
+                            local->timeTrial ? "Time Trial" : "No races";
+        const char *reason = CT_InstalledRelicReason(v);
+        const char *raceReason = local->arcade ? "" : local->timeTrial ? local->arcadeReason : local->timeTrialReason;
+        snprintf(out, size, "%s. %s%s%s%s", races, *reason ? "Relic unavailable: " : "Relic Race", reason,
+                 *raceReason ? ". " : "", raceReason);
+        return;
+    }
+    snprintf(out, size, "%s", v->source ? ((v->source->modeTags & 1) ? "Arcade tagged" :
+             (v->source->modeTags & 2) ? "Time Trial tagged" : "Other modes") :
+             AP_CustomContentStatus()->state == CTR_CT_MANAGER_READY ? "Files verified" : "");
 }
 
 /* Where the shown copy comes from, for the detail panel. */
@@ -486,6 +568,7 @@ static const char *CT_ActionHelp(const struct CT_Action *a)
     {
     case CT_ACT_INSTALL:
         return !strncmp(a->label, "Recheck", 7) ? "Check the installed files again." :
+               !strncmp(a->label, "Update Relic", 12) ? "Download verified Relic laps and targets for this version." :
                !strncmp(a->label, "Update", 6) ? "Download the newer version. A room keeps the version it pins." :
                "Download this version. Rooms, Play Solo and Arcade all use it.";
     case CT_ACT_VERSIONS: return "Every version on Project Saphi, with its race modes.";
@@ -538,6 +621,11 @@ static int CT_ManagedReady(void)
 
 static const char *CT_RelicReason(const struct CT_LibItem *item, const struct CT_LibView *v)
 {
+    if (v->installed && v->installed->installed && !CT_IsManagedRevision(item, v))
+    {
+        const char *reason = CT_InstalledRelicReason(v);
+        if (*reason) return reason;
+    }
     if (!CT_IsManagedRevision(item, v)) return "Relic times are edited in the track package.";
     if (!CT_ManagedReady()) return "Use Verify / Setup to make this track Ready.";
     return AP_CustomContentPackage()->flagRelicCrates ? "" : "This track has no relic crates.";
@@ -577,6 +665,8 @@ static int CT_LibraryActions(const struct CT_LibItem *item, const struct CT_LibV
     }
     else if (item->kind == CT_ITEM_PACKAGE)
         snprintf(label, sizeof label, "Download v%.24s", v->version);
+    else if (v->source && v->installed && CT_NeedsRelicUpdate(v->source, v->exact))
+        snprintf(label, sizeof label, "Update Relic data");
     else if (v->source && v->exact)
         snprintf(label, sizeof label, "Recheck files");
     else if (v->source)
@@ -615,7 +705,11 @@ static void CT_OpenTrackSource(int trackID)
 
 static void CT_StartSaphiInstall(const struct CustomSaphiRevision *r, const struct CustomTrackLibraryEntry *exact)
 {
-    if (exact)
+    const struct CustomSaphiRevision *companion = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, r);
+    const int needsCompanion = CT_NeedsRelicFiles(r, companion);
+    const struct CustomTrackLibraryEntry *race = !exact && needsCompanion ? CT_InstalledGameplayFiles(r) : exact;
+    const int needsRace = !race || MM_CustomSourceNeedsRelicUpdate(r, race);
+    if (!needsRace && !needsCompanion)
     {
         s_contentStoreWanted = 1;
         snprintf(s_saphiMessage, sizeof s_saphiMessage, "Checking installed files...");
@@ -629,7 +723,8 @@ static void CT_StartSaphiInstall(const struct CustomSaphiRevision *r, const stru
         CT_SetMessage("Another track job is running. Try again when it finishes.");
         return;
     }
-    s_saphiDownloading = CustomSaphi_StartInstall(r, NativeAssets_GetAssetDir());
+    s_saphiDownloading = CustomSaphi_StartInstall(r, needsCompanion ? companion : NULL,
+        NativeAssets_GetAssetDir(), needsRace ? NULL : race->manifestSha256);
     snprintf(s_saphiMessage, sizeof s_saphiMessage, "%s",
              s_saphiDownloading ? "Downloading and checking the selected revision..." : "Could not start the download.");
     CT_SetMessage(s_saphiMessage);
@@ -1108,7 +1203,7 @@ static void CT_Poll(void)
     if (!s_saphiLoaded && !s_saphiRefreshBusy)
     {
         s_saphiLoaded = 1;
-        s_saphiRefreshBusy = CustomSaphi_StartRefresh();
+        s_saphiRefreshBusy = CustomSaphi_StartRefresh(NativeAssets_GetAssetDir());
         s_saphiRefreshFailed = !s_saphiRefreshBusy;
         ap_track_consent_refresh_assets(NativeAssets_GetAssetDir()); /* A4-74 */
     }
@@ -1275,7 +1370,7 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
                 if (s_saphiRefreshBusy) CT_SetMessage("The catalogue is already loading.");
                 else
                 {
-                    s_saphiRefreshBusy = CustomSaphi_StartRefresh();
+                    s_saphiRefreshBusy = CustomSaphi_StartRefresh(NativeAssets_GetAssetDir());
                     s_saphiRefreshFailed = !s_saphiRefreshBusy;
                     ap_track_consent_refresh_assets(NativeAssets_GetAssetDir()); /* A4-74 */
                     CT_SetMessage(s_saphiRefreshBusy ? "Refreshing the Project Saphi catalogue..." : "Could not refresh the catalogue.");
@@ -1408,7 +1503,8 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         {
             const struct CustomSaphiRevision *r = CustomSaphi_Row(s_saphiCatalogue, versions[i]);
             int older;
-            snprintf(line, sizeof line, "v%.32s %s", r->version, (r->modeTags & 1) ? "Arcade" : (r->modeTags & 2) ? "TT" : "Other");
+            snprintf(line, sizeof line, "v%.32s %s", r->version, (r->modeTags & 1) ? "Arcade" :
+                     (r->modeTags & 4) ? "Relic" : (r->modeTags & 2) ? "TT" : "Other");
             CT_RowState(i - first, line, MM_CustomSourceInstalled(r, &older) ? "Installed" : r->disabledReason[0] ? "Off" : "",
                         i == s_ctSubSel, WHITE, ot);
         }
@@ -1417,11 +1513,13 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         {
             const struct CustomSaphiRevision *r = CustomSaphi_Row(s_saphiCatalogue, versions[s_ctSubSel]);
             int older;
+            const struct CustomTrackLibraryEntry *exact = MM_CustomSourceInstalled(r, &older);
             CT_DrawPaged(r->title, CT_DETAIL_X, 70, CT_DETAIL_W, 2, ORANGE, ot);
             snprintf(line, sizeof line, "v%s%s", r->version, r->current ? ", current" : "");
             MM_CustomText_Draw(line, CT_DETAIL_X, 98, CT_DETAIL_W, 1, WHITE, ot);
             CT_DrawPaged(s_ctMessage[0] ? s_ctMessage : r->disabledReason[0] ? r->disabledReason :
-                         MM_CustomSourceInstalled(r, &older) ? "Installed. Confirm checks the files again." :
+                         exact ? (CT_NeedsRelicUpdate(r, exact) && CT_RevisionAllowed(r) ?
+                         "Installed. Confirm updates its Relic data." : "Installed. Confirm checks the files again.") :
                          "Confirm downloads this exact version. A room keeps the version it pins.",
                          CT_DETAIL_X, 112, CT_DETAIL_W, 5, WHITE, ot);
         }
@@ -1487,15 +1585,15 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
             MM_CustomText_Draw(badges, CT_DETAIL_X, 120, CT_DETAIL_W, 1, ORANGE, ot);
             {
                 const struct CustomTrackLibraryEntry *e = v.installed;
-                const char *why = e && !e->installed ? e->disabledReason :
-                    e && !e->local.arcade ? (e->local.timeTrial ? e->local.arcadeReason : e->local.timeTrialReason) : "";
                 const char *status = s_saphiDownloading ? s_saphiMessage :
                     strstr(s_saphiMessage, "publication failed") ? s_saphiMessage :
                     !v.allowed ? CT_PermissionShort() :
                     item->kind == CT_ITEM_PACKAGE ? AP_CustomContentStatus()->detail :
                     v.source && v.source->disabledReason[0] && !e ? v.source->disabledReason :
                     v.older && !v.exact && v.source ? "Update available" : "";
-                snprintf(line, sizeof line, "%s%s%s", CT_ModesText(&v), why && why[0] ? ". " : "", why ? why : "");
+                CT_ModesText(&v, line, sizeof line);
+                if (e && !e->installed && e->disabledReason[0])
+                    snprintf(line, sizeof line, "%s", e->disabledReason);
                 const int bad = (v.source && v.source->disabledReason[0] && !e) || strstr(s_saphiMessage, "failed") ||
                                 (item->kind == CT_ITEM_PACKAGE && AP_CustomContentStatus()->state != CTR_CT_MANAGER_READY);
                 CT_DrawPaged(status[0] ? status : line, CT_DETAIL_X, 132, CT_DETAIL_W, 2, status[0] && bad ? RED : WHITE, ot);

@@ -82,6 +82,8 @@ extern "C" const char *ap_track_permission_text(void) { return "The author has n
 extern "C" int ap_track_consent_saphi_author(int track) { return track == 121 ? 12 : 0; }
 extern "C" int ap_track_registry_key_for_saphi(int track, char *key, int bytes)
 { if (track != 121 || !key || bytes < 16) return 0; std::snprintf(key, bytes, "acid-lake"); return 1; }
+static std::vector<ApTrackModePairPins> test_mode_pairs;
+std::vector<ApTrackModePairPins> ap_track_mode_pairs() { return test_mode_pairs; }
 extern "C" void ap_track_consent_note_saphi(int track, int author, int saphi) { (void)track; (void)author; (void)saphi; }
 extern "C" int ap_track_saphi_id_from_url(const char *url)
 {
@@ -272,6 +274,9 @@ static bool g_registry_alias;
 static int g_registry_state = AP_TRACK_REGISTRY_DONE;
 static std::string g_registry_cache;
 extern "C" int ap_track_registry_status(int *, char *, int) { return g_registry_state; }
+extern "C" void ap_track_registry_prepare_identity(const char *, int (*)(const void *), const void *) {}
+ApTrackRelicRace ap_track_registry_saphi_relic(int, int, int, const char *, uint32_t, const char *, uint32_t,
+                                             char *, char *) { return {}; }
 extern "C" int ap_track_registry_refresh(const char *cache)
 {
 	g_registry_cache = cache;
@@ -719,11 +724,11 @@ int main()
 		for (int answer : {AP_TRACK_PERMISSION_UNKNOWN, AP_TRACK_PERMISSION_DENY})
 		{
 			g_permission = answer; g_permission_track = -1;
-			expect(CustomSaphi_StartInstall(&rev, assets.c_str()) == 0 && g_permission_track == 121,
+			expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 0 && g_permission_track == 121,
 			       "Track Manager install refused when the author has not allowed in-game download");
 		}
 		g_permission = AP_TRACK_PERMISSION_ALLOW;
-		expect(CustomSaphi_StartInstall(&rev, assets.c_str()) == 1, "Track Manager install starts");
+		expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 1, "Track Manager install starts");
 		int state = 0; char pin[65] = {}, error[256] = {};
 		for (int i = 0; i < 3000 && (state = CustomSaphi_PollInstall(pin, error, sizeof error)) == 0; i++)
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -745,6 +750,39 @@ int main()
 			expect(seen.author == 12 && seen.track == 121 && seen.key == "acid-lake",
 			       "the store scan reads the author id, the Saphi track id and the track key back");
 		}
+		const std::string originalPin = pin;
+		rev.sourceLaps = 7;
+		const int expected[] = {57610, 43200, 33600};
+		std::copy(std::begin(expected), std::end(expected), rev.relicTicks);
+		std::snprintf(rev.lev.sha256, sizeof rev.lev.sha256, "%s", sha(lev).c_str());
+		std::snprintf(rev.vrm.sha256, sizeof rev.vrm.sha256, "%s", sha(vrm).c_str());
+		std::string upgradedPin;
+		for (int attempt = 0; attempt < 2; ++attempt)
+		{
+			expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 1, "Relic metadata upgrade starts");
+			for (int i = 0; i < 3000 && (state = CustomSaphi_PollInstall(pin, error, sizeof error)) == 0; i++)
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			expect(state == 1 && originalPin != pin, std::string("Relic upgrade succeeds: ") + error);
+			if (attempt == 0) upgradedPin = pin;
+			else expect(upgradedPin == pin, "Retry keeps the upgraded package pin");
+			CustomPackageOwned *owned = nullptr;
+			const std::string package = assets + "/tracks/packages/" + pin;
+			expect(CustomPackage_AcquireDirectory(package.c_str(), pin, &owned, error, sizeof error), "Reopen upgrade");
+			CustomPackageRelicTargets targets{};
+			expect(CustomPackage_GetRelicTargets(owned, &targets, error, sizeof error) && targets.laps == 7 &&
+			       !std::memcmp(targets.ticks, expected, sizeof expected), "Upgrade round-trips the exact Relic targets and laps");
+			CustomPackageLocalInfo local{};
+			CustomPackage_TrackCreditInfo(owned, &local);
+			expect(!local.relic && !std::strcmp(local.relicReason, "No time crates"),
+			       "A target sidecar alone does not grant Relic on this course without crates");
+			CustomPackage_Free(&owned);
+		}
+		expect(exists(assets + "/tracks/packages/" + originalPin + "/manifest.json"), "Older manifest remains addressable");
+		rev.lev.sha256[0] = rev.lev.sha256[0] == '0' ? '1' : '0';
+		expect(CustomSaphi_StartInstall(&rev, nullptr, assets.c_str(), nullptr) == 1, "Changed source hash starts validation");
+		for (int i = 0; i < 3000 && (state = CustomSaphi_PollInstall(pin, error, sizeof error)) == 0; i++)
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		expect(state == -2 && std::strstr(error, "selected source hash"), "A matching CRC cannot bypass the source hash");
 	}
 
 	std::printf("%d checks, %d failures\n", checks, failures);

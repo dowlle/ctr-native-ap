@@ -38,6 +38,46 @@ int main(int argc,char **argv)
     auto r=*CustomSaphi_Row(c,0);CHECK(r.trackID==7 && r.lev.id==11 && r.vrm.id==12);
     CHECK(r.lev.crc32==UINT32_MAX && r.sourceLaps==3 && r.current && !r.disabledReason[0]);
     CHECK(!CustomSaphi_Row(c,1));CHECK(!parse(j,&c));CHECK(CustomSaphi_Count(c)==1);CustomSaphi_Free(&c);
+    {
+        auto source = fixture();
+        auto &track = source["data"][0];
+        track["lap_count"] = 7;
+        // A current pair with source hashes can carry the author's targets.
+        // Arcade is deliberately absent. Include a hundredth requiring rounding.
+        for (auto &file : track["downloads"])
+        {
+            file["modes"] = {"relic_race"};
+            file["sha256_hash"] = std::string(64, file["type"] == "lev" ? 'a' : 'b');
+        }
+        track["target_times"] = {
+            {{"kind", "relic_platinum"}, {"time", 3500}},
+            {{"kind", "relic_sapphire"}, {"time", 6001}},
+            {{"kind", "relic_gold"}, {"time", 4500}}
+        };
+        auto checkTargets = [&](bool expected) {
+            CHECK(parse(source, &c));
+            const auto &selected = *CustomSaphi_Row(c, 0);
+            const int targets[] = {57610, 43200, 33600};
+            const int absent[3] = {};
+            CHECK(!std::memcmp(selected.relicTicks, expected ? targets : absent, sizeof targets));
+            CustomSaphi_Free(&c);
+        };
+        checkTargets(true);
+        track["downloads"][0]["is_current"] = false;
+        checkTargets(false);
+        track["downloads"][0]["is_current"] = true;
+        track["downloads"][1].erase("sha256_hash");
+        checkTargets(false);
+        track["downloads"][1]["sha256_hash"] = std::string(64, 'b');
+        track["lap_count"] = nullptr;
+        checkTargets(false);
+        track["lap_count"] = 7;
+        track["target_times"].push_back(track["target_times"][0]);
+        checkTargets(false);
+        track["target_times"].erase(3);
+        track["target_times"][0]["time"] = 7000;
+        checkTargets(false);
+    }
     j["data"][0]["downloads"][1]["modes"]={"time_trial"};
     CHECK(parse(j,&c));CHECK(CustomSaphi_Count(c)==2);
     CHECK(CustomSaphi_Row(c,0)->disabledReason[0] && CustomSaphi_Row(c,1)->disabledReason[0]);CustomSaphi_Free(&c);

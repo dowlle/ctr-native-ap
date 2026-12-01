@@ -768,6 +768,11 @@ static void test_mode_pairs()
 	noLaps.erase("laps");
 	CHECK(AP_SoloApplyModePair(noLaps, {pair}, note) == AP_SOLO_PAIR_KEPT && !noLaps.contains("relic_files") &&
 	      note.find("lap count") != std::string::npos);
+	auto mismatchedLaps = descriptor(A, 1088620, B, 458808);
+	pair.relicLaps = 3;
+	mismatchedLaps["laps"] = 2;
+	CHECK(AP_SoloApplyModePair(mismatchedLaps, {pair}, note) == AP_SOLO_PAIR_KEPT &&
+	      !mismatchedLaps.contains("relic_files") && note.find("reviewed Relic") != std::string::npos);
 	auto ownRelic = descriptor(A, 1088620, B, 458808);
 	ownRelic["capabilities"]["relic"] = true;
 	ownRelic["relic_targets"] = {{"sapphire", 3}, {"gold", 2}, {"platinum", 1}};

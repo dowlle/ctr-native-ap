@@ -43,6 +43,9 @@ struct Revision
 	uint32_t lev_size = 0, vrm_size = 0;
 	int track_id = 0, lev_download = 0, vrm_download = 0;
 	std::string key, revision;
+	std::string patch;
+	int bigfile_index = -1;
+	ApTrackRelicRace relic;
 };
 // The downloadable revisions, plus what the permission check (A4-74) needs:
 // which track key a Saphi track id has, and each track's credited names.
@@ -174,6 +177,38 @@ void saphi_downloads(const nlohmann::json &revision, Revision &out)
 	}
 }
 
+void read_relic_race(const nlohmann::json &revision, Revision &row)
+{
+	const auto *race = member(revision, "relic_race");
+	const auto *modes = member(revision, "modes");
+	if (!race || !race->is_object() || revision.value("hash_state", nlohmann::json()) != "verified" ||
+	    !modes || !modes->is_array() || std::find(modes->begin(), modes->end(), "relic_race") == modes->end()) return;
+	ApTrackRelicRace result;
+	long long n;
+	const auto *laps = member(*race, "laps");
+	if (!laps || !positive(*laps, 7, n)) return;
+	result.laps = static_cast<int>(n);
+	const auto *targets = member(*race, "targets");
+	const char *tiers[] = {"sapphire", "gold", "platinum"};
+	for (int i = 0; i < 3; ++i)
+	{
+		const auto *tier = targets ? member(*targets, tiers[i]) : nullptr;
+		if (!tier || !positive(*tier, kMaxRelicTicks, n)) return;
+		result.ticks[i] = static_cast<int>(n);
+	}
+	if (!(result.ticks[0] > result.ticks[1] && result.ticks[1] > result.ticks[2])) return;
+	if (const auto *patch = member(*race, "xdelta"))
+	{
+		const auto *sha = member(*patch, "patch_sha256");
+		const auto *slot = member(*patch, "bigfile_index");
+		if (!sha || !slot || !slot->is_number_integer() || *slot < 0 || *slot > 65535 ||
+		    !hex64(*sha, row.patch)) return;
+		row.bigfile_index = slot->get<int>();
+	}
+	else if (!row.track_id || !row.lev_download || !row.vrm_download || row.lev_download == row.vrm_download) return;
+	row.relic = result;
+}
+
 // MR2: a track's optional `mode_pairs` (registry checker: race and relic name
 // two of this track's revisions, relic_targets slower to faster). A pair this
 // client cannot read in full is skipped, never half used: the client then
@@ -211,6 +246,13 @@ void read_mode_pairs(const nlohmann::json &track, const std::string &key,
 		row.race_vrm = a->second.vrm; row.race_vrm_bytes = a->second.vrm_size;
 		row.relic_lev = b->second.lev; row.relic_lev_bytes = b->second.lev_size;
 		row.relic_vrm = b->second.vrm; row.relic_vrm_bytes = b->second.vrm_size;
+		const auto &relic_source = b->second;
+		if (relic_source.relic.laps && relic_source.patch.empty() && relic_source.track_id == a->second.track_id &&
+		    a->second.lev_download && a->second.vrm_download)
+		{
+			row.relic_laps = relic_source.relic.laps;
+			std::copy(std::begin(relic_source.relic.ticks), std::end(relic_source.relic.ticks), row.targets);
+		}
 		row.registry = true;
 		out.push_back(std::move(row));
 	}
@@ -289,6 +331,7 @@ bool parse_index(const std::vector<unsigned char> &bytes, Index &index, std::str
 		}
 		std::unordered_map<std::string, Revision> labelled; // this track's revisions with both pins
 		std::unordered_map<std::string, int> label_count;
+		const auto first_revision = index.rows.size();
 		for (const auto &revision : *revisions)
 		{
 			Revision row;
@@ -301,10 +344,20 @@ bool parse_index(const std::vector<unsigned char> &bytes, Index &index, std::str
 			row.key = key;
 			row.revision = short_text(member(revision, "revision"));
 			saphi_downloads(revision, row);
+			read_relic_race(revision, row);
 			if (!row.revision.empty() && ++label_count[row.revision] == 1) labelled.emplace(row.revision, row);
 			index.rows.push_back(std::move(row));
 		}
+		const auto first_pair = index.mode_pairs.size();
 		read_mode_pairs(track, key, labelled, label_count, index.mode_pairs);
+		for (size_t i = first_pair; i < index.mode_pairs.size(); ++i)
+		{
+			const auto &pair = index.mode_pairs[i];
+			if (!pair.relic_laps) continue;
+			for (size_t j = first_revision; j < index.rows.size(); ++j)
+				if (index.rows[j].revision == pair.race_revision && !index.rows[j].relic.laps)
+					index.rows[j].relic.laps = pair.relic_laps;
+		}
 	}
 	auto read_keys = [&](const char *field, auto &out, bool hashes) {
 		const auto *mapping = member(root, field);
@@ -447,7 +500,52 @@ std::string lower(const char *s)
 	for (char &c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	return out;
 }
+
+template <typename SourceMatches>
+ApTrackRelicRace lookup_relic(const char *lev, uint32_t lev_bytes, const char *vrm,
+                             uint32_t vrm_bytes, SourceMatches source_matches,
+                             char *expected_lev = nullptr, char *expected_vrm = nullptr)
+{
+	const auto lev_sha = lower(lev), vrm_sha = lower(vrm);
+	auto &state = registry_state();
+	std::lock_guard<std::mutex> lock(state.mutex);
+	const Revision *match = nullptr;
+	if (!state.index) return {};
+	for (const auto &row : state.index->rows)
+	{
+		if (!row.relic.laps || (row.lev != lev_sha && !(expected_lev && lev_sha.empty())) ||
+		    (row.vrm != vrm_sha && !(expected_vrm && vrm_sha.empty())) ||
+		    row.lev_size != lev_bytes || row.vrm_size != vrm_bytes || !source_matches(row)) continue;
+		if (match) return {};
+		match = &row;
+	}
+	if (!match) return {};
+	if (expected_lev) std::memcpy(expected_lev, match->lev.c_str(), 65);
+	if (expected_vrm) std::memcpy(expected_vrm, match->vrm.c_str(), 65);
+	return match->relic;
+}
 } // namespace
+
+ApTrackRelicRace ap_track_registry_patch_relic(const char *patch_sha256, int bigfile_index,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes)
+{
+	const auto patch = lower(patch_sha256);
+	if (patch.empty() || bigfile_index < 0) return {};
+	return lookup_relic(lev, lev_bytes, vrm, vrm_bytes, [&](const Revision &row) {
+		return row.patch == patch && row.bigfile_index == bigfile_index;
+	});
+}
+
+ApTrackRelicRace ap_track_registry_saphi_relic(int track_id, int lev_id, int vrm_id,
+	const char *lev, uint32_t lev_bytes, const char *vrm, uint32_t vrm_bytes,
+	char *expected_lev, char *expected_vrm)
+{
+	if (track_id <= 0 || lev_id <= 0 || vrm_id <= 0) return {};
+	return lookup_relic(lev, lev_bytes, vrm, vrm_bytes, [&](const Revision &row) {
+		return row.patch.empty() && row.track_id == track_id &&
+		       row.lev_download == lev_id && row.vrm_download == vrm_id;
+	}, expected_lev, expected_vrm);
+}
 
 int ap_track_registry_parse_check(const std::vector<unsigned char> &bytes, std::string &error)
 {
@@ -806,6 +904,9 @@ std::vector<ApTrackModePairPins> ap_track_builtin_mode_pairs()
 	}
 #include <platform/native_track_mode_pairs.inc>
 #undef MP
+	for (auto &row : out)
+		if (row.key == "country-speedway" && row.race_revision == "1.3.0" && row.relic_revision == "1.3.1")
+			row.relic_laps = 3;
 	return out;
 }
 
@@ -819,6 +920,18 @@ std::vector<ApTrackModePairPins> ap_track_mode_pairs()
 	}
 	std::vector<ApTrackModePairPins> out = index ? index->mode_pairs : std::vector<ApTrackModePairPins>();
 	for (auto &row : ap_track_builtin_mode_pairs())
+	{
+		// An older cache can describe the same pair and times without their reviewed lap count.
+		if (row.relic_laps)
+			for (auto &cached : out)
+				if (!cached.relic_laps && cached.key == row.key &&
+				    cached.race_lev == row.race_lev && cached.race_vrm == row.race_vrm &&
+				    cached.relic_lev == row.relic_lev && cached.relic_vrm == row.relic_vrm &&
+				    cached.race_lev_bytes == row.race_lev_bytes && cached.race_vrm_bytes == row.race_vrm_bytes &&
+				    cached.relic_lev_bytes == row.relic_lev_bytes && cached.relic_vrm_bytes == row.relic_vrm_bytes &&
+				    std::equal(std::begin(cached.targets), std::end(cached.targets), std::begin(row.targets)))
+					cached.relic_laps = row.relic_laps;
 		out.push_back(std::move(row));
+	}
 	return out;
 }

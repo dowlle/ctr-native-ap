@@ -134,6 +134,7 @@ struct CustomPackageLocalInfo
     int arcade; /* Owned structural prerequisites and supported lap storage. */
     int timeTrial; /* Lap checkpoint graph and supported lap storage (one kart). */
     unsigned int laps; /* Laps the package races, 0 when its race settings are invalid. */
+    int hasRaceSettings; /* A verified race-settings sidecar supplies the lap count. */
     char arcadeReason[48], timeTrialReason[48]; /* Short menu text; "" when allowed. */
     char levSha256[65], vrmSha256[65]; /* With uuid and laps: the Time Trial records key. */
     unsigned long levBytes, vrmBytes;
@@ -142,6 +143,9 @@ struct CustomPackageLocalInfo
        excluded by the pack descriptor. ctrChallenge: exactly one C, one T and
        one R, not excluded. Reasons are short menu text, "" when allowed. */
     int relic, ctrChallenge;
+    int relicTicks[3]; /* Verified package targets, zero when Relic is unavailable. */
+    int reviewedRaceData; /* Install used exact registry race settings or targets. */
+    long long installedOrder; /* Manifest modification time, for equivalent Library copies. */
     char relicReason[48], ctrChallengeReason[48];
     /* Provenance of an imported package (metadata/xdelta-source.json). */
     int xdelta, bigfileIndex;
