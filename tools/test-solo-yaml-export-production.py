@@ -227,6 +227,30 @@ with tempfile.TemporaryDirectory() as tmp:
     competing, = set((temp / "yamls").iterdir()) - {room_path}
     assert collision.returncode != 0 and competing.read_text() == "other file"
     assert not list((temp / "tmp").iterdir())
+    # Current runtimes pass parsed single-player and multi-document YAML straight
+    # to _prepare_document. They skip read_player_yaml on this generation path.
+    script.write_text(wrapper + '''
+def _prepare_document(paths, original, source, name, settings, stamp, tracks):
+    return original
+
+def generate(paths, source, name, settings, stamp, seed, preset, apworld_sha, tracks):
+    originals = json.loads(Path(source).read_text())
+    docs = [_prepare_document(paths, doc, source, name, settings, stamp, tracks) for doc in originals]
+    return {"docs": docs, "originals": originals}
+''')
+    cortex_key = "cortex-vortex"
+    old_half = {"content_id": cortex_key, "display_name": "Cortex Vortex", "files": [
+        {"role": role, "sha256": mock["sha256_file"](cortex / ("relic." + role))} for role in ("lev", "vrm")]}
+    game = mock["GAME"]
+    own_pad = {game: {"custom_tracks": [old_half], "required_entries": ["Cortex Vortex"]}}
+    for originals in ([own_pad], [own_pad, {game: {"custom_tracks": [old_half]}}]):
+        source.write_text(json.dumps(originals))
+        normal = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                                 "generate", tmp], capture_output=True, text=True, check=True)
+        prepared = json.loads(normal.stdout)
+        assert prepared["originals"] == originals
+        assert [doc[game]["cortex_vortex_track"] for doc in prepared["docs"]] == ["own_pad", "in_pool"][:len(originals)]
+        assert all("custom_tracks" not in doc[game] for doc in prepared["docs"])
     script.write_text(wrapper.replace("CORTEX_RELIC_VRM_SHA256=", "OLD_RUNTIME_VRM_SHA256="))
     legacy = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
                              *bulk_args, tmp], capture_output=True, text=True)

@@ -151,6 +151,15 @@ scope['apply_tracks'] = apply_visible_tracks
 if 'read_player_yaml' in scope:
     original_read_yaml = scope['read_player_yaml']
     scope['read_player_yaml'] = lambda path: repair_legacy_cortex(original_read_yaml(path))
+if '_prepare_document' in scope:
+    prepare_document = scope['_prepare_document']
+
+    def prepare_room_document(paths, original, source, name, settings, stamp, tracks):
+        # Multiworld runtimes also pass parsed documents directly to preparation.
+        # Keep the caller's original intact for its byte-preserving YAML comparison.
+        return prepare_document(paths, repair_legacy_cortex(original), source, name, settings, stamp, tracks)
+
+    scope['_prepare_document'] = prepare_room_document
 
 def publish_yaml(staging, path):
     if os.name == 'nt':
