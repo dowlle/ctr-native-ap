@@ -8,11 +8,11 @@
 // version, e.g. 0.1.0-beta.6.1): the engine and the AP release move on
 // different trains. Surfaced in the window title and the startup log; update
 // this define as part of tagging a release.
-// Numeric compatibility identity used for seed/client update comparisons.
+// Numeric compatibility identity used for room/client version notices.
 #define CTR_AP_COMPAT_VERSION "v0.3.0"
 
-// Tester-visible build identity. Prerelease labels belong here because the
-// Archipelago world manifest only accepts numeric major.minor.patch versions.
+// Build identity shown to players and used by the updater. Prerelease labels
+// belong here since the Archipelago world manifest requires major.minor.patch.
 #define CTR_AP_VERSION "v0.3.0-alpha7"
 
 #endif // AP_VERSION_H

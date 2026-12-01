@@ -25,6 +25,7 @@
 #include "ap_update.h"
 #include "platform/native_steam_route.h"
 #include <platform/native_assets.h>
+#include <text_box.h>
 
 static struct RectMenu *ap_upd_menu;
 static int ap_upd_menu_frame;
@@ -56,7 +57,7 @@ void AP_UpdateTick(struct GameTracker *gGT)
 
 		ap_update_set_asset_dir(NativeAssets_GetAssetDir());
 		ap_update_set_base_dir(NativeAssets_GetBaseDir());
-		startup = ap_update_startup(CTR_AP_COMPAT_VERSION);
+		startup = ap_update_startup(CTR_AP_VERSION);
 
 		ap_upd_started = 1;
 		ap_upd_steam = NativeSteamRoute_ParseGameId(getenv("SteamGameId"), &steamId);
@@ -80,7 +81,7 @@ void AP_UpdateTick(struct GameTracker *gGT)
 		}
 		// [Archipelago] update_check = false turns the network check off.
 		if (g_config.updateCheck)
-			ap_update_check_start(CTR_AP_COMPAT_VERSION, g_config.updateDeclined);
+			ap_update_check_start(CTR_AP_VERSION, g_config.updateDeclined);
 	}
 
 	status = ap_update_status(NULL, 0, NULL);
@@ -135,7 +136,8 @@ static void AP_UpdateDraw(const char *title, const char *l1, const char *l2, con
 
 	DecalFont_DrawLineOT((char *)title, 0x100, 0x50, FONT_SMALL, JUSTIFY_CENTER | ORANGE, ot);
 	if (l1)
-		DecalFont_DrawLineOT((char *)l1, 0x100, 0x60, FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
+		DecalFont_DrawLineBox(l1, 0x100, 0x60, bg.w - 24, FONT_SMALL, JUSTIFY_CENTER | WHITE,
+		                      TEXT_MARQUEE, TEXT_SLOT_UPDATE, ot);
 	if (l2)
 		DecalFont_DrawLineOT((char *)l2, 0x100, 0x6E, FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
 	if (l3)
@@ -215,10 +217,9 @@ int AP_UpdateMenuFrame(void)
 		if (!g_config.updateCheck)
 			break; // switched off after the check started
 		snprintf(title, sizeof title, "UPDATE %s AVAILABLE", tag);
-		snprintf(line, sizeof line, "You have %s.", CTR_AP_COMPAT_VERSION);
 		ap_upd_prompting = 1;
 		gGT->demoCountdownTimer = 900;
-		AP_UpdateDraw(title, line, "Updates this game client.", "Hosts need the new apworld.",
+		AP_UpdateDraw(title, "You have " CTR_AP_VERSION ".", "Updates this game client.", "Hosts need the new apworld.",
 		              NativeMenu_Labels("*: DOWNLOAD   ^: SKIP VERSION"));
 		if (tap & (BTN_CROSS | BTN_CIRCLE))
 		{
