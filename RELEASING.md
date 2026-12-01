@@ -85,6 +85,13 @@ For 0.2.0, the maintainer has approved a community-tested baseline. The in-game 
 
 ## 3. Build
 
+- [ ] Before cutting the candidate, review any Saphi source updates in
+      `dowlle/ctr-track-registry`. To take them, set `REGISTRY_COMMIT` in
+      `tools/generate-saphi-table.py` to the reviewed full commit SHA from
+      registry main, run `python3 tools/generate-saphi-table.py`, and review
+      the pin and generated C table together in a native PR. Check coverage
+      of both file pairs for split tracks. The runtime registry and download
+      permission list continue to refresh from registry main.
 - [ ] Build the AP executable from the tagged commit (MinGW32, `-DCTR_AP=ON`);
       the version string is compiled in, so the commit must be final first.
 - [ ] Verify the version string is embedded in the binary and both build
