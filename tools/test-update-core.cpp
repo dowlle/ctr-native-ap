@@ -1,4 +1,4 @@
-// g++ -m32 -std=c++17 -Wall -Wextra -pthread -I ap -I ap/vendor/json/include -o /tmp/test-update-core tools/test-update-core.cpp ap/ap_update_core.cpp -lcrypto -lz
+// g++ -m32 -std=c++17 -Wall -Wextra -pthread -DASIO_STANDALONE -I ap -I ap/vendor/json/include -I ap/vendor/asio/include -o /tmp/test-update-core tools/test-update-core.cpp ap/ap_update_core.cpp -lssl -lcrypto -lz
 // /tmp/test-update-core
 //
 // Host assertions for the signed in-game updater trust core (issue #301,
@@ -6,7 +6,8 @@
 //
 // Temporary signed releases are built here: a throwaway Ed25519 key signs
 // manifests in minisign format (both algorithms), and ZIP / tar.gz client
-// archives are written in memory. No network, no files outside a temp dir.
+// archives are written in memory. The prerelease upgrade drives the real
+// worker with fixture HTTPS responses. All installs live in temp directories.
 //
 // Covers:
 //   * interop: the published v0.2.4 manifest and its minisign signature verify
@@ -53,6 +54,41 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+
+namespace
+{
+std::map<std::string, ap_update::Bytes> fixtureResponses;
+std::string fixturePublicKey;
+
+bool FixtureHttpsGet(const std::string &host, const std::string &path, size_t maxBody,
+                     unsigned, void (*)(unsigned, size_t, long long), int &status,
+                     std::string &, ap_update::Bytes &body, std::string &error)
+{
+	const auto response = fixtureResponses.find("https://" + host + path);
+	if (response == fixtureResponses.end() || response->second.size() > maxBody)
+	{
+		error = "unexpected fixture request";
+		return false;
+	}
+	status = 200;
+	body = response->second;
+	return true;
+}
+}
+
+// Compile the production worker against local HTTPS responses and the fixture
+// trust root. The remaining trust tests still use the shipped public key.
+static const char kReleasePublicKey[] = AP_UPDATE_PUBLIC_KEY;
+#undef AP_UPDATE_PUBLIC_KEY
+#define AP_UPDATE_PUBLIC_KEY fixturePublicKey
+#define CTR_UPDATE_TEST_HTTPS_GET FixtureHttpsGet
+#include "../ap/ap_update_net.cpp"
+#undef CTR_UPDATE_TEST_HTTPS_GET
+#undef AP_UPDATE_PUBLIC_KEY
+#define AP_UPDATE_PUBLIC_KEY kReleasePublicKey
+
+extern "C" int AP_Solo_SessionActive(void) { return 0; }
+extern "C" int AP_Solo_JobState(void) { return AP_SOLO_JOB_IDLE; }
 
 using namespace ap_update;
 
@@ -1828,6 +1864,18 @@ static void CleanRuntime(const Install &in)
 		RemoveAll(in.dir + "/" + d);
 }
 
+static int WaitForUpdateWorker(int pending, int alsoPending = -1)
+{
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	for (;;)
+	{
+		const int status = ap_update_status(nullptr, 0, nullptr);
+		if ((status != pending && status != alsoPending) || std::chrono::steady_clock::now() >= deadline)
+			return status;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+}
+
 static void TestPrereleaseUpgrade()
 {
 	const std::string stable = "v0.3.0";
@@ -1870,6 +1918,13 @@ static void TestPrereleaseUpgrade()
 	const Bytes manifest = B(ManifestText(stable, Sha256Hex(tar), Sha256Hex(zip)));
 	const std::string signature = Sign(key, manifest);
 	EVP_PKEY_free(key.pkey);
+	fixturePublicKey = key.pubB64;
+	fixtureResponses = {
+		{LatestReleaseUrl(), B(ReleaseJson(stable, false, false, assets))},
+		{AssetUrl(stable, "manifest.json"), manifest},
+		{AssetUrl(stable, "manifest.json.minisig"), B(signature)},
+		{AssetUrl(stable, ArchiveName(stable, PLATFORM_LINUX)), tar},
+	};
 
 	for (Platform platform : {PLATFORM_WINDOWS, PLATFORM_LINUX})
 	{
@@ -1895,12 +1950,38 @@ static void TestPrereleaseUpgrade()
 		AddRuntime(in);
 		const FsOps fs = RealFsOps();
 		std::vector<StagedFile> staged;
-		CHECK_EQ(Stage(fs, in.exe, files, staged), OK);
-		CHECK_EQ(Apply(fs, in.exe, staged, offer.tag), OK);
-		CHECK_EQ(StartupCheck(fs, in.exe, "0.3.0"), STARTUP_UPDATED);
+		if (platform == PLATFORM_LINUX)
+		{
+			// Exercise the real check and download entry points. The signed
+			// manifest rejects this same-version update if the worker loses
+			// the prerelease identity between offering and verifying it.
+			S().exe = in.exe;
+			CHECK_EQ(ap_update_startup(alpha.c_str()), STARTUP_CLEAN);
+			ap_update_check_start(alpha.c_str(), "");
+			const int offerStatus = WaitForUpdateWorker(AP_UPD_CHECKING);
+			CHECK_EQ(offerStatus, AP_UPD_OFFER);
+			if (offerStatus == AP_UPD_CHECKING)
+				return;
+			ap_update_download_start();
+			const int downloadStatus = WaitForUpdateWorker(AP_UPD_DOWNLOADING, AP_UPD_VERIFYING);
+			CHECK_EQ(downloadStatus, AP_UPD_READY);
+			if (downloadStatus == AP_UPD_DOWNLOADING || downloadStatus == AP_UPD_VERIFYING)
+				return;
+			CHECK_EQ(ap_update_apply(), 1);
+			CHECK_EQ(ap_update_startup(stable.c_str()), STARTUP_UPDATED);
+		}
+		else
+		{
+			CHECK_EQ(Stage(fs, in.exe, files, staged), OK);
+			CHECK_EQ(Apply(fs, in.exe, staged, offer.tag), OK);
+			CHECK_EQ(StartupCheck(fs, in.exe, "0.3.0"), STARTUP_UPDATED);
+		}
 		CHECK(NewState(in) && NewRuntime(in, platform == PLATFORM_LINUX) && SoloUntouched(in));
 		CHECK(ReadText(OldPath(in.exe)) == "OLD EXE" && fs.exists(nullptr, MarkerPath(in.exe)));
-		ConfirmStarted(fs, in.exe);
+		if (platform == PLATFORM_LINUX)
+			ap_update_confirm_started();
+		else
+			ConfirmStarted(fs, in.exe);
 		CHECK(NoLeftovers(in, false) && NoRuntimeLeftovers(in, false));
 		CleanRuntime(in);
 

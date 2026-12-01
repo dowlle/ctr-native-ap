@@ -35,21 +35,21 @@ NativeConfig g_config;
 static int fake_status = AP_UPD_NONE;
 static int fake_solo, fake_startup, fake_apply_result = 1, fake_relaunch = 1;
 static int checks_started, downloads, cancels, dismissals, applies, relaunches, confirms, saves, quits;
-static char checked_running[sizeof CTR_AP_VERSION], startup_running[sizeof CTR_AP_VERSION];
+static int check_used_build_version, startup_used_build_version;
 static char checked_declined[32], base_dir[32];
 
 void ap_update_set_asset_dir(const char *dir) { (void)dir; }
 void ap_update_set_base_dir(const char *dir) { snprintf(base_dir, sizeof base_dir, "%s", dir); }
 int ap_update_startup(const char *running_tag)
 {
-	snprintf(startup_running, sizeof startup_running, "%s", running_tag);
+	startup_used_build_version = running_tag && strcmp(running_tag, CTR_AP_VERSION) == 0;
 	return fake_startup;
 }
 void ap_update_confirm_started(void) { ++confirms; }
 void ap_update_check_start(const char *running_tag, const char *declined)
 {
 	++checks_started;
-	snprintf(checked_running, sizeof checked_running, "%s", running_tag);
+	check_used_build_version = running_tag && strcmp(running_tag, CTR_AP_VERSION) == 0;
 	snprintf(checked_declined, sizeof checked_declined, "%s", declined);
 }
 int ap_update_status(char *tag, int tag_bytes, int *progress_permille)
@@ -178,7 +178,7 @@ static void reset_all(void)
 	downloads = cancels = dismissals = applies = relaunches = confirms = saves = quits = checks_started = 0;
 	g_config.updateCheck = true;
 	g_config.updateDeclined[0] = 0;
-	checked_running[0] = startup_running[0] = 0;
+	check_used_build_version = startup_used_build_version = 0;
 	unsetenv("SteamGameId");
 	at_menu();
 }
@@ -226,8 +226,8 @@ static void test_offer(void)
 	fake_status = AP_UPD_OFFER;
 	frame(0);
 	expect(checks_started == 1, "the check starts once on launch");
-	expect(strcmp(checked_running, CTR_AP_VERSION) == 0, "selection and download receive the build version");
-	expect(strcmp(startup_running, CTR_AP_VERSION) == 0, "startup recovery receives the build version");
+	expect(check_used_build_version, "selection and download receive the build version");
+	expect(startup_used_build_version, "startup recovery receives the build version");
 	frame(0);
 	expect(checks_started == 1, "and not again");
 	frame(BTN_TRIANGLE);

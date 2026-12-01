@@ -149,8 +149,8 @@ std::wstring WideAscii(const std::string &s)
 }
 
 // One GET without automatic redirects. Fills status, location and body.
-bool HttpsGet(const std::string &host, const std::string &path, size_t maxBody, unsigned gen,
-              ProgressFn progress, int &status, std::string &location, Bytes &body, std::string &error)
+[[maybe_unused]] bool HttpsGet(const std::string &host, const std::string &path, size_t maxBody, unsigned gen,
+                             ProgressFn progress, int &status, std::string &location, Bytes &body, std::string &error)
 {
 	body.clear();
 	location.clear();
@@ -339,8 +339,8 @@ bool RunOp(asio::io_context &io, unsigned gen, std::chrono::seconds limit, Start
 	return true;
 }
 
-bool HttpsGet(const std::string &host, const std::string &path, size_t maxBody, unsigned gen,
-              ProgressFn progress, int &status, std::string &location, Bytes &body, std::string &error)
+[[maybe_unused]] bool HttpsGet(const std::string &host, const std::string &path, size_t maxBody, unsigned gen,
+                             ProgressFn progress, int &status, std::string &location, Bytes &body, std::string &error)
 {
 	body.clear();
 	location.clear();
@@ -503,6 +503,11 @@ bool HttpsGet(const std::string &host, const std::string &path, size_t maxBody, 
 }
 #endif
 
+// The worker harness substitutes local HTTPS responses below the URL checks.
+#ifndef CTR_UPDATE_TEST_HTTPS_GET
+#define CTR_UPDATE_TEST_HTTPS_GET HttpsGet
+#endif
+
 // GET with redirects checked hop by hop against the release topology.
 bool Fetch(const std::string &firstUrl, size_t maxBody, unsigned gen, ProgressFn progress, Bytes &out,
            std::string &error)
@@ -518,7 +523,7 @@ bool Fetch(const std::string &firstUrl, size_t maxBody, unsigned gen, ProgressFn
 		}
 		int status = 0;
 		Bytes body;
-		if (!HttpsGet(host, path, maxBody, gen, progress, status, location, body, error))
+		if (!CTR_UPDATE_TEST_HTTPS_GET(host, path, maxBody, gen, progress, status, location, body, error))
 			return false;
 		if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
 		{
