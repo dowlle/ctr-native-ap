@@ -80,23 +80,10 @@ static const struct CustomTrackLibraryEntry *MM_CustomTrackSelect_RelicRevision(
 {
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
     if (!entry || MM_CustomTrackSelect_Mode() != CTR_OFFLINE_MODE_ARCADE) return NULL;
-    const struct CustomTrackLibraryEntry *best = NULL;
     if (CustomTrackLibrary_Admission(entry, 1) == CTR_ADMISSION_READY &&
         ap_content_track_fill_available(entry->local.levSha256, entry->local.vrmSha256, entry->local.laps))
-        best = entry;
-    if (!entry->local.uuid[0]) return best;
-    for (size_t i = 0; i < s_contentLibrary.count; ++i)
-    {
-        const struct CustomTrackLibraryEntry *revision = &s_contentLibrary.entries[i];
-        if (strcmp(revision->local.uuid, entry->local.uuid) ||
-            CustomTrack_IsHiddenLev(revision->local.levSha256) ||
-            CustomTrackLibrary_Admission(revision, 1) != CTR_ADMISSION_READY ||
-            !ap_content_track_fill_available(revision->local.levSha256, revision->local.vrmSha256, revision->local.laps))
-            continue;
-        if (!best || CustomRevision_Compare(revision->version, best->version) > 0)
-            best = revision;
-    }
-    return best;
+        return entry;
+    return NULL;
 #else
     (void)entry;
     return NULL;
@@ -250,10 +237,8 @@ static int MM_CustomTrackSelect_Tick(struct RectMenu *menu)
     if (!s_arcadePrepareBusy) MM_CustomLibrary_Tick(0);
     if (s_arcadeGeneration != s_contentStoreGeneration && !MM_CustomLibrary_Busy())
     {
-        /* Copy entries, not the manager's query/Current Seed filter. One row
-           per track: the newest revision that can run in this mode, else the
-           newest revision. A revision with no track id keeps its own row, so
-           one that failed its checks still shows with its reason. */
+        /* Preserve each playable Relic edition so the player picks its pins.
+           Other revisions share one row per track, preferring a runnable one. */
         struct CustomTrackLibraryEntry *eligible = calloc(s_contentLibrary.count ? s_contentLibrary.count : 1, sizeof *eligible);
         size_t count = 0;
         if (eligible)
@@ -262,9 +247,14 @@ static int MM_CustomTrackSelect_Tick(struct RectMenu *menu)
             {
                 const struct CustomTrackLibraryEntry *item=&s_contentLibrary.entries[i];
                 if (CustomTrack_IsHiddenLev(item->local.levSha256)) continue;
-                size_t at=0;
-                for (;at<count;at++)
-                    if (item->local.uuid[0] && !strcmp(item->local.uuid,eligible[at].local.uuid)) break;
+                size_t at = count;
+                if (!MM_CustomTrackSelect_RelicRevision(item))
+                {
+                    for (at = 0; at < count; at++)
+                        if (item->local.uuid[0] && !strcmp(item->local.uuid, eligible[at].local.uuid) &&
+                            !MM_CustomTrackSelect_RelicRevision(&eligible[at]))
+                            break;
+                }
                 if (at==count) eligible[count++]=*item;
                 else
                 {
@@ -347,8 +337,8 @@ static int MM_CustomTrackSelect_Tick(struct RectMenu *menu)
             const int mode = s_arcadePrepareMode;
             int ready = 1;
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
-            if (mode == CTR_OFFLINE_MODE_RELIC)
-                ready = AP_TrackFillStageOffline(s_arcadeRequest);
+            if (mode == CTR_OFFLINE_MODE_RELIC || mode == CTR_OFFLINE_MODE_ARCADE)
+                ready = AP_TrackFillStageOffline(s_arcadeRequest, mode);
 #endif
             if (AP_CustomOfflineLaunchAllowed() && gGT->numPlyrNextGame == 1 &&
                 ready && CustomOffline_BeginRuntime(&s_arcadeRequest, host, 0, mode))

@@ -161,6 +161,9 @@ static int roomCount;
 static char seedName[64] = "";
 int AP_SeedContentActive(void) { return seedActive; }
 const ctr_content_package *ap_content_plan_package(int i) { (void)i; return NULL; }
+/* No reviewed Relic fill in these fixtures: details keep the plain installed text. */
+int ap_content_track_fill_available(const char *levSha, const char *vrmSha, unsigned int laps) { (void)levSha; (void)vrmSha; (void)laps; return 0; }
+enum CustomTrackAdmission CustomTrackLibrary_Admission(const struct CustomTrackLibraryEntry *entry, int timeTrial) { (void)entry; (void)timeTrial; return CTR_ADMISSION_DISCOVERED; }
 int ap_net_is_connected(void) { return seedConnected; }
 int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max) { int i; for (i = 0; i < roomCount && i < max; i++) rows[i] = room[i]; return i; }
 int AP_SeedContentInstallPreview(int *plan, int *count, uint64_t *bytes, char *reason, size_t reasonSize)

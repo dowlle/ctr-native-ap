@@ -13,10 +13,11 @@
 #include <platform/native_custom_offline.h>
 
 static ctr_content_fill_crate apFillOfflineCrates[AP_CONTENT_MAX_FILL_CRATES];
+static ctr_content_fill_weapon apFillOfflineWeapons[AP_CONTENT_MAX_FILL_WEAPONS];
 static ctr_content_package apFillOffline;
 static struct SpawnPosRot apFillOfflineSpawns[8];
 
-int AP_TrackFillStageOffline(const struct CustomOfflineRequest *request)
+int AP_TrackFillStageOffline(const struct CustomOfflineRequest *request, int mode)
 {
 	struct CustomPackageManifest manifest;
 	unsigned int laps;
@@ -32,6 +33,12 @@ int AP_TrackFillStageOffline(const struct CustomOfflineRequest *request)
 		const struct CustomPackageFile *file = &manifest.files[i];
 		if (strcmp(file->role, "lev"))
 			continue;
+		if (mode == CTR_OFFLINE_MODE_ARCADE)
+		{
+			const int filled = ap_content_track_fill_arcade(NativeAssets_GetAssetDir(), file->sha256,
+			    vrm, laps, &apFillOffline, apFillOfflineWeapons);
+			return filled == 0 || (filled == 1 && AP_TrackFillPrepare());
+		}
 		apFillOffline.fill_crate_count = ap_content_track_fill_bundled(
 		    NativeAssets_GetAssetDir(), file->sha256, vrm, laps, apFillOfflineCrates, apFillOffline.relic_targets);
 		if (!apFillOffline.fill_crate_count || !AP_TrackFillPrepare())
@@ -483,8 +490,13 @@ static const ctr_content_package *AP_TrackFillWeaponPackage(const char *lev, con
 
 static const ctr_content_package *AP_TrackFillWeaponRace(const struct GameTracker *g)
 {
-	if (!g || g->numPlyrCurrGame != 1 || (g->gameMode1 & (RELIC_RACE | TIME_TRIAL | BATTLE_MODE | MAIN_MENU)) ||
-	    !ap_content_plan_active())
+	if (!g || g->numPlyrCurrGame != 1 || (g->gameMode1 & (RELIC_RACE | TIME_TRIAL | BATTLE_MODE | MAIN_MENU)))
+		return NULL;
+#ifdef CTR_CUSTOM_PACKAGES
+	if (CustomOffline_RuntimeServing(g->levelID, CTR_OFFLINE_MODE_ARCADE))
+		return apFillOffline.fill_weapon_count || apFillOffline.fill_fruit_count ? &apFillOffline : NULL;
+#endif
+	if (!ap_content_plan_active())
 		return NULL;
 	// The served pair decides: a pad race or cup leg (boss cups included)
 	// serves its context's pair, another boss race its custom venue's pair.

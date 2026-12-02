@@ -125,6 +125,7 @@ struct APSoloTrackInfo
 	char author[AP_SOLO_TEXT];
 	char creditLev[65], creditVrm[65], creditSource[65];
 	char modes[32];            /* "Trophy, CTR, Relic" */
+	char modeReason[AP_SOLO_TEXT];
 	int timeTrial;              /* installed package can run standalone Time Trial */
 	int pick;                  /* enum APSoloTrackPick */
 	int needsLaps;             /* 1: an imported track waiting for its laps */

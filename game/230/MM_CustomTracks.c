@@ -1553,12 +1553,17 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
             const struct CustomSaphiRevision *r = CustomSaphi_Row(s_saphiCatalogue, versions[s_ctSubSel]);
             int older;
             const struct CustomTrackLibraryEntry *exact = MM_CustomSourceInstalled(r, &older);
+            const int relicFill = exact && !exact->local.relic &&
+                CustomTrackLibrary_Admission(exact, 1) == CTR_ADMISSION_READY &&
+                ap_content_track_fill_available(exact->local.levSha256, exact->local.vrmSha256, exact->local.laps);
             CT_DrawPaged(r->title, CT_DETAIL_X, 70, CT_DETAIL_W, 2, ORANGE, ot);
             snprintf(line, sizeof line, "v%s%s", r->version, r->current ? ", current" : "");
             MM_CustomText_Draw(line, CT_DETAIL_X, 98, CT_DETAIL_W, 1, WHITE, ot);
             CT_DrawPaged(s_ctMessage[0] ? s_ctMessage : r->disabledReason[0] ? r->disabledReason :
                          exact ? (CT_NeedsRelicUpdate(r, exact) && CT_RevisionAllowed(r) ?
-                         "Installed. Confirm updates its Relic data." : "Installed. Confirm checks the files again.") :
+                         "Installed. Confirm updates its Relic data." : relicFill ?
+                         "Installed. Relic Race uses verified crates and times for this edition." :
+                         "Installed. Confirm checks the files again.") :
                          "Confirm downloads this exact version. A room keeps the version it pins.",
                          CT_DETAIL_X, 112, CT_DETAIL_W, 5, WHITE, ot);
         }
