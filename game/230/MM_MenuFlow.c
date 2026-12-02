@@ -1,4 +1,7 @@
 #include <common.h>
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+#include "../../ap/ap_adventure_entry.h"
+#endif
 
 // In-game options menu (see game/230/MM_ConfigMenu.c): the config-enabled main
 // menu row arrays (adding the OPTIONS row) and the options RectMenu.
@@ -198,6 +201,10 @@ void MM_MenuProc_Main(struct RectMenu *mainMenu)
 	if (choose == 0x4c)
 	{
 		// Turn on Adventure Mode, turn off item cheats
+#if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+		// Same state Play Solo and room links apply when they open the save rows.
+		AP_AdventureEntry_Apply(gGT);
+#endif
 		gGT->gameMode1 |= ADVENTURE_MODE;
 		gGT->gameMode2 &= ~(CHEAT_WUMPA | CHEAT_MASK | CHEAT_TURBO | CHEAT_ENGINE | CHEAT_BOMBS);
 

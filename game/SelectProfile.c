@@ -8,6 +8,7 @@
 #include "../ap/ap_solo.h"
 #include "../ap/ap_net.h"
 #include "../ap/ap_hub_name_entry.h"
+#include "../ap/ap_adventure_entry.h"
 #include <text_box.h>
 #include <platform/native_menu.h>
 #include <platform/native_memcard.h>
@@ -70,6 +71,8 @@ static void SelectProfile_LeaveRoom(void)
 
 static void SelectProfile_OpenAdventureRows(int row)
 {
+	// Play Solo and room links arrive here without the title's Adventure row.
+	AP_AdventureEntry_Apply(sdata->gGT);
 	s_newAdventure = 0;
 	s_usingOverwriteDraft = 0;
 	s_overwriteSaveRow = -1;
