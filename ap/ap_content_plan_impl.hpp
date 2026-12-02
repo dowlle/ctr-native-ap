@@ -33,24 +33,20 @@
 namespace content_plan {
 using J = nlohmann::json;
 static constexpr const char *kTrackFill = "track_fill_v1";
-// Bundled fills outside a room (offline custom track select) stay behind
-// CTR_TRACK_FILL=1; a room's frozen fill does not read it.
-static bool fill_enabled() {
-    const char *value = std::getenv("CTR_TRACK_FILL");
-    return value && std::strcmp(value, "1") == 0;
-}
 struct FillIndexEntry {
     const char *sha, *path, *fill_sha;
     unsigned int laps;
-    const char *vrm = nullptr;
+    const char *vrm;
+    bool relic, arcade;
 };
 static const FillIndexEntry *bundled_fill(const char *lev_sha, const char *vrm_sha, unsigned int laps) {
     static constexpr FillIndexEntry index[] = {
 #include "ap_track_fill_index.inc"
     };
+    if (!lev_sha || !vrm_sha) return nullptr;
     for (const auto &row : index)
         if (laps == row.laps && std::strcmp(lev_sha, row.sha) == 0 &&
-            (!row.vrm || (vrm_sha && std::strcmp(vrm_sha, row.vrm) == 0))) return &row;
+            std::strcmp(vrm_sha, row.vrm) == 0) return &row;
     return nullptr;
 }
 struct State {
@@ -4101,15 +4097,16 @@ extern "C" int ap_content_plan_present(void) {
         && !ctr_cfg.seed_rejected;
 }
 extern "C" int ap_content_track_fill_available(const char *lev_sha, const char *vrm_sha, unsigned int laps) {
-    return lev_sha && content_plan::fill_enabled() && content_plan::bundled_fill(lev_sha, vrm_sha, laps);
+    const auto *entry = content_plan::bundled_fill(lev_sha, vrm_sha, laps);
+    return entry && entry->relic;
 }
-extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, const char *vrm_sha,
-                                            unsigned int laps,
-                                            ctr_content_fill_crate *crates, int *targets) {
+static bool read_bundled_fill(const char *assets, const char *lev_sha, const char *vrm_sha,
+                              unsigned int laps, bool relic, ctr_content_package &package,
+                              std::vector<ctr_content_fill_crate> &crates,
+                              std::vector<ctr_content_fill_weapon> &weapons) {
     using namespace content_plan;
-    if (!assets || !lev_sha || !crates || !targets || !fill_enabled()) return 0;
     const auto *entry = bundled_fill(lev_sha, vrm_sha, laps);
-    if (!entry) return 0;
+    if (!assets || !entry || !(relic ? entry->relic : entry->arcade)) return false;
     try {
         std::ifstream input(std::string(assets) + "/track_fill/" + entry->path, std::ios::binary | std::ios::ate);
         const auto size = input.tellg();
@@ -4120,21 +4117,45 @@ extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev
         const auto fill = J::parse(raw);
         need(fill.at("fill_sha256") == entry->fill_sha, "bundled track fill differs from the client pin");
         const auto &times = fill.at("relic_targets");
-        const int ticks[3] = {number(times.at("sapphire"), 1, 960 * 60 * 60),
-                              number(times.at("gold"), 1, 960 * 60 * 60),
-                              number(times.at("platinum"), 1, 960 * 60 * 60)};
-        need(ticks[0] > ticks[1] && ticks[1] > ticks[2], "invalid bundled track fill targets");
-        std::vector<ctr_content_fill_crate> parsed;
-        std::vector<ctr_content_fill_weapon> weapons; // seeds only, not offline
-        ctr_content_package package{};
-        fill_record(fill, lev_sha, vrm_sha ? J(vrm_sha) : J(), entry->laps, ticks, parsed, weapons, package);
-        std::copy(parsed.begin(), parsed.end(), crates);
-        std::copy(ticks, ticks + 3, targets);
-        return (int)parsed.size();
+        int ticks[3] = {};
+        if (!times.is_null()) {
+            ticks[0] = number(times.at("sapphire"), 1, 960 * 60 * 60);
+            ticks[1] = number(times.at("gold"), 1, 960 * 60 * 60);
+            ticks[2] = number(times.at("platinum"), 1, 960 * 60 * 60);
+            need(ticks[0] > ticks[1] && ticks[1] > ticks[2], "invalid bundled track fill targets");
+        }
+        fill_record(fill, lev_sha, vrm_sha, entry->laps, ticks, crates, weapons, package);
+        std::copy(ticks, ticks + 3, package.relic_targets);
+        return true;
     } catch (const std::exception &e) {
         ap_cfg_log("[TrackFill] bundled file refused: %s\n", e.what());
-        return 0;
+        return false;
     }
+}
+extern "C" int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, const char *vrm_sha,
+                                            unsigned int laps,
+                                            ctr_content_fill_crate *crates, int *targets) {
+    std::vector<ctr_content_fill_crate> parsed;
+    std::vector<ctr_content_fill_weapon> weapons;
+    ctr_content_package package{};
+    if (!crates || !targets ||
+        !read_bundled_fill(assets, lev_sha, vrm_sha, laps, true, package, parsed, weapons)) return 0;
+    std::copy(parsed.begin(), parsed.end(), crates);
+    std::copy(std::begin(package.relic_targets), std::end(package.relic_targets), targets);
+    return (int)parsed.size();
+}
+extern "C" int ap_content_track_fill_arcade(const char *assets, const char *lev_sha, const char *vrm_sha,
+                                           unsigned int laps, ctr_content_package *package,
+                                           ctr_content_fill_weapon *weapons) {
+    const auto *entry = content_plan::bundled_fill(lev_sha, vrm_sha, laps);
+    if (!entry || !entry->arcade) return 0;
+    std::vector<ctr_content_fill_crate> crates;
+    std::vector<ctr_content_fill_weapon> parsed;
+    if (!read_bundled_fill(assets, lev_sha, vrm_sha, laps, false, *package, crates, parsed)) return -1;
+    std::copy(parsed.begin(), parsed.end(), weapons);
+    package->fill_weapon_count = (int)parsed.size();
+    package->fill_weapons = weapons;
+    return 1;
 }
 extern "C" int ap_content_plan_active(void) { return ap_content_plan_present() && content_plan::state.bound; }
 extern "C" uint64_t ap_content_plan_epoch(void) { return ap_content_plan_active() ? content_plan::epoch : 0; }

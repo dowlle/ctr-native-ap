@@ -274,10 +274,22 @@ and upload steps are scoped to a complete two-platform release in section 7.
   of the matching apworld branch. It tries PR runs first and uses the first
   artifact that matches the source. The PR fuzz tier or a pack-only run is
   sufficient for this rehearsal.
-- [ ] Tag only the exact native commit whose `Release rehearsal` check passed,
-      using the apworld commit selected by that rehearsal for the pair. Use
-      a full-tier `ctr-world` run on that exact apworld commit for release
-      preparation and the tag gate.
+- [ ] Before tagging, verify the exact native and apworld commits together.
+      Use the hosted release rehearsal and full-tier world run, or record
+      equivalent local evidence for the same pair. Local verification runs
+      apworld pytest and every full-tier arm with the candidate workflow's
+      pinned inputs, including Linux determinism and Universal Tracker.
+      Record both commit and tree IDs, the packed apworld SHA-256, and the
+      pass or fail verdict and elapsed time for every arm.
+- [ ] For local packaging, build both platforms with
+      `tools/ci/build-clients.sh` from the exact native commit. Generate the
+      template from the fuzzed archive, build both pinned Solo runtimes
+      against that archive, and assemble with
+      `tools/release/assemble-release.py`. Run the section 4 pre-sign verifier
+      on the assembly and use its packaged client for the section 1 profile
+      sweep. Keep unsigned asset hashes with the pair's test receipt.
+      The hosted preparation workflow continues to accept the full-tier
+      run ID when using that path. Sign and verify as described in section 7.
 - [ ] Same tag `vX.Y.Z` on BOTH repos at the exact release commits, pushed.
       The player-facing GitHub release lives on this repo only; the apworld
       tag exists for traceability.

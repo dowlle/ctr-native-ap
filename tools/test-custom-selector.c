@@ -42,9 +42,9 @@ int ap_content_track_fill_available(const char *levSha, const char *vrmSha, unsi
     (void)vrmSha;
     return fillAvailable && laps == 3 && !strcmp(levSha, "fill fixture");
 }
-int AP_TrackFillStageOffline(const struct CustomOfflineRequest *request)
+int AP_TrackFillStageOffline(const struct CustomOfflineRequest *request, int mode)
 {
-    return fillAvailable && request != NULL;
+    return request != NULL && (mode == CTR_OFFLINE_MODE_ARCADE || fillAvailable);
 }
 #endif
 static const char *roomNote = "";
@@ -442,7 +442,7 @@ int main(void)
     CHECK(!MM_CustomTrackSelect_TimeTrialStart());
     tracker.gameMode1=ARCADE_MODE;
 #ifdef CTR_AP
-    /* Square can use the exact older revision without changing the Arcade row. */
+    /* Each playable Relic edition has a row. Square never borrows a sibling. */
     struct CustomTrackLibraryEntry revisions[2] = {entries[0], entries[0]};
     strcpy(revisions[0].local.levSha256, "fill fixture");
     strcpy(revisions[1].manifestSha256, entries[1].manifestSha256);
@@ -457,6 +457,13 @@ int main(void)
     int before = prepared;
     tick(BTN_SQUARE_one); CHECK(prepared == before);
     fillAvailable = 1;
+    ++s_contentStoreGeneration;
+    tick(0);
+    CHECK(s_arcadeLibrary.count == 2);
+    const struct CustomTrackLibraryEntry *firstRelicRow = CustomTrackLibrary_Row(&s_arcadeLibrary, 0);
+    s_arcadeRows[0] = !strcmp(firstRelicRow->version, "2.0.0") ? 0 : 1;
+    tick(BTN_SQUARE_one); CHECK(prepared == before);
+    s_arcadeRows[0] = 1 - s_arcadeRows[0];
     tick(BTN_SQUARE_one); tick(0);
     CHECK(prepared == before + 1 && s_arcadeConfirm && checkedMode == CTR_OFFLINE_MODE_RELIC);
     CHECK(!strcmp(preparedPin, revisions[0].manifestSha256));

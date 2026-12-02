@@ -1372,7 +1372,10 @@ static void MM_Solo_PageTracks(uint32_t *ot, struct GamepadBuffer *pad)
 			}
 		}
 #endif
-		if (legendLines)
+		if (legendLines && s_soloSel < rows && info.modeReason[0])
+			MM_Solo_DrawWrapped(info.modeReason, 0x100, SOLO_HELP_Y, SOLO_TEXT_W,
+			                    1, JUSTIFY_CENTER | GRAY, ot);
+		else if (legendLines)
 			MM_Solo_DrawWrapped(legend, 0x100, SOLO_HELP_Y,
 			                    SOLO_TEXT_W, legendLines, JUSTIFY_CENTER | GRAY, ot);
 	}

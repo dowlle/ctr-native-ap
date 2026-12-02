@@ -115,6 +115,21 @@ int main(int argc, char **argv) {
         return 0;
     }
     {
+        std::ifstream input("assets/track_fill/arabian-heights-day/a84dcf7132574b3b.json");
+        const J fill = J::parse(input);
+        const auto lev = fill.at("lev_sha256").get<std::string>();
+        const auto vrm = fill.at("vrm_sha256").get<std::string>();
+        ctr_content_package package{};
+        ctr_content_fill_weapon weapons[AP_CONTENT_MAX_FILL_WEAPONS];
+        expect(ap_content_track_fill_arcade("assets", lev.c_str(), lev.c_str(), 3, &package, weapons) == 0,
+               "standalone Arcade refuses fill for a mismatching VRM");
+        expect(ap_content_track_fill_arcade("assets", lev.c_str(), vrm.c_str(), 4, &package, weapons) == 0,
+               "standalone Arcade refuses a mismatching lap count");
+        expect(ap_content_track_fill_arcade("assets", lev.c_str(), vrm.c_str(), 3, &package, weapons) == 1 &&
+               package.fill_weapon_count == 27 && package.fill_fruit_count == 4 && package.fill_weapons == weapons,
+               "standalone Arcade stages Day's exact weapon and Wumpa crate sets");
+    }
+    {
         std::ifstream input("tools/fixtures/content-plan/track-fill.json");
         const J fill = J::parse(input);
         auto set_fill_switch = [](bool enabled) {

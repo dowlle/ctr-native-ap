@@ -702,6 +702,7 @@ void ParseTracks(const nlohmann::json &r)
 				}
 			}
 			CopyText(info.modes, sizeof info.modes, AP_SoloTrackModes(t.value("modes", nlohmann::json())));
+			CopyText(info.modeReason, sizeof info.modeReason, AP_SoloJsonString(t, "mode_reason"));
 			info.timeTrial = t.value("time_trial", false) ? 1 : 0;
 			info.pick = AP_SoloTrackStart(t);
 			g_trackStarts[info.id] = info.pick;

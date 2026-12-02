@@ -108,7 +108,7 @@ struct Instance *AP_TrackFillWeaponAt(struct GameTracker *g, int x, int y, int z
 void AP_BoxesAfterCheckpointRestore(struct GameTracker *g);
 #ifdef CTR_CUSTOM_PACKAGES
 struct CustomOfflineRequest;
-int AP_TrackFillStageOffline(const struct CustomOfflineRequest *request);
+int AP_TrackFillStageOffline(const struct CustomOfflineRequest *request, int mode);
 struct SpawnPosRot;
 int AP_TrackFillOfflineSpawn(u8 preferred, struct SpawnPosRot *out);
 int AP_TrackFillOfflineTarget(int tier);

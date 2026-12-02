@@ -212,6 +212,8 @@ def require_export_runtime():
 
 def prepare_export_document(paths, original, source, name, settings, stamp, tracks):
     doc = scope['apply_overrides'](repair_legacy_cortex(original), name, settings)
+    for key in ('track_fill', 'placed_track_letters'):
+        doc[scope['GAME']].pop(key, None)
     doc = apply_visible_tracks(paths, doc, tracks['assets'], tracks['picked'],
                                tracks['guaranteed'], tracks['page'])
     if stamp or (getattr(paths, 'presets', None) and

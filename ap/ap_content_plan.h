@@ -280,6 +280,9 @@ typedef struct ctr_content_package {
 int ap_content_track_fill_available(const char *lev_sha, const char *vrm_sha, unsigned int laps);
 int ap_content_track_fill_bundled(const char *assets, const char *lev_sha, const char *vrm_sha, unsigned int laps,
                                  ctr_content_fill_crate *crates, int *targets);
+/* 1: staged, 0: no matching Arcade fill, -1: matching data could not be read. */
+int ap_content_track_fill_arcade(const char *assets, const char *lev_sha, const char *vrm_sha, unsigned int laps,
+                                 ctr_content_package *package, ctr_content_fill_weapon *weapons);
 #define AP_CONTENT_UNSTATED (-1)
 #define AP_CONTENT_WEAPON_CRATES_UNSTATED (-1)
 #define AP_CONTENT_WEAPON_CRATES_MAX 65536 /* the verifier's instance-table ceiling */
