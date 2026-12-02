@@ -202,11 +202,11 @@ void MM_MenuProc_Main(struct RectMenu *mainMenu)
 	{
 		// Turn on Adventure Mode, turn off item cheats
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
+		// Same state Play Solo and room links apply when they open the save rows.
 		AP_AdventureEntry_Apply(gGT);
-#else
+#endif
 		gGT->gameMode1 |= ADVENTURE_MODE;
 		gGT->gameMode2 &= ~(CHEAT_WUMPA | CHEAT_MASK | CHEAT_TURBO | CHEAT_ENGINE | CHEAT_BOMBS);
-#endif
 
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 		// Continue or start over after choosing the Adventure save.
