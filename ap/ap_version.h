@@ -13,6 +13,6 @@
 
 // Build identity shown to players and used by the updater. Prerelease labels
 // belong here since the Archipelago world manifest requires major.minor.patch.
-#define CTR_AP_VERSION "v0.3.0-beta1"
+#define CTR_AP_VERSION "v0.3.0-beta2"
 
 #endif // AP_VERSION_H
