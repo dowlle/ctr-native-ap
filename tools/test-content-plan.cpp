@@ -557,6 +557,54 @@ int main(int argc, char **argv) {
         expect(rows == 18, "all object ruling fixtures exercised");
     }
     {
+        // Project ruling 2026-12-06: North Pole 1.1.0 Wumpa Crate 2 needs Boost 2 on hard and
+        // Blue Fire Boost 3 on easy/medium, or leaves the pool. Catalog 8 only; version 7 rooms keep it.
+        std::ifstream fixture("tools/fixtures/content-plan/north-pole-crate.jsonl");
+        std::string line;
+        int rows = 0, older = 0;
+        const char *np = "custom/north-pole/1.1.0";
+        const int64_t crate2 = 37206865;
+        while (std::getline(fixture, line)) {
+            const J sample = J::parse(line);
+            const J room = sample["slot_data"];
+            const bool hard = sample["difficulty"] == "hard", boost = sample["boost"] != "off";
+            const bool current = sample["version"] == 8;
+            const bool removed = current && !hard && !(boost && sample["blue"].get<bool>());
+            expect(parse(room) && bind_room(room), "North Pole crate room parses and binds");
+            const auto *record = ap_content_plan_sanity(np);
+            expect(record && record->counts[1] == 3, "North Pole retains its three Wumpa crates");
+            if (record) for (int n = 1; n <= 3; ++n)
+                expect((record->locations[1][n - 1] == 0) == (removed && n == 2), "North Pole selected crate slots");
+            const int rank = !current || !boost || removed ? 0 : hard ? 2 : 3;
+            expect(ap_content_plan_check_boost(crate2) == rank, "North Pole Wumpa Crate 2 boost rank");
+            expect(ap_content_plan_check_boost(crate2 - 1) == 0 && ap_content_plan_check_boost(crate2 + 1) == 0,
+                   "North Pole Wumpa Crates 1 and 3 keep no boost rank");
+            if (current) {
+                auto bad = room;
+                bad["content_plan"]["track_ruling_sources"]["version"] = 9;
+                refuse(bad, "a catalog newer than this build refuses");
+            } else {
+                ++older;
+                expect(!room["content_plan"].contains("track_ruling_sources"), "version 7 room carries no ruling sources");
+            }
+            if (removed) {
+                auto bad = room;
+                for (auto &row : bad["content_plan"]["sanity"]["tracks"])
+                    if (row["track_id"] == np) row["wumpa_crate"] = J::array({1, 2, 3});
+                auto extra = *std::find_if(bad["content_plan"]["checks"].begin(), bad["content_plan"]["checks"].end(),
+                                           [&](const J &c) { return c["location"] == crate2 - 1; });
+                extra["location"] = crate2; extra["display_name"] = "North Pole: Wumpa Crate 2";
+                bad["content_plan"]["checks"].push_back(extra);
+                refuse(bad, "North Pole removed crate forged into a catalog 8 room refuses");
+                auto stale = room;
+                stale["content_plan"]["track_ruling_sources"]["version"] = 7;
+                refuse(stale, "a catalog 8 selection relabelled as catalog 7 refuses");
+            }
+            ++rows;
+        }
+        expect(rows == 21 && older == 3, "all North Pole crate fixtures exercised");
+    }
+    {
         // Synthetic catalog rows exercise the production lookup without
         // publishing a ruling for either historical Coco Park copy.
         const std::string st_patrick_pin(64, 'a'), anniversary_pin(64, 'b'), new_pin(64, 'c');
