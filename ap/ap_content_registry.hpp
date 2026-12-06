@@ -9366,6 +9366,17 @@ static const char kContentRegistryJSON[] = R"CTRREG(
         "hard_rank": 2,
         "blue_fire_rank": 3,
         "ruling": "Project ruling 2026-11-11 03:14 CET, A4-52: hard needs Boost 2; easy/medium need Blue Fire Boost 3 or remove the check."
+      },
+      {
+        "content_id": "north-pole",
+        "revision": "1.1.0",
+        "lev_sha256": "17eafea4884285d2d1b6e684519081955347b96196783d06d984f06d72105e3c",
+        "since": 8,
+        "kind": "wumpa_crate",
+        "ordinal": 2,
+        "hard_rank": 2,
+        "blue_fire_rank": 3,
+        "ruling": "Project ruling 2026-12-06 CET: frozen-lake crate, ice ramp at Boost 0 is tight; hard needs Boost 2, easy/medium need Blue Fire Boost 3 or remove the check."
       }
     ]
   },
