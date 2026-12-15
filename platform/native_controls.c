@@ -828,7 +828,8 @@ void NativeControls_Save(void)
 		return;
 	}
 
-	FILE *file = fopen(path, "w");
+	NativeSettingsWrite save;
+	FILE *file = NativeSettings_Begin(&save, path);
 	if (file == NULL)
 	{
 		Platform_LogWarn("[Controls] Could not write %s\n", path);
@@ -892,7 +893,7 @@ void NativeControls_Save(void)
 	}
 #endif
 
-	NativeSettings_Close(file, NATIVE_CONTROLS_FILE_NAME);
+	NativeSettings_Commit(&save, file);
 }
 
 // ---------------------------------------------------------------------------

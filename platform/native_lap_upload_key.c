@@ -8,19 +8,21 @@
 #include <unistd.h>
 #endif
 
-#define AP_LAP_UPLOAD_KEY_FILE "lap-upload-key.txt"
+// Earlier clients sent the v1 key in manual requests. Only use it to
+// authenticate existing queues. New installations never create a v1 key.
+#define AP_LAP_UPLOAD_KEY_FILE "lap-upload-key-v2.txt"
 
 static bool NativeLapUpload_ValidKey(const char *key)
 {
 	return strspn(key, "0123456789abcdef") == 64 && key[64] == '\0';
 }
 
-static FILE *NativeLapUpload_OpenKey(void)
+static FILE *NativeLapUpload_OpenKey(const char *path)
 {
 #ifdef _WIN32
-	return NativeFs_OpenRead(AP_LAP_UPLOAD_KEY_FILE);
+	return NativeFs_OpenRead(path);
 #else
-	int fd = open(AP_LAP_UPLOAD_KEY_FILE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
 	if (fd < 0)
 		return NULL;
 	struct stat info;
@@ -86,7 +88,7 @@ static bool NativeLapUpload_WriteKey(const char *key)
 	return NativeFs_FlushDirectory(".");
 }
 
-enum NativeLapUploadKeyStatus NativeLapUpload_Key(const char *candidate, char out[65])
+static enum NativeLapUploadKeyStatus NativeLapUpload_LoadKey(const char *path, const char *candidate, char out[65])
 {
 	out[0] = '\0';
 	NativeFsLock *lock = NativeFs_TryLockFile("lap-upload-key.lock");
@@ -94,7 +96,7 @@ enum NativeLapUploadKeyStatus NativeLapUpload_Key(const char *candidate, char ou
 		return NATIVE_LAP_KEY_ERROR;
 
 	enum NativeLapUploadKeyStatus result = NATIVE_LAP_KEY_ERROR;
-	FILE *file = NativeLapUpload_OpenKey();
+	FILE *file = NativeLapUpload_OpenKey(path);
 	if (file)
 	{
 		char bytes[66];
@@ -125,4 +127,14 @@ enum NativeLapUploadKeyStatus NativeLapUpload_Key(const char *candidate, char ou
 	}
 	NativeFs_UnlockFile(lock);
 	return result;
+}
+
+enum NativeLapUploadKeyStatus NativeLapUpload_Key(const char *candidate, char out[65])
+{
+	return NativeLapUpload_LoadKey(AP_LAP_UPLOAD_KEY_FILE, candidate, out);
+}
+
+enum NativeLapUploadKeyStatus NativeLapUpload_LegacyKey(char out[65])
+{
+	return NativeLapUpload_LoadKey("lap-upload-key.txt", NULL, out);
 }

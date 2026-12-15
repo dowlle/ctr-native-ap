@@ -3,7 +3,6 @@
 #include "ap_lap_upload_pack.h"
 
 #include <SDL3/SDL.h>
-#include <openssl/rand.h>
 
 #include <atomic>
 #include <cstdio>
@@ -80,31 +79,6 @@ bool ReadRecording(const std::string &path, std::vector<unsigned char> &recordin
 	return ok;
 }
 
-bool UploadKey(std::string &key)
-{
-	char saved[65];
-	auto loaded = NativeLapUpload_Key(nullptr, saved);
-	if (loaded == NATIVE_LAP_KEY_MISSING)
-	{
-		unsigned char random[32];
-		if (RAND_bytes(random, sizeof random) != 1)
-			return false;
-		char encoded[65];
-		constexpr char hex[] = "0123456789abcdef";
-		for (size_t i = 0; i < sizeof random; ++i)
-		{
-			encoded[2 * i] = hex[random[i] >> 4];
-			encoded[2 * i + 1] = hex[random[i] & 15];
-		}
-		encoded[64] = '\0';
-		loaded = NativeLapUpload_Key(encoded, saved);
-	}
-	if (loaded != NATIVE_LAP_KEY_READY)
-		return false;
-	key = saved;
-	return true;
-}
-
 bool Confirm(const LapSet &set)
 {
 	char message[512];
@@ -136,8 +110,6 @@ const char *StatusFor(int status)
 	return "AP-Pie refused the selected laps.";
 }
 }
-
-bool AP_ContributionKey(std::string &key) { return UploadKey(key); }
 
 void AP_LapUpload_Pick(void)
 {
@@ -212,8 +184,8 @@ bool AP_LapUpload_Frame(void)
 			state.status = "Upload canceled.";
 			return true;
 		}
-		std::string key;
-		if (!UploadKey(key))
+		std::string key = ManualLapToken();
+		if (key.empty())
 		{
 			state.status = "Could not load or save the upload key.";
 			return true;

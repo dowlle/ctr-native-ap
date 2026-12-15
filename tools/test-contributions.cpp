@@ -7,7 +7,18 @@
 static int choice, response;
 static bool learn, sawDetails;
 static Bytes sent;
-bool AP_ContributionKey(std::string &key) { key.assign(64,'a'); return true; }
+static const std::string root(64, 'a'), oldRoot(64, 'b');
+static bool legacyPresent, storageError;
+extern "C" NativeLapUploadKeyStatus NativeLapUpload_Key(const char *, char out[65]) {
+    if (storageError) return NATIVE_LAP_KEY_ERROR;
+    std::memcpy(out, root.c_str(), 65);
+    return NATIVE_LAP_KEY_READY;
+}
+extern "C" NativeLapUploadKeyStatus NativeLapUpload_LegacyKey(char out[65]) {
+    if (!legacyPresent) return NATIVE_LAP_KEY_MISSING;
+    std::memcpy(out, oldRoot.c_str(), 65);
+    return NATIVE_LAP_KEY_READY;
+}
 extern "C" SDL_Window *SDL_GetKeyboardFocus() { return nullptr; }
 extern "C" bool SDL_ShowMessageBox(const SDL_MessageBoxData *m, int *out) {
     const std::string body(m->message);
@@ -57,6 +68,18 @@ int main(int argc, char **argv) {
     assert(dir);
     fs::current_path(dir);
     auto &ai = channels[0], &rel = channels[1];
+    storageError = true;
+    assert(ManualLapToken().empty());
+    storageError = false;
+    const auto manual = ManualLapToken();
+    assert(manual.size() == 64 && manual == ManualLapToken());
+    for (auto *c : {&ai, &rel}) c->identify();
+    for (const auto &token : {manual, ai.key, rel.key}) {
+        assert(token.size() == 64 && token != root && token != oldRoot);
+        assert(token != ai.queueKey && token != rel.queueKey);
+        assert(Mac(token, "local") != ai.queueKey && Mac(token, "local") != rel.queueKey);
+    }
+    assert(manual != ai.key && manual != rel.key && ai.key != rel.key && ai.queueKey != rel.queueKey);
     apShareAI = apShareRelics = true;
     AP_ContributionInit();
     assert(!apShareAI && !apShareRelics);
@@ -81,9 +104,31 @@ int main(int argc, char **argv) {
     auto rec = Recording(0,3);
     for (int i=0;i<2;++i) AP_ContributeLap(rec.data(),rec.size());
     assert(ai.pending.size()==3);
+    // Both old channels must migrate without changing credits, payloads or
+    // order. Once migrated they no longer depend on the old installation key.
+    const auto queued = ai.pending;
+    auto legacyFile = [](const Channel &c, const std::string &credit, const std::deque<Bytes> &queue) {
+        Json q = Json::array();
+        for (const auto &row : queue) q.push_back(Json::binary(row));
+        auto bytes = Json::to_cbor(Json::array({credit, q}));
+        std::string data(bytes.begin(), bytes.end());
+        std::ofstream(c.file(), std::ios::binary) << Mac(Mac(Mac(oldRoot, c.file()), "local"), data) << data;
+    };
+    legacyFile(ai, ai.credit, queued);
+    legacyFile(rel, "", {});
     ai = Channel(false);
     AP_ContributionInit();
-    assert(apShareAI && ai.credit=="Racer" && ai.pending.size()==3);
+    assert(!apShareAI && !apShareRelics && ai.pending.empty());
+    legacyPresent = true;
+    AP_ContributionInit();
+    assert(apShareAI && apShareRelics && ai.pending == queued && ai.credit == "Racer");
+    legacyPresent = false;
+    ai = Channel(false);
+    rel = Channel(true);
+    AP_ContributionInit();
+    assert(apShareAI && apShareRelics && ai.credit=="Racer" && ai.pending == queued);
+    apShareRelics=false;
+    AP_ContributionChange(&apShareRelics,"");
     auto &b = ai.pending.front();
     std::string text(b.begin(),b.end());
     assert(text.find("Racer")!=std::string::npos && text.find("Test Driver")==std::string::npos);

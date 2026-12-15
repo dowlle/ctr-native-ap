@@ -198,8 +198,15 @@ changing how the opponents drive.
    no eligible lap was saved.
 
 Files are named `navpath-<track-number>-<recording-number>.navlap`. New recordings
-use an unused number and preserve earlier files. Nothing is uploaded. Turning
-recording off during a race discards its unsaved laps.
+use an unused number and preserve earlier files. **Save AI Lap Recordings**
+controls local recording files only. **Auto-share AI laps** can still send
+new qualifying laps to AP-Pie when local recording is off. You can also
+pick recordings yourself with **Upload AI Laps** and confirm each upload.
+
+**Share Relic attempts** is a separate choice. Turning either sharing option
+off clears its waiting submissions. A transfer already underway may finish.
+Manual uploads, automatic laps and Relic attempts use separate identifiers.
+Keep the upload key and consent files private.
 
 ### Use recordings
 

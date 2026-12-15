@@ -27,6 +27,7 @@ enum NativeLapUploadKeyStatus
 	NATIVE_LAP_KEY_READY,
 };
 enum NativeLapUploadKeyStatus NativeLapUpload_Key(const char *candidate, char out[65]);
+enum NativeLapUploadKeyStatus NativeLapUpload_LegacyKey(char out[65]);
 
 #ifdef __cplusplus
 }

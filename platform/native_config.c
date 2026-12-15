@@ -422,7 +422,7 @@ static void WriteEntryLine(FILE *f, const ConfigEntry *e)
 
 void NativeConfig_Save(void)
 {
-	// Read the existing file first (before truncating it): NativeConfig_Save must
+	// Read the existing file first. NativeConfig_Save must
 	// carry through any section or key this build's entry table does not own.
 	// Otherwise saving from a build with a smaller table -- e.g. the vanilla build,
 	// which has no [Connection]/[Archipelago] rows -- would silently drop the AP
@@ -445,7 +445,7 @@ void NativeConfig_Save(void)
 				existing[got] = '\0';
 			}
 		}
-		fclose(rf);
+		if (fclose(rf) != 0) readOK = false;
 		if (!readOK)
 		{
 			free(existing);
@@ -459,7 +459,8 @@ void NativeConfig_Save(void)
 		return;
 	}
 
-	FILE *f = fopen("config.ini", "w");
+	NativeSettingsWrite save;
+	FILE *f = NativeSettings_Begin(&save, "config.ini");
 	if (!f)
 	{
 		free(existing);
@@ -485,7 +486,7 @@ void NativeConfig_Save(void)
 			}
 			WriteEntryLine(f, e);
 		}
-		if (NativeSettings_Close(f, "config.ini"))
+		if (NativeSettings_Commit(&save, f))
 			g_configIniPresent = true;
 		return;
 	}
@@ -500,13 +501,11 @@ void NativeConfig_Save(void)
 		char *nl = strchr(cursor, '\n');
 		size_t lineLen = nl ? (size_t)(nl - cursor) : strlen(cursor);
 
-		char raw[256];
-		size_t copyLen = lineLen < sizeof(raw) - 1 ? lineLen : sizeof(raw) - 1;
-		memcpy(raw, cursor, copyLen);
-		raw[copyLen] = '\0';
-		if (copyLen > 0 && raw[copyLen - 1] == '\r') // tolerate CRLF
-			raw[copyLen - 1] = '\0';
-
+		// Limit parsing only. Keep the entire original line for unknown keys,
+		// including comments or settings written by a different build.
+		char *raw = cursor;
+		if (lineLen && raw[lineLen - 1] == '\r') --lineLen;
+		raw[lineLen] = '\0';
 		char parse[256];
 		strncpy(parse, raw, sizeof(parse) - 1);
 		parse[sizeof(parse) - 1] = '\0';
@@ -577,6 +576,6 @@ void NativeConfig_Save(void)
 		WriteEntryLine(f, e);
 	}
 
-	if (NativeSettings_Close(f, "config.ini"))
+	if (NativeSettings_Commit(&save, f))
 		g_configIniPresent = true;
 }

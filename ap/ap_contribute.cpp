@@ -26,7 +26,6 @@
 #include <unistd.h>
 #endif
 
-bool AP_ContributionKey(std::string &key);
 bool apShareAI = false, apShareRelics = false;
 
 namespace {
@@ -55,11 +54,24 @@ std::string Mac(const std::string &key, const std::string &text) {
     return Hex(result, n);
 }
 
+// Keep the root on this device. A transport token must never authenticate
+// local consent or link a named manual upload to anonymous automatic laps.
+std::string LocalRoot() {
+    char saved[65];
+    auto loaded = NativeLapUpload_Key(nullptr, saved);
+    if (loaded == NATIVE_LAP_KEY_MISSING) {
+        unsigned char random[32];
+        if (RAND_bytes(random, sizeof random) != 1) return {};
+        loaded = NativeLapUpload_Key(Hex(random, sizeof random).c_str(), saved);
+    }
+    return loaded == NATIVE_LAP_KEY_READY ? std::string(saved) : std::string();
+}
+
 // Each category has a separate upload identity. All file and queue mutations
 // run on the game thread at race boundaries or menus. Workers hold copies.
 struct Channel {
     bool relic, enabled = false;
-    std::string key, credit;
+    std::string key, queueKey, credit;
     std::deque<Bytes> pending;
     const char *status = "Off. Nothing will be sent.";
     unsigned failures = 0;
@@ -69,16 +81,17 @@ struct Channel {
     explicit Channel(bool timing): relic(timing) {}
     const char *file() const { return relic ? "ctr-relic-consent-v1.dat" : "ctr-ai-consent-v1.dat"; }
     void identify() {
-        std::string master;
-        if (!AP_ContributionKey(master)) throw std::runtime_error("No installation key");
-        key = Mac(master, file());
+        const auto root = LocalRoot();
+        if (root.empty()) throw std::runtime_error("No installation key");
+        key = Mac(root, relic ? "upload/relic" : "upload/ai/automatic");
+        queueKey = Mac(root, relic ? "local/relic" : "local/ai");
     }
     void save() {
         Json q = Json::array();
         for (const auto &row: pending) q.push_back(Json::binary(row));
         auto bytes = Json::to_cbor(Json::array({credit, q}));
         std::string data(bytes.begin(), bytes.end());
-        std::string tag = Mac(Mac(key, "local"), data);
+        std::string tag = Mac(queueKey, data);
         unsigned char nonce[8];
         if (RAND_bytes(nonce, sizeof nonce) != 1) throw std::runtime_error("No temporary filename");
         const std::string tmp = std::string(file()) + "." + Hex(nonce, sizeof nonce) + ".new";
@@ -115,11 +128,21 @@ struct Channel {
         std::ifstream in(file(), std::ios::binary);
         std::string tag(64, ' '), data(length - 64, ' ');
         if (!in.read(tag.data(), 64) || !in.read(data.data(), data.size())) throw std::runtime_error("Incomplete queue");
+        in.close(); // allow atomic replacement during migration on Windows
         identify();
-        if (tag != Mac(Mac(key, "local"), data)) throw std::runtime_error("Invalid queue signature");
+        const bool legacy = tag != Mac(queueKey, data);
+        if (legacy) {
+            char old[65];
+            if (NativeLapUpload_LegacyKey(old) != NATIVE_LAP_KEY_READY ||
+                tag != Mac(Mac(Mac(old, file()), "local"), data))
+                throw std::runtime_error("Invalid queue signature");
+        }
         Json j = Json::from_cbor(data);
         credit = j.at(0).get<std::string>();
         for (auto &row: j.at(1)) pending.push_back(row.get_binary());
+        // Migrate each channel independently before enabling any transmission.
+        // On write failure the original signed file remains for the next start.
+        if (legacy) save();
         enabled = true;
         status = pending.empty() ? "On. Waiting for new attempts." : "Queued for AP-Pie.";
     }
@@ -254,6 +277,11 @@ int Confirm(bool relic, const std::string &alias) {
                                       details.c_str(), dialog.window)) return 0;
     }
 }
+}
+
+std::string ap_lap_upload::ManualLapToken() {
+    const auto root = LocalRoot();
+    return root.empty() ? std::string() : Mac(root, "upload/ai/manual");
 }
 
 void AP_ContributionInit(void) {
