@@ -24,13 +24,25 @@ typedef struct SDL_AudioSpec
 } SDL_AudioSpec;
 typedef void (SDLCALL *SDL_AudioStreamCallback)(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount);
 
+typedef struct SDL_Thread SDL_Thread;
+typedef int (SDLCALL *SDL_ThreadFunction)(void *data);
+
 static char s_sdlStubStream;
+static char s_sdlStubThread;
 
 static inline const char *SDL_GetError(void) { return "stub"; }
 static inline const char *SDL_GetHint(const char *name) { (void)name; return "stub"; }
 static inline int SDL_SetHint(const char *name, const char *value) { (void)name; (void)value; return 1; }
 static inline int SDL_InitSubSystem(uint32_t flags) { (void)flags; return 1; }
 static inline void SDL_QuitSubSystem(uint32_t flags) { (void)flags; }
+// The stub runs the thread body to completion on the calling thread.
+static inline SDL_Thread *SDL_CreateThread(SDL_ThreadFunction fn, const char *name, void *data)
+{
+	(void)name;
+	fn(data);
+	return (SDL_Thread *)&s_sdlStubThread;
+}
+static inline void SDL_WaitThread(SDL_Thread *thread, int *status) { (void)thread; if (status) *status = 0; }
 static inline const char *SDL_GetCurrentAudioDriver(void) { return "stub"; }
 static inline SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID device, const SDL_AudioSpec *spec,
                                                          SDL_AudioStreamCallback callback, void *userdata)
