@@ -16,6 +16,7 @@
 #define NATIVE_DISC_IMAGE_NTSC_U_BOOT_ID    "SCUS_944.26"
 #define NATIVE_DISC_IMAGE_SERIAL_MAX        32
 #define NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE   2352u
+#define NATIVE_DISC_IMAGE_READ_BLOCK_SECTORS 64u
 #define NATIVE_DISC_IMAGE_FORM1_DATA_OFFSET 24u
 #define NATIVE_DISC_IMAGE_FORM1_DATA_SIZE   2048u
 #define NATIVE_DISC_IMAGE_MODE2_USER_OFFSET 16u
@@ -814,12 +815,14 @@ int NativeDiscImage_ReadDataSectors(const struct NativeDiscImageFile *file, u32 
 	return 1;
 }
 
+// Raw range read, adapted from CTR Native Expanded by thecodingbob
+// (https://github.com/thecodingbob/ctr-native, platform/native_disc_image.c,
+// commits d009365863 and 9ff4b1fb46, GPL-3.0). Expanded keeps several disc
+// images and takes an image id; this port has one image and one file handle.
 int NativeDiscImage_ReadRawSectors(const struct NativeDiscImageFile *file, u32 sector, u32 sectorCount, void *dst)
 {
-	u8 raw[NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE];
 	u8 *out = (u8 *)dst;
 	u32 fileSectorCount;
-	u32 i;
 
 	if ((file == NULL) || (dst == NULL))
 	{
@@ -831,15 +834,72 @@ int NativeDiscImage_ReadRawSectors(const struct NativeDiscImageFile *file, u32 s
 	{
 		return 0;
 	}
-
-	for (i = 0; i < sectorCount; i++)
+	if (sectorCount == 0)
 	{
-		if (!NativeDiscImage_ReadRawSector(file->lba + sector + i, raw))
+		return 1;
+	}
+
+	if (sectorCount == 1)
+	{
+		// The STR video reader and single-sector callers ask for one sector at a
+		// time; a stack buffer avoids an allocation per call.
+		u8 raw[NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE];
+
+		if (!NativeDiscImage_ReadRawSector(file->lba + sector, raw))
 		{
 			return 0;
 		}
 
-		memcpy(&out[i * NATIVE_DISC_IMAGE_MODE2_USER_SIZE], &raw[NATIVE_DISC_IMAGE_MODE2_USER_OFFSET], NATIVE_DISC_IMAGE_MODE2_USER_SIZE);
+		memcpy(out, &raw[NATIVE_DISC_IMAGE_MODE2_USER_OFFSET], NATIVE_DISC_IMAGE_MODE2_USER_SIZE);
+		return 1;
+	}
+
+	if (s_nativeDiscImageFile == NULL)
+	{
+		return 0;
+	}
+
+	// One seek and one read per block of sectors. Seeking to every sector costs a
+	// system call each, which stalls a frame on the long music tracks.
+	{
+		u32 blockSectors = sectorCount < NATIVE_DISC_IMAGE_READ_BLOCK_SECTORS ? sectorCount : NATIVE_DISC_IMAGE_READ_BLOCK_SECTORS;
+		u8 *raw = (u8 *)malloc((size_t)blockSectors * NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE);
+		u32 done;
+
+		if (raw == NULL)
+		{
+			return 0;
+		}
+
+		for (done = 0; done < sectorCount; done += blockSectors)
+		{
+			u32 count = sectorCount - done < blockSectors ? sectorCount - done : blockSectors;
+			u64 offset = (u64)(file->lba + sector + done) * NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE;
+			u32 i;
+
+			// Same positioning and 2 GiB limit as NativeDiscImage_ReadRawSector.
+			if ((offset > (u64)LONG_MAX) || (fseek(s_nativeDiscImageFile, (long)offset, SEEK_SET) != 0) ||
+			    (fread(raw, NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE, count, s_nativeDiscImageFile) != count))
+			{
+				free(raw);
+				return 0;
+			}
+
+			for (i = 0; i < count; i++)
+			{
+				const u8 *current = &raw[(size_t)i * NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE];
+
+				if (!NativeDiscImage_CheckRawSectorHeader(current))
+				{
+					free(raw);
+					return 0;
+				}
+				memcpy(&out[(size_t)(done + i) * NATIVE_DISC_IMAGE_MODE2_USER_SIZE], &current[NATIVE_DISC_IMAGE_MODE2_USER_OFFSET],
+				       NATIVE_DISC_IMAGE_MODE2_USER_SIZE);
+			}
+		}
+
+		free(raw);
 	}
 
 	return 1;

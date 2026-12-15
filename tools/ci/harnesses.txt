@@ -86,6 +86,7 @@ tools/test-democam.c
 tools/test-democam-eor-table.c
 tools/test-disc-resolution.c
 tools/test-disc-copy.c
+tools/test-disc-raw-range.c
 tools/test-disc-picker.c
 tools/test-discord-ipc.cpp
 tools/test-discord-presence.c
