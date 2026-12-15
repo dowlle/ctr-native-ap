@@ -1,3 +1,4 @@
+// g++ -m32 -std=c++17 -Iap -Iap/vendor/json/include -Iexternals/SDL/include tools/test-contributions.cpp -lcrypto -pthread -o /tmp/test-contributions
 // Run in a temporary directory. No real network, installation key or dialogs.
 #include "../ap/ap_contribute.cpp"
 #define main pack_tests

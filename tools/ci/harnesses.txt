@@ -398,7 +398,7 @@ tools/test-hub-name-entry-production.py
 tools/test-garage-open-notice-production.py
 tools/test-lap-upload-endpoint.py
 tools/test-navrec-adaptive.c
-tools/test-contributions.cpp skip isolated SDL3 and OpenSSL mock transport harness, see private build notes
+tools/test-contributions.cpp
 tools/test-lap-upload-config.c
 tools/test-lap-upload.cpp skip compiled and run by test-lap-upload-endpoint.py with the real HTTPS transport
 tools/test-draw-tires.c
