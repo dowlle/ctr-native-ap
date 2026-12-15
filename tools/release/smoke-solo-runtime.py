@@ -28,6 +28,21 @@ def smoke(archive: Path, interpreter: str) -> None:
         digest = hashlib.sha256((client / "ctr.apworld").read_bytes()).hexdigest()
         python = [str(runtime / interpreter), "-I", "-B"]
         script = str(runtime / "ctr_solo.py")
+        if b"preview-pads" in Path(script).read_bytes():
+            preview = run([
+                *python, "-c", adapter, script, "", "--apworld-sha256", digest,
+                "preview-pads", "--yaml", str(runtime / "presets" / "quick.yaml"),
+                "--preset", "quick", "--stamp-requires", "--name", "AppieCTR",
+            ])[-1]
+            if preview.get("event") != "result" or len(preview.get("players", [])) != 1:
+                raise SystemExit(f"unexpected Solo preview result: {preview}")
+            budget = preview["players"][0]
+            if (not budget["ok"] or budget["capacity"] != 27 or
+                    sum(budget["guaranteed_tracks"].values()) + sum(budget["allocated"].values())
+                    + budget["remaining_track_slots"] != 27):
+                raise SystemExit(f"unexpected Solo pad budget: {budget}")
+            if any((client / "solo" / "rooms").iterdir()):
+                raise SystemExit("pad preview created a room")
         room = run([
             *python, "-c", adapter, script, "", "--apworld-sha256", digest,
             "generate", "--yaml", str(runtime / "presets" / "quick.yaml"),

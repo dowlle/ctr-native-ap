@@ -51,6 +51,13 @@ extern int doCOP2(int op);
 // Native RTPS with a full-width input position and the usual GTE FIFOs.
 extern void NativeGte_ProjectWide(s32 x, s32 y, s32 z);
 
+#ifdef CTR_NATIVE
+// Terrain source vertices only. Reset after loading the viewport and
+// before any projection with changed RT, TR, OFX, OFY or H controls.
+extern void NativeGte_BeginTerrainView(void);
+extern void NativeGte_TerrainRTPT(u16 index0, u16 index1, u16 index2);
+#endif
+
 
 /*
  * Type 1 functions

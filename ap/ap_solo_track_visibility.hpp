@@ -285,6 +285,14 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
     with open(track_source_file, encoding='utf-8') as source:
         sources = json.load(source)
     fallback = set(sources['fallback'])
+    selection = sources.get('collection')
+
+    def identity(entry):
+        files = entry['files'] + entry.get('relic_files', [])
+        return (':'.join(pin['sha256'] for pin in files), entry['revision'])
+
+    wanted = {(row['files'], row['revision']): row['title']
+              for row in selection['tracks']} if selection else {}
 
     def downloadable(pins):
         lev, vrm = pins
@@ -297,10 +305,14 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
     candidates.sort(key=lambda row: ('relic_files' in row['descriptor'], revision_order(row['revision']),
                                     row['id']), reverse=True)
     cortex = bundled_cortex(assets, cortex_targets, vortex)
+    if selection and cortex and identity(cortex) not in wanted:
+        cortex = None
     entries = [cortex] if cortex else []
     omitted = 0
     for row in candidates:
         entry = row['descriptor']
+        if selection and identity(entry) not in wanted:
+            continue
         if (entry['files'][0]['sha256'] in (vortex.CORTEX_LEV_SHA256, vortex.CORTEX_RELIC_LEV_SHA256)
                 and 'relic_files' not in entry):
             omitted += 1
@@ -330,6 +342,11 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
             scope['_note'](f"{row['display_name']} {row['revision']}: {error}")
             continue
         entries.append(entry)
+    if selection:
+        kept = {identity(entry) for entry in entries}
+        missing = [title for key, title in wanted.items() if key not in kept]
+        if missing:
+            raise scope['SoloError']('track', f"{missing[0]} cannot be exported. Check its version, files, race modes and source. No YAML saved.")
     if not entries:
         raise scope['SoloError']('track', 'No Ready tracks with a public source can be exported.')
     entries.sort(key=lambda entry: entry['content_id'])
@@ -338,7 +355,11 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
            game: {'accessibility': 'full', 'custom_tracks': entries}}
     if cortex:
         doc[game]['cortex_vortex_track'] = 'in_pool'
-    result = write_host_yaml(paths, [doc], os.path.join(paths.solo, 'exports'), 'ready-tracks-')
+    if selection and selection['solo']:
+        label = re.sub(r'[^a-zA-Z0-9_-]+', '-', selection['name']).strip('-')
+        result = write_host_yaml(paths, [doc], paths.yamls, 'collection-' + label + '-')
+    else:
+        result = write_host_yaml(paths, [doc], os.path.join(paths.solo, 'exports'), 'ready-tracks-')
     return dict(result, exported=len(entries), omitted=omitted)
 
 # Use the bundled wrapper's parser, version check and isolated world bootstrap.

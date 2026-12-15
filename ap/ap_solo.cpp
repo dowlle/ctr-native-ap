@@ -17,6 +17,7 @@
 #include <platform/native_track_credit.h>
 #include <platform/native_track_sources.h>
 #include "ap_cortex_track.h"
+#include "ap_track_collections.h"
 #include "ap_track_registry.h"
 #include "ap_content_registry.hpp"
 #endif
@@ -41,6 +42,10 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
@@ -375,7 +380,7 @@ struct Child
 // ---------------------------------------------------------------------------
 // Jobs
 
-enum JobKind { JOB_NONE, JOB_LIST, JOB_DESCRIBE, JOB_GENERATE, JOB_IMPORT_ROOM, JOB_IMPORT_YAML, JOB_TRACKS, JOB_SAVE_ROOM_YAML };
+enum JobKind { JOB_NONE, JOB_LIST, JOB_DESCRIBE, JOB_GENERATE, JOB_IMPORT_ROOM, JOB_IMPORT_YAML, JOB_TRACKS, JOB_SAVE_ROOM_YAML, JOB_PAD_PREVIEW };
 
 struct Job
 {
@@ -836,7 +841,8 @@ bool JobStart(JobKind kind, const std::vector<std::string> &args, uint64_t limit
 	g_job.resultRoom.clear();
 	g_job.result = nlohmann::json();
 	g_job.limitMs = limitMs;
-	const bool filterTracks = kind == JOB_TRACKS || kind == JOB_GENERATE || kind == JOB_SAVE_ROOM_YAML;
+	const bool filterTracks = kind == JOB_TRACKS || kind == JOB_GENERATE || kind == JOB_SAVE_ROOM_YAML ||
+	                          kind == JOB_PAD_PREVIEW;
 	if (!g_job.child.start(args, SoloPath("runtime.log"), filterTracks))
 	{
 		JobFail("start", "", "");
@@ -1262,13 +1268,17 @@ extern "C" int AP_Solo_ExportReadyYamlStart(void)
 #endif
 }
 
+#ifdef CTR_CUSTOM_PACKAGES
+#include "ap_track_collections.hpp"
+#endif
+
 extern "C" void AP_Solo_ExportReadyYamlResult(char *out, size_t size)
 {
 	std::snprintf(out, size, "Exported %d tracks, %d omitted. Saved to: %s",
 	              g_job.result.value("exported", 0), g_job.result.value("omitted", 0), AP_Solo_JobResultYaml());
 }
 
-extern "C" int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions)
+static int StartPlayersJob(JobKind kind, const char *command, const char *const *yamls, const char *const *names, int count, int useOptions)
 {
 	if (g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || StorePublicationBusy()) return 0;
 	if (!yamls || !names || count < 2 || count > AP_SOLO_MAX_PLAYERS) return 0;
@@ -1286,13 +1296,62 @@ extern "C" int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, cons
 		if (ec) { JobFail("yaml", "Could not open the selected YAML.", ""); return 1; }
 		players.push_back({{"name", names[i]}, {"yaml", path.u8string()}});
 	}
-	std::vector<std::string> args = {saveYaml ? "export-room-yaml" : "generate", "--assets", AssetsDir()};
+	std::vector<std::string> args = {command, "--assets", AssetsDir()};
 	if (!AddJobFile(players.dump(), "players", "--players-file", g_playersFile, args))
 	{
 		JobFail("player", "Could not save the player settings. Check free space and folder permissions.", "");
 		return 1;
 	}
-	return StartSetupJob(saveYaml ? JOB_SAVE_ROOM_YAML : JOB_GENERATE, std::move(args), useOptions, true);
+	return StartSetupJob(kind, std::move(args), useOptions, true);
+}
+
+extern "C" int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions)
+{
+	return StartPlayersJob(saveYaml ? JOB_SAVE_ROOM_YAML : JOB_GENERATE, saveYaml ? "export-room-yaml" : "generate",
+	                       yamls, names, count, useOptions);
+}
+
+extern "C" int AP_Solo_PadPreviewStart(const char *const *yamls, const char *const *names, int count, const char *preset, int useOptions)
+{
+	if (!yamls || !names) return 0;
+	if (count == 1)
+		return StartSoloSetupJob(JOB_PAD_PREVIEW, "preview-pads", yamls[0], names[0], preset, useOptions);
+	return StartPlayersJob(JOB_PAD_PREVIEW, "preview-pads", yamls, names, count, useOptions);
+}
+
+extern "C" void AP_Solo_PadPreviewResult(int player, int count, char *out, size_t size)
+{
+	std::snprintf(out, size, "Pad preview unavailable.");
+	if (g_job.kind != JOB_PAD_PREVIEW || g_job.state != AP_SOLO_JOB_DONE || player < 0 || player >= count) return;
+	const auto players = g_job.result.find("players");
+	if (players == g_job.result.end() || !players->is_array() || players->size() != (size_t)count) return;
+	const auto &p = (*players)[player];
+	if (!p.is_object()) return;
+	if (p.contains("ok") && p["ok"] == false)
+	{
+		const auto message = AP_SoloJsonString(p, "error");
+		if (!message.empty()) std::snprintf(out, size, "%s", message.c_str());
+		return;
+	}
+	if (!p.contains("ok") || p["ok"] != true || !p.contains("weighted") || !p["weighted"].is_boolean() ||
+	    !p.contains("allocated") || !p.contains("requested") || !p.contains("guaranteed_tracks") ||
+	    AP_SoloJsonInt(p, "schema", -1) != 1 || AP_SoloJsonInt(p, "capacity", -1) != 27) return;
+	const auto &tracks = p["guaranteed_tracks"];
+	const int retail = AP_SoloJsonInt(tracks, "retail", -1), custom = AP_SoloJsonInt(tracks, "custom", -1);
+	const int cortex = AP_SoloJsonInt(tracks, "cortex_vortex", -1);
+	const int cups = AP_SoloJsonInt(p["allocated"], "cups", -1), crystals = AP_SoloJsonInt(p["allocated"], "crystals", -1);
+	const int askedCups = AP_SoloJsonInt(p["requested"], "cups", -1), askedCrystals = AP_SoloJsonInt(p["requested"], "crystals", -1);
+	const int free = AP_SoloJsonInt(p, "remaining_track_slots", -1), pool = AP_SoloJsonInt(p, "optional_track_pool", -1);
+	for (int n : {retail, custom, cortex, cups, crystals, free})
+		if (n < 0 || n > 27) return;
+	if (retail + custom + cortex + cups + crystals + free != 27 || askedCups < cups || askedCrystals < crystals || pool < 0) return;
+	std::snprintf(out, size,
+	              "Fixed tracks   %d of 27 pads\nOriginal %d   Custom %d\nCortex Vortex   %d\n"
+	              "Cups   %d of %d requested\nCrystals   %d of %d requested\n"
+	              "%sRemaining track slots   %d\nOptional tracks   %d",
+	              retail + custom + cortex, retail, custom, cortex, cups, askedCups, crystals, askedCrystals,
+	              p["weighted"] == true ? "Counts shared by weight.\n" :
+	              askedCrystals > crystals ? "Limited by available arenas.\n" : "", free, pool);
 }
 extern "C" const char *AP_Solo_JobPhase(void) { return g_job.phase.c_str(); }
 extern "C" int AP_Solo_JobState(void) { return g_job.state; }
@@ -2957,6 +3016,15 @@ bool TickTrackPublication()
 		}
 		if (g_job.kind == JOB_SAVE_ROOM_YAML)
 		{
+			// A collection travels in the existing export sidecar. Even a
+			// 132-track selection must not overflow a Windows command line.
+			if (g_trackPublicationArgs.size() == 6 && g_trackPublicationArgs[4] == "--collection")
+			{
+				auto doc = nlohmann::json::parse(sources);
+				doc["collection"] = nlohmann::json::parse(g_trackPublicationArgs[5]);
+				sources = doc.dump();
+				g_trackPublicationArgs.resize(4);
+			}
 			if (!WriteJobSidecar(sources, "export-sources", g_optionOverridesFile))
 			{
 				JobFail("export", "Could not save the track source list. Check free space and folder permissions.", "");
@@ -3110,6 +3178,8 @@ extern "C" int AP_Solo_TrackKeepLaps(int index)
 	DropNeedsLaps(name);
 	return 1;
 }
+
+#include "ap_solo_track_preview.hpp"
 
 extern "C" int AP_Solo_RoomCount(void) { return (int)g_lists.rooms.size(); }
 
@@ -3564,6 +3634,7 @@ extern "C" void AP_Solo_Tick(void)
 
 extern "C" void AP_Solo_Shutdown(void)
 {
+	if (s_previewFuture.valid()) s_previewFuture.wait();
 	g_session.pendingRoom.clear();
 	AP_Solo_JobCancel();
 	FinishTrackPublication(); // Quit only: never join a verifier from a frame.

@@ -28,10 +28,9 @@ def function(text, signature):
     return text[start:end]
 
 
-# The state counts every entry the enumerator can list, the display bits resolve.
+# State needs one remaining entry. Display still asks for the complete list.
 state = function(pads, "int AP_PadState(int physLevelID, int destLevelID)")
-assert "int bits[6+AP_CONTENT_CUP_TRACK_CHECKS];" in state
-assert "AP_PadUncollectedGlowBits(physLevelID,bits,6+AP_CONTENT_CUP_TRACK_CHECKS)" in state
+assert state.count("AP_PadUncollectedGlowBits(physLevelID, &bit, 1)") == 2
 assert "AP_SanityPadPending(physLevelID,0)" in state  # Sanity counts for state, separately from glow.
 assert "ap_content_cup_lap_bit_code(ap_content_plan_pad(contentPad), contentTier)" in hooks
 assert "if(ap_content_cup_lap_bit_decode(globalBit,&contentPad,&contentTier))\n            return 0;" in pads
@@ -156,9 +155,11 @@ int main(void)
     { int64_t all[] = {300, 102, 202, 302, 103, 203, 104, 105, 205};
       for (unsigned i = 0; i < sizeof all / sizeof all[0]; ++i) done[doneCount++] = all[i]; }
     assert(AP_ContentPadGlowBits(100, bits, NULL, 96, 0) == 1);
+    assert(AP_ContentPadGlowBits(100, bits, NULL, 1, 0) == 1 && bits[0] == BOX_BIT(5, 0));
     assert(ap_content_cup_box_pending(&cup, ap_content_plan_pad, checkedFn) == 1);
     done[doneCount++] = 204;
     assert(AP_ContentPadGlowBits(100, bits, NULL, 96, 0) == 0);
+    assert(AP_ContentPadGlowBits(100, bits, NULL, 1, 0) == 0);
     assert(ap_content_cup_box_pending(&cup, ap_content_plan_pad, checkedFn) == 0);
     doneCount = 0;
     /* The cup's tracker node: an open Wumpa check first, then a done one, none on a cup without one. */

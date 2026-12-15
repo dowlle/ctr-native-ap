@@ -12,6 +12,7 @@
 // include/platform/native_shortcuts.h), with one key never doing two things.
 
 #include <platform/native_controls.h>
+#include <platform/native_settings_io.h>
 
 #include <macros.h>
 
@@ -831,6 +832,7 @@ void NativeControls_Save(void)
 	if (file == NULL)
 	{
 		Platform_LogWarn("[Controls] Could not write %s\n", path);
+		NativeSettings_Result(NATIVE_CONTROLS_FILE_NAME, false);
 		return;
 	}
 
@@ -890,7 +892,7 @@ void NativeControls_Save(void)
 	}
 #endif
 
-	fclose(file);
+	NativeSettings_Close(file, NATIVE_CONTROLS_FILE_NAME);
 }
 
 // ---------------------------------------------------------------------------

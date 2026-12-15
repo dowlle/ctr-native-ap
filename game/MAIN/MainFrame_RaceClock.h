@@ -10,6 +10,10 @@ static inline void MainFrame_AdvanceRaceClock(struct GameTracker *gGT)
 	}
 	if (gGT->gameMode1 & DEBUG_MENU)
 		return;
+#ifdef CTR_AP_RELIC_CALIBRATION
+	if (gGT->gameMode1 & RELIC_RACE)
+		AP_CalibrationClock(gGT);
+#endif
 	if (gGT->frozenTimeRemaining < 1)
 	{
 		if (!(gGT->gameMode1 & END_OF_RACE))

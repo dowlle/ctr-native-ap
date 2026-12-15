@@ -41,6 +41,10 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 hooks_src = (root / "ap/ap_hooks_seed_content.c").read_text(encoding="utf-8")
 hooks = hooks_src[hooks_src.index('#include "ap_seed_content.h"'):hooks_src.index("#endif // CTR_CUSTOM_TRACKS")]
+net = (root / "ap/ap_hooks_net.c").read_text()
+leave = net[net.index("void AP_Net_LeaveSave(void)"):].split("\n}", 1)[0] + "\n}\n"
+custom = (root / "ap/ap_hooks_custom_content.c").read_text()
+selected = custom[custom.index("int AP_CustomContentSeedSelected(void)"):].split("\n}", 1)[0] + "\n}\n"
 
 prelude = r'''
 #define _XOPEN_SOURCE 700
@@ -77,6 +81,17 @@ static int ap_content_package_scan[AP_CONTENT_MAX_PACKAGES];
 static int ap_content_descriptor_publication[AP_CONTENT_MAX_PACKAGES];
 static int ap_content_cortex_ready, ap_custom_content_scanned = 1;
 static int ap_content_cortex_load_error;
+static int ap_custom_content_seed_selected, ap_custom_content_required, ap_custom_content_gate_cached;
+static int ap_cortex_track_content_required, ap_oxide_final_content_required;
+static struct { int custom_tracks_ok; } ctr_cfg;
+static int config_active = 1;
+#define ctr_cfg_active() config_active
+#define AP_Solo_BeforeReconnect() ((void)0)
+#define AP_Net_Shutdown() ((void)0)
+#define ap_net_leave_save() (plan_active = 0)
+#define AP_NetResetSaveState() ((void)0)
+#define AP_CharSwap_ConnectReset() ((void)0)
+#define AP_CapabilitySelectConnectReset() ((void)0)
 static const struct CustomTrackManagerPackage *compiled_for[4];
 static const struct CustomTrackManagerPackage *AP_ContentPackage(int i) { return i >= 0 && i < package_count ? compiled_for[i] : NULL; }
 static int dl_state = AP_CT_DOWNLOAD_IDLE, starts, refuse_start;
@@ -613,6 +628,22 @@ int main(void)
 	n = AP_SeedContentRows(rows, AP_SEED_ROWS_MAX);
 	expect(rows[1].registry == AP_SEED_REGISTRY_TABLE && rows[1].source == AP_SEED_SOURCE_SAPHI,
 	       "a package with relic_files is offered through its main pair's table row");
+	expect(AP_SeedContentInstallPreview(plan, &count, &bytes, message, sizeof message) == AP_SEED_PLAN_OK &&
+	       count == 1 && bytes == 5017616, "review counts both missing file sets");
+	{
+		struct AP_SeedReview review;
+		ap_seed_review_capture(&review, plan_epoch, rows, plan, count);
+		pair_installed[0] = 1;
+		expect(!AP_SeedContentInstallReviewed(&review, message, sizeof message) && !reg_starts &&
+		       strstr(message, "Review again"), "a changed file set invalidates the previous review");
+		expect(AP_SeedContentInstallPreview(plan, &count, &bytes, message, sizeof message) == AP_SEED_PLAN_OK &&
+		       bytes == 2558808, "Relic-only repair excludes the main pair");
+		pair_installed[0] = 0;
+		pair_installed[1] = 1;
+		expect(AP_SeedContentInstallPreview(plan, &count, &bytes, message, sizeof message) == AP_SEED_PLAN_OK &&
+		       bytes == 2458808, "main-only repair excludes the Relic pair");
+		pair_installed[1] = 0;
+	}
 	expect(AP_SeedContentInstallStart(message, sizeof message) && reg_starts == 1 && reg_track == 39 && reg_lev_id == 353 &&
 	       reg_vrm_id == 354 && !strcmp(reg_pin_lev, packages[1].lev_sha256) && !strcmp(shared_version, "1.3.0") &&
 	       !strcmp(start_uuid, packages[1].uuid), "the main pair downloads first, under the room's identity");
@@ -644,8 +675,11 @@ int main(void)
 	pair_installed[0] = 1; pair_installed[1] = 0;
 	snprintf(packages[1].relic_lev_sha256, sizeof packages[1].relic_lev_sha256, "%s", "00");
 	dl_state = AP_CT_DOWNLOAD_IDLE; reg_starts = 0;
-	expect(!AP_SeedContentInstallStart(message, sizeof message) && reg_starts == 0 && strstr(message, "no safe install folder"),
+	expect(!AP_SeedContentInstallStart(message, sizeof message) && reg_starts == 0 && strstr(message, "instructions"),
 	       "a relic pair with no Saphi source is refused before anything downloads");
+	pair_installed[0] = 0;
+	expect(AP_SeedContentInstallPreview(plan, &count, &bytes, message, sizeof message) == AP_SEED_PLAN_MANUAL_ONLY &&
+	       !count && !reg_starts, "a missing Relic source excludes the entire split track from review");
 	/* A failure on the relic pair stops the queue like any other. */
 	snprintf(packages[1].relic_lev_sha256, sizeof packages[1].relic_lev_sha256, "%s", "c62b6b949ab505a1f579ebe0124b1d0d291edfa2b9b6a2367c156cc637cdf4cc");
 	pair_installed[0] = 0; pair_installed[1] = 0;
@@ -686,6 +720,51 @@ int main(void)
 	pair_installed[0] = pair_installed[1] = 0;
 	packages[1].has_relic_files = 0;
 
+	/* Completed scan, then leave Adventure. A stale selection used to open
+	   This Seed's legacy Baby T Park row after the plan was cleared. */
+	package(0, "nina-s-nightmare", "1.0.3", NULL, 1574284, 458808, CTR_CT_MANAGER_NOT_INSTALLED);
+	package_count = 1;
+	plan_epoch++;
+	ctr_content_package *p = &packages[0];
+	strcpy(p->display_name, "Nina's Nightmare");
+	strcpy(p->author, "Lockheart");
+	strcpy(p->uuid, "2a22c2c3-118e-5635-8012-4d508cf7bc20");
+	strcpy(p->lev_sha256, "7fc42abb12130c546a7b500815a3d3a372c4178f4f063b56460730443f4ea0a0");
+	strcpy(p->vrm_sha256, "b5a9905448bbd18cb26609c778f93f6cc8d9dad155a955d143b091db0a80e784");
+	p->has_relic_files = 1;
+	strcpy(p->relic_revision, "1.0.2");
+	strcpy(p->relic_lev_sha256, "1d6cd638c004cce3be2b018bc9fb6579cbca99f7474ae821e86b69061331ef10");
+	strcpy(p->relic_vrm_sha256, "d430ba4b735c52e7cf1a0adb0f3a6bbbd66f7cde5c429e9f7b90c9638974ebea");
+	p->relic_lev_bytes = 1547912; p->relic_vrm_bytes = 458808;
+	pair_installed[0] = 1;
+	ap_custom_content_scanned = ap_custom_content_seed_selected = ap_custom_content_required = 1;
+	reg_starts = starts = 0; dl_state = AP_CT_DOWNLOAD_IDLE;
+	n = AP_SeedContentRows(rows, AP_SEED_ROWS_MAX);
+	expect(n == 1 && !strcmp(rows[0].title, p->display_name) && !strcmp(rows[0].revision, "1.0.3") &&
+	       !strcmp(rows[0].relic_revision, "1.0.2") && rows[0].main_present && !rows[0].relic_present &&
+	       rows[0].saphi_track_id == 125, "This Seed identifies Nina's missing Relic edition");
+	expect(AP_SeedContentInstallStart(message, sizeof message) && reg_starts == 1 && !starts &&
+	       reg_track == 125 && reg_lev_id == 940 && reg_vrm_id == 941 && !strcmp(start_key, p->content_id) &&
+	       !strcmp(shared_version, "1.0.2") && !strcmp(reg_pin_lev, p->relic_lev_sha256) &&
+	       !strcmp(reg_pin_vrm, p->relic_vrm_sha256), "repair targets only Nina's 1.0.2 Relic files");
+	dl_state = AP_CT_DOWNLOAD_FAILED;
+	AP_SeedContentInstallTick(message, sizeof message);
+	expect(AP_CustomContentSeedSelected(), "a loaded plan keeps its selection");
+	/* A rejected reconnect clears the plan before another preflight. */
+	plan_active = config_active = 0;
+	expect(!AP_CustomContentSeedSelected(), "a rejected replacement cannot expose the legacy fallback");
+	config_active = 1;
+	expect(!AP_CustomContentSeedSelected(), "no legacy descriptor means no legacy row");
+	ctr_cfg.custom_tracks_ok = 1;
+	expect(AP_CustomContentSeedSelected(), "a real legacy selection still works");
+	ctr_cfg.custom_tracks_ok = 0;
+	plan_active = 1;
+	AP_Net_LeaveSave();
+	expect(!AP_SeedContentActive() && !ap_custom_content_seed_selected && !ap_custom_content_required &&
+	       !ap_custom_content_scanned, "leaving a scanned save cannot expose a legacy Baby T Park row");
+	expect(!AP_SeedContentInstallStart(message, sizeof message) && reg_starts == 1 && !starts,
+	       "departed room offers no repair");
+
 	snprintf(path, sizeof path, "rm -rf '%s'", assets_root);
 	if (system(path) != 0) return 2;
 	printf("%d checks, %d failures\n", checks, failures);
@@ -695,7 +774,7 @@ int main(void)
 
 with tempfile.TemporaryDirectory() as tmp:
     src, exe = Path(tmp) / "seed_hooks.c", Path(tmp) / "seed_hooks"
-    src.write_text(prelude + stubs + hooks + tests, encoding="utf-8")
+    src.write_text(prelude + stubs + leave + selected + hooks + tests, encoding="utf-8")
     subprocess.run(["cc", "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-format-truncation",
                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     "-I" + str(root), "-I" + str(root / "include"), "-I" + str(root / "ap"),

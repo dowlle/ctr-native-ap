@@ -149,6 +149,9 @@ static void AP_UpdateDraw(const char *title, const char *l1, const char *l2, con
 static void AP_UpdateQuit(void)
 {
 	AP_Net_Shutdown();
+#if defined(CTR_CUSTOM_TRACKS) && defined(CTR_CUSTOM_PACKAGES)
+	AP_ContentShutdownPreflight();
+#endif
 	exit(0);
 }
 

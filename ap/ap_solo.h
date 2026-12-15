@@ -160,6 +160,8 @@ int AP_Solo_ExportTrackYaml(const struct CustomTrackLibraryEntry *entry, int sav
    for both; a YAML keeps its own settings and gets the tracks added. */
 int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions);
 int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions);
+int AP_Solo_PadPreviewStart(const char *const *yamls, const char *const *names, int count, const char *preset, int useOptions);
+void AP_Solo_PadPreviewResult(int player, int count, char *out, size_t size);
 int AP_Solo_RecipientSave(int playerId); /* zero-based, -1 for an unbound or hosted player */
 int AP_Solo_JobState(void);
 const char *AP_Solo_JobPhase(void);
@@ -171,6 +173,19 @@ void AP_Solo_JobClear(void);
 
 /* The last list result. Starts: presets, then saved YAMLs, then inbox. */
 int AP_Solo_RoomCount(void);
+/* Room metadata can contain candidates that did not get a pad. Preview only.
+   One job at a time. Poll: 0 pending, 1 complete, -1 unavailable. */
+#define AP_SOLO_PREVIEW_MAX 132
+struct APSoloPreviewRow {
+    char name[AP_SOLO_TEXT];
+    int mainMissing, relicMissing;
+};
+struct APSoloPreview {
+    int count, verified;
+    struct APSoloPreviewRow rows[AP_SOLO_PREVIEW_MAX];
+};
+int AP_Solo_PreviewStart(const char *roomId);
+int AP_Solo_PreviewPoll(struct APSoloPreview *result);
 int AP_Solo_RoomGet(int index, struct APSoloRoomInfo *out);
 int AP_Solo_CachedRoomLabel(const char *roomId, const char *player, char *out, int capacity);
 int AP_Solo_StartCount(void);

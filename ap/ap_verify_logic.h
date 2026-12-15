@@ -1,5 +1,6 @@
 #ifndef AP_VERIFY_LOGIC_H
 #define AP_VERIFY_LOGIC_H
+#include "ap_relic_ranks.h"
 
 // Pure 0.2.0 seed-verifier rules. Runtime ap_verify.c and the focused host
 // harness share this file so character/capability/weapon gates are not tested
@@ -73,7 +74,7 @@ static int AP_VerifyCapabilityForCharacter(const AP_VerifyOptions *o,
 			int count = o->stats_mode == 1
 				? items[AP_VF_BOOST_SHARED + chain]
 				: items[AP_VF_PC_FIRST + slot * 4 + chain];
-			if (count < 1)
+			if (needsStats < 1 || needsStats > 5 || count < AP_StatMinimum(needsStats, chain - 1))
 				return 0;
 		}
 	return 1;

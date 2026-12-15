@@ -162,6 +162,25 @@ int AP_Solo_SaveRoomYamlStart(const char *path, const char *name, const char *pr
 const char *AP_Solo_JobResultYaml(void) { return ""; }
 int AP_Solo_GenerateStart(const char *a, const char *b, const char *c, int d) { (void)a; (void)c; (void)d; snprintf(generatedName, sizeof generatedName, "%s", b); return 0; }
 static int generatedPlayers, assignedRows[4], assignments;
+static int padRequests, padReads;
+int AP_Solo_PadPreviewStart(const char *const *yamls, const char *const *names, int count, const char *preset, int options)
+{
+	(void)options;
+	CHECK(!strcmp(yamls[0], "source2") && !preset[0]);
+	if (count == 1) CHECK(!names[0][0]);
+	else CHECK(count == 2 && !strcmp(names[1], "Polar") && !strcmp(yamls[1], "source0"));
+	padRequests++;
+	return 1;
+}
+void AP_Solo_PadPreviewResult(int player, int count, char *out, size_t size)
+{
+	CHECK(player >= 0 && player < count && jobState == AP_SOLO_JOB_DONE);
+	padReads++;
+	snprintf(out, size, "%s", player ? "Decided at generation." :
+	         "Fixed tracks   27 of 27 pads\nOriginal 18   Custom 8\nCortex Vortex   1\n"
+	         "Cups   0 of 27 requested\nCrystals   0 of 27 requested\n"
+	         "Counts shared by weight.\nRemaining track slots   0\nOptional tracks   999");
+}
 int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int options)
 {
 	(void)options;
@@ -179,6 +198,16 @@ const char *AP_Solo_JobResultRoom(void) { return jobRoom; }
 void AP_Solo_JobCancel(void) { cancels++; }
 void AP_Solo_JobClear(void) {}
 int AP_Solo_RoomCount(void) { return rooms; }
+static int previewStatus;
+int AP_Solo_PreviewStart(const char *id) { return id != NULL; }
+int AP_Solo_PreviewPoll(struct APSoloPreview *p) {
+	memset(p,0,sizeof *p);
+	p->count=132; p->verified=130;
+	for (int i=0;i<132;i++) snprintf(p->rows[i].name,sizeof p->rows[i].name,"Long track name with a very long suffix %d",i);
+	p->rows[0].mainMissing=1;
+	p->rows[1].relicMissing=1;
+	return previewStatus;
+}
 int AP_Solo_RoomGet(int i, struct APSoloRoomInfo *o)
 {
 	memset(o, 0, sizeof *o);
@@ -362,10 +391,11 @@ static void frame(int buttons, const char *where)
 	CHECKM(s_soloPage == SOLO_BUSY || strstr(drawn, "BACK") || strstr(drawn, "OK") || strstr(drawn, "CANCEL"), where);
 	/* Same draw-record format as the Custom Tracks screen harness. */
 	if (getenv("CT_SHOT_DIR") && (!strcmp(where, "home empty") || !strcmp(where, "missing apworld") ||
-	                            !strcmp(where, "review save room yaml")))
+	                            !strcmp(where, "review save room yaml") || !strcmp(where, "pad preview")))
 	{
 		char path[1024];
 		const char *file = !strcmp(where, "home empty") ? "solo-home.txt" :
+		                   !strcmp(where, "pad preview") ? "solo-pad-preview.txt" :
 		                   !strcmp(where, "missing apworld") ? "solo-missing-apworld.txt" : "solo-save-room-yaml.txt";
 		snprintf(path, sizeof path, "%s/%s", getenv("CT_SHOT_DIR"), file);
 		FILE *f = fopen(path, "w");
@@ -444,6 +474,20 @@ int main(void)
 	s_soloSettingsTarget = -1;
 	MM_Solo_Go(SOLO_DETAILS);
 	frame(0, "details");
+	tap(BTN_SQUARE);
+	CHECK(s_soloPage == SOLO_PREVIEW);
+	frame(0, "checking track files");
+	previewStatus = 1;
+	frame(0, "track preview");
+	frame(BTN_UP, "track preview end");
+	CHECK(s_soloSel == 131);
+	tap(BTN_TRIANGLE);
+	CHECK(s_soloPage == SOLO_DETAILS);
+	tap(BTN_SQUARE);
+	previewStatus = -1;
+	frame(0, "track preview unavailable");
+	tap(BTN_TRIANGLE);
+	CHECK(s_soloPage == SOLO_DETAILS);
 	MM_Solo_Go(SOLO_NEW);
 	frame(0, "new");
 	/* An imported YAML opens describe with its name, just like a preset. */
@@ -457,6 +501,20 @@ int main(void)
 	s_soloSel = 4;
 	frame(0, "review save room yaml");
 	CHECK(strstr(drawn, "Save YAML for a room") != NULL);
+	CHECK(strstr(drawn, "PREVIEW PADS") != NULL);
+	tap(BTN_SQUARE);
+	CHECK(padRequests == 1 && s_soloPage == SOLO_BUSY && s_soloBusyJob == SOLO_JOB_PAD_PREVIEW);
+	jobState = AP_SOLO_JOB_RUNNING;
+	frame(0, "preview running");
+	tap(BTN_TRIANGLE);
+	CHECK(cancels == 1 && s_soloPage == SOLO_REVIEW && !padReads);
+	tap(BTN_SQUARE);
+	jobState = AP_SOLO_JOB_FAILED;
+	tap(0);
+	CHECK(s_soloPage == SOLO_GENERATION_ERROR && !padReads);
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_REVIEW);
+	s_soloSel = 4;
 	tap(BTN_CROSS);
 	CHECK(yamlStarts == 1 && generatedName[0] == 0);
 	s_soloSel = 2;
@@ -473,6 +531,17 @@ int main(void)
 	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 2; tap(BTN_CROSS);
 	CHECK(s_soloPage == SOLO_PLAYERS && s_soloSel == 2 && generatedPlayers == 0);
 	snprintf(s_soloExtraNames[0], sizeof s_soloExtraNames[0], "Polar");
+	MM_Solo_Go(SOLO_REVIEW); tap(BTN_SQUARE);
+	jobState = AP_SOLO_JOB_DONE; tap(0);
+	CHECK(s_soloPage == SOLO_PAD_PREVIEW && padRequests == 3 && padReads == 2);
+	frame(0, "pad preview");
+	CHECK(strstr(drawn, "999") && strstr(drawn, "Player 1 of 2"));
+	frame(BTN_RIGHT, "second player pads");
+	CHECK(strstr(drawn, "Decided at generation.") && !strstr(drawn, "999"));
+	frame(BTN_RIGHT, "wrap preview");
+	CHECK(strstr(drawn, "999") && padRequests == 3 && padReads == 2);
+	tap(BTN_TRIANGLE);
+	CHECK(s_soloPage == SOLO_REVIEW && !s_soloPadPreview[0][0] && !s_soloPadPreview[1][0]);
 	MM_Solo_Go(SOLO_REVIEW); s_soloSel = 4; tap(BTN_CROSS);
 	CHECK(yamlStarts == 2 && s_soloPage == SOLO_BUSY && s_soloBusyJob == SOLO_JOB_SAVE_ROOM_YAML);
 	jobState = AP_SOLO_JOB_DONE; tap(0);

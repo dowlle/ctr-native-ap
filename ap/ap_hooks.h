@@ -88,6 +88,7 @@ const ctr_content_pad *AP_ContentCrystalPad(void);
 void AP_ArcadeCrystals_Spawn(struct GameTracker *g);
 void AP_ArcadeCrystals_OnFrame(struct GameTracker *g);
 #ifdef CTR_CUSTOM_TRACKS
+#include "ap_relic_runtime.h"
 int AP_TrackFillPrepare(void);
 int AP_TrackFillRaceActive(const struct GameTracker *g);
 void AP_TrackFillRegister(struct GameTracker *g);
@@ -286,9 +287,9 @@ void AP_FeedNoticeLine(const char *text);
 void AP_FeedDeathLinkLine(const char *text, int ignored);
 // A3-17 unlock reasons: one feed line naming what a received item opened (a
 // pad, a stage 2, a hub door, a shop shelf, a boss garage). AP_UnlockReasonsAfterItem
-// runs at the end of each drained item in the received-item drain loop.
-// AP_UnlockReasonsEndDrain(n) runs right before the drain (pass 0) and again
-// after AP_FeedEndDrain (pass the drained count): the quiet variant announces
+// runs at the end of each live receipt. Silent replay uses the batch snapshot.
+// AP_UnlockReasonsEndDrain(n) runs before the drain and again after a batch
+// or feed transition (pass the drained count): the quiet variant announces
 // shop shelves only and silently rebases non-item changes; the post-drain
 // variant also announces what the batch's deferred Wumpa credit opened.
 void AP_UnlockReasonsAfterItem(void);
@@ -574,6 +575,12 @@ const char *AP_Net_StatusLine(void);
 // call even if never connected (ap_net_shutdown() no-ops on a null client).
 void AP_Net_Shutdown(void);
 void AP_Net_LeaveSave(void);
+
+#if defined(CTR_CUSTOM_TRACKS) && defined(CTR_CUSTOM_PACKAGES)
+// Join the verifier before exit() can destroy the manifest cache or OpenSSL.
+// Safe to repeat from Platform_Shutdown. Normal room changes only cancel.
+void AP_ContentShutdownPreflight(void);
+#endif
 
 // Clean exit: flush the background file writer (bounded wait) and close the
 // ctr-ap.log handle. Called from Platform_Shutdown.

@@ -7,6 +7,16 @@
 #include <string.h>
 #include <stdatomic.h>
 #include <limits.h>
+#ifdef CTR_PACKAGE_OPENSSL_SHA256
+#include <openssl/evp.h>
+
+int CustomPackage_TrySha256(const void *data, size_t size, unsigned char digest[NATIVE_SHA256_DIGEST_BYTES])
+{
+    unsigned int written = 0;
+    return EVP_Digest(data, size, digest, &written, EVP_sha256(), NULL) == 1 &&
+           written == NATIVE_SHA256_DIGEST_BYTES;
+}
+#endif
 
 struct CustomPackageOwned
 {
@@ -89,7 +99,6 @@ int CustomPackage_AcquireBuffers(const char *json, size_t size, const char *expe
     for (i = 0; i < count; i++)
     {
         const struct CustomPackageFile *file = &candidate->manifest.files[i];
-        struct NativeSha256Ctx sha;
         unsigned char digest[32];
         char actual[65];
         for (j = 0; j < count; j++)
@@ -107,9 +116,7 @@ int CustomPackage_AcquireBuffers(const char *json, size_t size, const char *expe
             goto fail;
         }
         memcpy(candidate->bytes[i], inputs[j].data, file->bytes);
-        NativeSha256_Init(&sha);
-        NativeSha256_Update(&sha, candidate->bytes[i], file->bytes);
-        NativeSha256_Final(&sha, digest);
+        NativeSha256_Buffer(candidate->bytes[i], file->bytes, digest);
         NativeSha256_ToHex(digest, actual);
         if (!NativeSha256_HexEquals(file->sha256, actual))
         {

@@ -161,7 +161,7 @@ internal int NativeSaveState_SnapshotIdentity(struct NativeSaveStateRaceIdentity
 	}
 #endif
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
-	if (AP_TrackFillRaceActive(gt) || AP_TrackFillWeaponRaceActive(gt))
+	if (AP_TrackFillRaceActive(gt) || AP_TrackFillWeaponRaceActive(gt) || AP_RelicRuntimeActive())
 		NativeSaveState_SetFillSession(id);
 #endif
 	return 1;
@@ -293,12 +293,21 @@ internal s32 NativeSaveState_SaveQuick(void)
 	}
 	memcpy(s_quickPayload + checkpointSize, &identity, sizeof identity);
 
-	if (!NativeCheckpointFile_WriteSingle(NATIVE_SAVESTATE_QUICK_PATH, s_quickPayload, s_quickPayloadSize, 0, 0))
+	// A quick save has no replay frame. Use that field to pair a weighted
+	// relic state with its runtime snapshot until the next level reset.
+	unsigned relicSaveId = 0;
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+	relicSaveId = AP_RelicQuickSaveId();
+#endif
+	if (!NativeCheckpointFile_WriteSingle(NATIVE_SAVESTATE_QUICK_PATH, s_quickPayload, s_quickPayloadSize, 0, relicSaveId))
 	{
 		Platform_Log("[CTR State] failed to write quick state: %s\n", NATIVE_SAVESTATE_QUICK_PATH);
 		return 0;
 	}
 
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+	AP_RelicQuickSaved(relicSaveId);
+#endif
 	Platform_Log("[CTR State] saved quick state: %s\n", NATIVE_SAVESTATE_QUICK_PATH);
 	return 1;
 }
@@ -331,7 +340,9 @@ internal s32 NativeSaveState_LoadQuick(void)
 		return NativeSaveState_Refuse("STATE NOT LOADED: UNREADABLE", "quick state has no recognized race identity");
 	int allowFillCheckpoint = 0;
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
-	if (AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT))
+	if (!AP_RelicQuickCanRestore(info.replayFrame))
+		return NativeSaveState_Refuse("STATE NOT LOADED: OTHER ATTEMPT", "weighted relic boxes require the original race attempt");
+	if (AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT) || AP_RelicRuntimeActive())
 	{
 		if (memcmp(saved.fillSession, live.fillSession, sizeof live.fillSession) != 0)
 			return NativeSaveState_Refuse("STATE NOT LOADED: OTHER SESSION", "a fill race requires its original client session");
@@ -349,6 +360,9 @@ internal s32 NativeSaveState_LoadQuick(void)
 	}
 
 #ifdef CTR_AP
+#ifdef CTR_CUSTOM_TRACKS
+	AP_RelicQuickRestore();
+#endif
 	AP_LooksRebindDrivers(); // JL2: no restored pointer may name an old look model
 #endif
 	Platform_Log("[CTR State] loaded quick state checksum=0x%08x: %s\n", info.checksum, NATIVE_SAVESTATE_QUICK_PATH);

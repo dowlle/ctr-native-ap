@@ -1480,9 +1480,9 @@ int NativeReplayScheduler_BeginFrame(const struct NativeReplaySchedulerFrameInfo
 		s_startRequested = 0;
 		s_recordStartDeferredLogged = 0;
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
-		if (AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT))
+		if (AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT) || AP_RelicRuntimeActive())
 		{
-			Platform_Log("[CTR Replay] a replay cannot start in an experimental fill race\n");
+			Platform_Log("[CTR Replay] a replay cannot start with filled or weighted boxes\n");
 			return 0;
 		}
 #endif

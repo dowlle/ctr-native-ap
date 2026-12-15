@@ -206,6 +206,24 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "registry-only" in tracks and "size-conflict" not in tracks and "orphan-relic" not in tracks
     assert "missing-relic" not in tracks
     assert bulk["Crash Team Racing"]["cortex_vortex_track"] == "in_pool"
+    subset = temp / "subset.json"
+    split = tracks["split"]
+    chosen = dict(title="My track", revision=split["revision"],
+                  files=":".join(p["sha256"] for p in split["files"] + split["relic_files"]))
+    bundle = dict(name="Relic picks", solo=True, tracks=[chosen])
+    subset.write_text(json.dumps(dict(json.loads(snapshot.read_text()), collection=bundle)))
+    args = ("export-ready-yaml", "[300,200,100]", str(subset))
+    result, chosen_path, exported = export(*args)
+    assert result["exported"] == 1 and chosen_path.parent == temp / "yamls"
+    assert exported["Crash Team Racing"]["custom_tracks"] == [split]
+    assert "cortex_vortex_track" not in exported["Crash Team Racing"]
+    chosen["files"] += ":wrong"
+    subset.write_text(json.dumps(dict(json.loads(snapshot.read_text()), collection=bundle)))
+    failed_subset = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                                    *args, tmp], capture_output=True, text=True)
+    assert failed_subset.returncode and "No YAML saved" in failed_subset.stderr
+    assert list((temp / "yamls").iterdir()) == [chosen_path]
+    chosen_path.unlink()
     _, room_path, room = export("export-room-yaml")
     assert room_path.parent == temp / "yamls" and room["name"] == "RoomPlayer"
     assert room["requires"] == {"version": "0.6.7"} and json.loads(source.read_text()) == original

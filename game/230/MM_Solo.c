@@ -76,6 +76,7 @@ enum SoloPage
 	SOLO_OFF = 0,
 	SOLO_HOME,
 	SOLO_DETAILS,
+	SOLO_PREVIEW,
 	SOLO_BIND,
 	SOLO_ROSTER,
 	SOLO_PLAYERS,
@@ -84,6 +85,7 @@ enum SoloPage
 	SOLO_TRACKS,
 	SOLO_HELP,
 	SOLO_REVIEW,
+	SOLO_PAD_PREVIEW,
 	SOLO_BUSY,
 	SOLO_SESSION,
 	SOLO_GENERATION_ERROR,
@@ -99,9 +101,11 @@ enum SoloBusyJob
 	SOLO_JOB_IMPORT_YAML,
 	SOLO_JOB_TRACKS,
 	SOLO_JOB_SAVE_ROOM_YAML,
+	SOLO_JOB_PAD_PREVIEW,
 };
 
 static int s_soloPage;
+static char s_soloPadPreview[AP_SOLO_MAX_PLAYERS][768];
 static int s_soloSel;
 static int s_soloTop;
 static int s_soloBusyJob;
@@ -307,6 +311,8 @@ static void MM_Solo_Navigate(struct GamepadBuffer *pad, int count)
 
 static void MM_Solo_Go(int page)
 {
+	if (s_soloPage == SOLO_PAD_PREVIEW)
+		memset(s_soloPadPreview, 0, sizeof s_soloPadPreview);
 	s_soloResetRow = -1;
 	s_soloYamlReturnPage = 0;
 	/* A message that was to return to Options or Custom Tracks is gone once
@@ -326,11 +332,11 @@ static void MM_Solo_Go(int page)
 
 static void MM_Solo_Busy(int job);
 
-static int MM_Solo_StartSetup(int saveYaml);
+static int MM_Solo_StartSetup(int job);
 
 static void MM_Solo_SaveRoomYaml(int fromReview)
 {
-	if (MM_Solo_StartSetup(1))
+	if (MM_Solo_StartSetup(SOLO_JOB_SAVE_ROOM_YAML))
 	{
 		s_soloYamlReturnPage = fromReview ? SOLO_REVIEW : SOLO_TRACKS;
 		OtherFX_Play(1, 1);
@@ -541,7 +547,12 @@ static void MM_Solo_PageBind(uint32_t *ot, struct GamepadBuffer *pad)
 		    WHITE, i == s_soloSel ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_SOLO, ot);
 	}
 	MM_Solo_Highlight(SOLO_LIST_Y + s_soloSel * SOLO_ROW_H, ot);
-	snprintf(line, sizeof line, occupied ? "Choose a different save for %.110s." : s_soloConfirmRow >= 0 ? "Use this save for %.110s? Press again to confirm." : "Choose a save for %.110s.", name);
+	APSaveRoom current;
+	const int replace = s_soloConfirmRow >= 0 && AP_SaveRoom_Read(s_soloSel, &current) &&
+	                    current.kind != AP_SAVE_ROOM_NONE;
+	snprintf(line, sizeof line, occupied ? "Choose a different save for %.110s." :
+	         replace ? "Replace this connection with %.110s? Confirm again." :
+	         s_soloConfirmRow >= 0 ? "Use this save for %.110s? Press again to confirm." : "Choose a save for %.110s.", name);
 	MM_Solo_Help(line, WHITE, ot);
 	MM_Solo_Footer(NativeMenu_Labels("*: SELECT   ^: BACK"), ot);
 }
@@ -710,9 +721,54 @@ static void MM_Solo_EditPassword(int y)
 	s_soloEditing = 2;
 }
 
+static int s_soloPreviewState;
+static struct APSoloPreview s_soloPreview;
+
+static void MM_Solo_PagePreview(uint32_t *ot, struct GamepadBuffer *pad)
+{
+	char line[224];
+	if (!s_soloPreviewState)
+		s_soloPreviewState = AP_Solo_PreviewPoll(&s_soloPreview);
+	MM_Solo_Title("Room track preview", ot);
+	if (s_soloPreviewState < 1 || !s_soloPreview.count)
+	{
+		const char *msg = !s_soloPreviewState ? "Checking installed files..." :
+		    s_soloPreviewState < 0 ? "Preview unavailable. Open This Seed after connecting." :
+		    "No custom tracks listed. This Seed checks the final room.";
+		MM_Solo_DrawWrapped(msg, SOLO_ROW_X, SOLO_LIST_Y, SOLO_ROW_W, 5, WHITE, ot);
+	}
+	else
+	{
+		s_soloRowsShown = 7;
+		MM_Solo_Navigate(pad, s_soloPreview.count);
+		snprintf(line, sizeof line, "Files verified: %d/%d", s_soloPreview.verified, s_soloPreview.count);
+		DecalFont_DrawLineOT(line, SOLO_ROW_X, SOLO_LIST_Y, FONT_SMALL, WHITE, ot);
+		for (int i = s_soloTop; i < s_soloPreview.count && i < s_soloTop + 7; i++)
+		{
+			const struct APSoloPreviewRow *row = &s_soloPreview.rows[i];
+			const char *state = row->mainMissing ? (row->relicMissing ? "Both missing" : "Main missing") :
+			                    row->relicMissing ? "Relic missing" : "Verified";
+			snprintf(line, sizeof line, "%s  %.127s", state, row->name);
+			DecalFont_DrawLineBox(line, SOLO_ROW_X, SOLO_LIST_Y+(1+i-s_soloTop)*SOLO_ROW_H,
+			    SOLO_ROW_W, FONT_SMALL, i==s_soloSel ? ORANGE : WHITE,
+			    i==s_soloSel ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_SOLO, ot);
+		}
+		MM_Solo_Highlight(SOLO_LIST_Y+(1+s_soloSel-s_soloTop)*SOLO_ROW_H,ot);
+		MM_Solo_ScrollBarAt(SOLO_LIST_Y+SOLO_ROW_H,7,s_soloPreview.count,7,s_soloTop,ot);
+	}
+	MM_Solo_Help("All room picks. Your seed may use fewer tracks.", WHITE, ot);
+	MM_Solo_Footer(NativeMenu_Labels("^: BACK"),ot);
+}
+
 static void MM_Solo_PageDetails(uint32_t *ot, struct GamepadBuffer *pad)
 {
 	char line[160], fit[160];
+	if (!s_soloEditing && !s_soloEditJustEnded && (pad->buttonsTapped & BTN_SQUARE))
+	{
+		s_soloPreviewState = AP_Solo_PreviewStart(s_soloRoom.roomId) ? 0 : -1;
+		MM_Solo_Go(SOLO_PREVIEW);
+		return;
+	}
 	if (!s_soloEditing && !s_soloEditJustEnded) MM_Solo_Navigate(pad, 3);
 	if (!s_soloEditing && !s_soloEditJustEnded && (pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 	{
@@ -758,7 +814,7 @@ static void MM_Solo_PageDetails(uint32_t *ot, struct GamepadBuffer *pad)
 	MM_Solo_Fit(line, fit, sizeof fit, SOLO_ROW_W);
 	DecalFont_DrawLineOT(fit, SOLO_ROW_X, 0xA0, FONT_SMALL, WHITE, ot);
 	if (!s_soloEditing) MM_Solo_Highlight(s_soloSel == 0 ? 0x84 : s_soloSel == 1 ? 0x90 : 0xA0, ot);
-	MM_Solo_Footer(NativeMenu_Labels("*: SELECT   ^: BACK"), ot);
+	MM_Solo_Footer(NativeMenu_Labels("*: SELECT  [: CHECK TRACKS  ^: BACK"), ot);
 }
 
 static void MM_Solo_PageNew(uint32_t *ot, struct GamepadBuffer *pad)
@@ -1530,12 +1586,16 @@ static void MM_Solo_PagePlayers(uint32_t *ot, struct GamepadBuffer *pad)
 	              NativeMenu_Labels("*: SELECT   ^: BACK"), ot);
 }
 
-static int MM_Solo_StartSetup(int saveYaml)
+static int MM_Solo_StartSetup(int job)
 {
+	const int saveYaml = job == SOLO_JOB_SAVE_ROOM_YAML;
 	if (s_soloCount == 1)
 	{
 		const char *name = !s_soloStart.isPreset && !strcmp(s_soloName, s_soloNameInitial) ? "" : s_soloName;
 		const char *preset = s_soloStart.isPreset ? s_soloStart.presetId : "";
+		const char *path = s_soloStart.path;
+		if (job == SOLO_JOB_PAD_PREVIEW)
+			return AP_Solo_PadPreviewStart(&path, &name, 1, preset, s_soloFromOptions);
 		return saveYaml ? AP_Solo_SaveRoomYamlStart(s_soloStart.path, name, preset, s_soloFromOptions)
 		                : AP_Solo_GenerateStart(s_soloStart.path, name, preset, s_soloFromOptions);
 	}
@@ -1556,7 +1616,21 @@ static int MM_Solo_StartSetup(int saveYaml)
 			return 0;
 		}
 	}
+	if (job == SOLO_JOB_PAD_PREVIEW)
+		return AP_Solo_PadPreviewStart(yamls, names, s_soloCount, "", s_soloFromOptions);
 	return AP_Solo_PlayersStart(saveYaml, yamls, names, s_soloCount, s_soloFromOptions);
+}
+
+static void MM_Solo_PagePadPreview(uint32_t *ot, struct GamepadBuffer *pad)
+{
+	char title[64];
+	if (pad->buttonsTapped & (BTN_LEFT | BTN_RIGHT))
+		s_soloSel = (s_soloSel + (pad->buttonsTapped & BTN_LEFT ? s_soloCount - 1 : 1)) % s_soloCount;
+	snprintf(title, sizeof title, "Pad preview   Player %d of %d", s_soloSel + 1, s_soloCount);
+	MM_Solo_Title(title, ot);
+	MM_Solo_DrawWrapped(s_soloPadPreview[s_soloSel], SOLO_ROW_X, SOLO_LIST_Y, SOLO_ROW_W, SOLO_ROWS, WHITE, ot);
+	MM_Solo_Help("Capacity only. Generation checks race modes and draws tracks.", GRAY, ot);
+	MM_Solo_Footer(NativeMenu_Labels(s_soloCount > 1 ? "LEFT/RIGHT: PLAYER   ^: BACK" : "^: BACK"), ot);
 }
 
 static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
@@ -1565,6 +1639,17 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 	if (!s_soloEditing && !s_soloEditJustEnded)
 	{
 		MM_Solo_Navigate(pad, 5);
+		if (pad->buttonsTapped & BTN_SQUARE)
+		{
+			if (MM_Solo_StartSetup(SOLO_JOB_PAD_PREVIEW))
+				MM_Solo_Busy(SOLO_JOB_PAD_PREVIEW);
+			else if (s_soloPage == SOLO_REVIEW)
+			{
+				snprintf(s_soloMsg, sizeof s_soloMsg, "Could not start the pad preview. Check the Solo runtime and try again.");
+				MM_Solo_Go(SOLO_GENERATION_ERROR);
+			}
+			return;
+		}
 		if (s_soloSel == 3 && (pad->buttonsTapped & (BTN_LEFT | BTN_RIGHT)))
 		{
 			MM_Solo_ChangeCount((pad->buttonsTapped & BTN_RIGHT) ? 1 : -1);
@@ -1586,7 +1671,7 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 			else if (s_soloSel == 1)
 				MM_Solo_EditPassword(SOLO_REVIEW_NAME_Y + SOLO_ROW_H);
 			else if (s_soloSel == 3) MM_Solo_Go(SOLO_PLAYERS);
-			else if (MM_Solo_StartSetup(0))
+			else if (MM_Solo_StartSetup(SOLO_JOB_GENERATE))
 				MM_Solo_Busy(SOLO_JOB_GENERATE);
 			return;
 		}
@@ -1622,17 +1707,18 @@ static void MM_Solo_PageReview(uint32_t *ot, struct GamepadBuffer *pad)
 		MM_Solo_Highlight(SOLO_REVIEW_NAME_Y + s_soloSel * SOLO_ROW_H, ot);
 	if (s_soloCount == 1 && !s_soloStart.isPreset)
 		MM_Solo_Help("The YAML's own name is used unless you change it here.", GRAY, ot);
-	MM_Solo_Footer(s_soloEditing ? NativeMenu_Labels("*: SAVE   ^: CANCEL") : NativeMenu_Labels("*: SELECT   ^: BACK"), ot);
+	MM_Solo_Footer(s_soloEditing ? NativeMenu_Labels("*: SAVE   ^: CANCEL") : NativeMenu_Labels("*: SELECT  [: PREVIEW PADS  ^: BACK"), ot);
 }
 
 static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 {
 	const int state = AP_Solo_JobState();
 	static const char *const titles[] = {"Loading", "Loading Options", "Generating", "Importing Room",
-	                                     "Importing YAML", "Finding Custom Tracks", "Saving YAML"};
+	                                     "Importing YAML", "Finding Custom Tracks", "Saving YAML", "Checking pads"};
+	const int canCancel = s_soloBusyJob == SOLO_JOB_GENERATE || s_soloBusyJob == SOLO_JOB_PAD_PREVIEW;
 	if (state == AP_SOLO_JOB_RUNNING)
 	{
-		if (s_soloBusyJob == SOLO_JOB_GENERATE && (pad->buttonsTapped & (BTN_TRIANGLE | BTN_START)) != 0)
+		if (canCancel && (pad->buttonsTapped & (BTN_TRIANGLE | BTN_START)) != 0)
 		{
 			OtherFX_Play(2, 1);
 			AP_Solo_JobCancel();
@@ -1641,7 +1727,7 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 		}
 		MM_Solo_Title(titles[s_soloBusyJob], ot);
 		MM_Solo_DrawWrapped(AP_Solo_JobPhase(), 0x100, 0x60, SOLO_TEXT_W, 2, JUSTIFY_CENTER | WHITE, ot);
-		if (s_soloBusyJob == SOLO_JOB_GENERATE)
+		if (canCancel)
 			MM_Solo_Footer(NativeMenu_Labels("^: CANCEL"), ot);
 		return;
 	}
@@ -1651,6 +1737,11 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 		const char *option = AP_Solo_JobErrorOption();
 		snprintf(s_soloMsg, sizeof s_soloMsg, "%s", AP_Solo_JobErrorText());
 		AP_Solo_JobClear();
+		if (s_soloBusyJob == SOLO_JOB_PAD_PREVIEW)
+		{
+			MM_Solo_Go(SOLO_GENERATION_ERROR);
+			return;
+		}
 		if (s_soloBusyJob == SOLO_JOB_GENERATE && s_soloFromOptions && option[0] && AP_Solo_OptionIndex(option) >= 0)
 		{
 			/* Back to the options screen with the row highlighted. */
@@ -1683,6 +1774,14 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 			return;
 		}
 		MM_Solo_Go(SOLO_MESSAGE);
+		return;
+	}
+	if (s_soloBusyJob == SOLO_JOB_PAD_PREVIEW)
+	{
+		for (int i = 0; i < s_soloCount; i++)
+			AP_Solo_PadPreviewResult(i, s_soloCount, s_soloPadPreview[i], sizeof s_soloPadPreview[i]);
+		AP_Solo_JobClear();
+		MM_Solo_Go(SOLO_PAD_PREVIEW);
 		return;
 	}
 	AP_Solo_JobClear();
@@ -1790,7 +1889,8 @@ static void MM_Solo_Back(void)
 	switch (s_soloPage)
 	{
 	case SOLO_HOME: s_soloPage = SOLO_OFF; break;
-	case SOLO_GENERATION_ERROR: case SOLO_PLAYERS: MM_Solo_Go(SOLO_REVIEW); break;
+	case SOLO_PREVIEW: MM_Solo_Go(SOLO_DETAILS); break;
+	case SOLO_PAD_PREVIEW: case SOLO_GENERATION_ERROR: case SOLO_PLAYERS: MM_Solo_Go(SOLO_REVIEW); break;
 	case SOLO_ROSTER: case SOLO_BIND: case SOLO_DETAILS: case SOLO_NEW: case SOLO_SESSION: MM_Solo_Refresh(); break;
 	case SOLO_OPTIONS:
 		if (s_soloList >= 0)
@@ -1869,11 +1969,13 @@ static int MM_Solo_Frame(uint32_t *ot, struct GamepadBuffer *pad)
 	case SOLO_PLAYERS: MM_Solo_PagePlayers(ot, pad); break;
 	case SOLO_ROSTER: MM_Solo_PageRoster(ot, pad); break;
 	case SOLO_DETAILS: MM_Solo_PageDetails(ot, pad); break;
+	case SOLO_PREVIEW: MM_Solo_PagePreview(ot, pad); break;
 	case SOLO_NEW: MM_Solo_PageNew(ot, pad); break;
 	case SOLO_OPTIONS: MM_Solo_PageOptions(ot, pad); break;
 	case SOLO_TRACKS: MM_Solo_PageTracks(ot, pad); break;
 	case SOLO_HELP: MM_Solo_PageHelp(ot, pad); break;
 	case SOLO_REVIEW: MM_Solo_PageReview(ot, pad); break;
+	case SOLO_PAD_PREVIEW: MM_Solo_PagePadPreview(ot, pad); break;
 	case SOLO_BUSY: MM_Solo_PageBusy(ot, pad); break;
 	case SOLO_SESSION: MM_Solo_PageSession(ot, pad); break;
 	case SOLO_GENERATION_ERROR: case SOLO_MESSAGE: MM_Solo_PageMessage(ot, pad); break;

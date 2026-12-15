@@ -25,7 +25,10 @@ void PlayLevel_UpdateLapStats(void)
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
 	// Driving physics has updated the kart. Count hits before the finish
 	// line can award the Perfect bonus and end the race.
-	AP_TrackFillCollide(gGT);
+	// Weighted fills already ran immediately after physics, before any
+	// changes to the displayed value and before this frame's HUD.
+	if (!AP_RelicRuntimeActive())
+		AP_TrackFillCollide(gGT);
 #endif
 	int finishTerrain = -1;
 #ifdef CTR_CUSTOM_TRACKS

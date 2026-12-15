@@ -67,6 +67,8 @@ static ctr_content_package plan_package;
 static ctr_content_pad plan_pad;
 static int plan_has_package = 1;
 int AP_TrackFillPrepare(void) { return 1; }
+static int relic_art_ready = 1;
+int AP_RelicRuntimePrepare(void) { return relic_art_ready; }
 static int retail_letters_ready = 1;
 int AP_TrialLetters_Prepare(void) { return retail_letters_ready; }
 void AP_FeedNoticeLine(const char *text) { AP_LogLine(text); }
@@ -135,15 +137,21 @@ static int record_files(const char *lev, const char *vrm, const char *name)
 	if (refuse_files) return 0;
 	return CustomTrack_UseContentFiles(lev, vrm, name);
 }
-static int record_descriptor(const struct CustomTrackSeedDescriptor *d)
+static int corrupt_pair;
+static int record_measured(const struct CustomTrackSeedDescriptor *d, const struct CustomTrackRaceContext *c,
+                           struct CustomContentOwnedPair *pair)
 {
+	unsigned char *lev = pair->lev, *vrm = pair->vrm;
 	applied++;
 	applied_descriptor = *d;
-	return CustomTrack_ApplySeedDescriptor(d);
-}
-static int record_staging(const struct CustomTrackRaceContext *c)
-{
-	if (!CustomTrack_StageStandaloneRace(c)) return 0;
+	if (corrupt_pair && lev) lev[0] ^= 1;
+	if (!CustomTrack_StageMeasuredRace(d, c, pair))
+	{
+		expect(pair->lev == lev && pair->vrm == vrm, "failed stage leaves ownership with the caller");
+		return 0;
+	}
+	expect(lev && vrm && !pair->lev && !pair->vrm && s_standaloneLev.bytes == lev && s_standaloneVrm.bytes == vrm,
+	       "the latch owns the original measured buffers");
 	staged++;
 	staged_race = *c;
 	return 1;
@@ -152,8 +160,7 @@ static int record_staging(const struct CustomTrackRaceContext *c)
 #define CustomTrackManager_FindPackage harness_find
 #define CustomTrackManager_ScanPackage harness_scan
 #define CustomTrack_UseContentFiles record_files
-#define CustomTrack_ApplySeedDescriptor record_descriptor
-#define CustomTrack_StageStandaloneRace record_staging
+#define CustomTrack_StageMeasuredRace record_measured
 /* Between locating the files and measuring them: optionally replace the LEV. */
 static const unsigned char *swap_after_locate;
 static size_t swap_bytes;
@@ -195,7 +202,7 @@ static int preflight(void)
 {
 	struct CustomTrackManagerStatus status;
 	ap_content_package_ready[0] = 0;
-	ap_content_package_ready[0] = AP_ContentScanPackage(0, 1, &status);
+	ap_content_package_ready[0] = AP_ContentScanPackage(0, 1, &status, NULL);
 	ap_custom_content_status = status;
 	ap_custom_content_required = !ap_content_package_ready[0];
 	return ap_content_package_ready[0];
@@ -254,11 +261,11 @@ int main(void)
 	expect(preflight() && AP_ContentPadReady(3) && !ap_custom_content_required, "honest claim is Ready at connect");
 	expect(solo_descriptors_kept > 0, "a verified package's descriptor is kept for Play Solo");
 	solo_publish_ok = 0;
-	expect(AP_ContentScanPackage(0, 0, &ap_custom_content_status) &&
+	expect(AP_ContentScanPackage(0, 0, &ap_custom_content_status, NULL) &&
 	       !ap_content_descriptor_publication[0] && ap_custom_content_status.state == CTR_CT_MANAGER_READY,
 	       "descriptor publication failure is reported separately from race-ready bytes");
 	solo_publish_ok = 1;
-	expect(AP_ContentScanPackage(0, 0, &ap_custom_content_status) && ap_content_descriptor_publication[0],
+	expect(AP_ContentScanPackage(0, 0, &ap_custom_content_status, NULL) && ap_content_descriptor_publication[0],
 	       "rescan recovers after publication succeeds");
 	expect(strcmp(ap_content_files[0].levPath, lev) == 0 && strcmp(ap_content_files[0].vrmPath, vrm) == 0,
 	       "open package located by digest under its track key");
@@ -282,7 +289,37 @@ int main(void)
 	       staged_race.roomIdentity == 0x123456789abcdef0ULL,
 	       "re-entering the same pad uses the admitted room without a socket dependency");
 
+	/* Exercise the same arm-and-stage handoff for a running cup. */
+	{
+		struct CustomTrackRaceContext leg = staged_race;
+		reset_calls();
+		leg.cup = 1;
+		expect(AP_ContentArmTrack(0, 0, &leg), "custom first leg staged");
+		CustomTrack_OnRaceLoadRequested(6);
+		expect(CustomTrack_BeginCupLegSwitch(), "running cup starts its leg switch");
+		leg.leg = 1;
+		expect(AP_ContentArmTrack(0, 0, &leg), "the next custom leg gets its own measured buffers");
+		CustomTrack_EndCupLegSwitch();
+		CustomTrack_OnRaceLoadRequested(6);
+		expect(s_standaloneLev.bytes && s_standaloneVrm.bytes && s_standaloneRace.current.leg == 1,
+		       "a same-host cup advance retains the new custom leg");
+		expect(CustomTrack_BeginCupLegSwitch(), "switch from custom to retail");
+		leg.leg = 2; leg.retail = 1; leg.slot = 0;
+		leg.levSha256[0] = leg.vrmSha256[0] = 0;
+		expect(AP_ContentArmTrack(0, -1, &leg), "retail next leg needs no package");
+		CustomTrack_EndCupLegSwitch();
+		CustomTrack_OnRaceLoadRequested(6);
+		expect(!s_standaloneLev.bytes && !s_standaloneVrm.bytes && s_standaloneRace.current.retail,
+		       "retail cup leg releases the measured pair");
+	}
+
 	reset_calls();
+	corrupt_pair = 1;
+	expect(AP_ContentPreparePad(3, AP_CONTENT_MODE_TROPHY) == -1 && staged == 0 &&
+	       !AP_ContentPadReady(3), "loader refuses altered measured bytes despite the original digest");
+	corrupt_pair = 0;
+	reset_calls();
+	expect(preflight(), "preflight recovers after the corrupted handoff");
 	refuse_files = 1;
 	expect(AP_ContentPreparePad(3, AP_CONTENT_MODE_TROPHY) == -1 && !AP_ContentPadReady(3) &&
 	       ap_custom_content_required && ap_content_package_scan[0] == CTR_CT_MANAGER_LOAD_FAILED + 1 &&
@@ -318,6 +355,10 @@ int main(void)
 		plan_pad.ctr_location = 35016301; plan_pad.relic_route = plan_pad.relic_locations[0] = 35016302;
 		plan_pad.relic_locations[1] = 35016303; plan_pad.relic_locations[2] = 35016304;
 		reset_calls();
+		relic_art_ready = 0;
+		expect(preflight() && AP_ContentPreparePad(3, AP_CONTENT_MODE_RELIC) == -1 && staged == 0,
+		       "a missing weighted relic model refuses the race before staging");
+		relic_art_ready = 1;
 		expect(preflight() && AP_ContentPreparePad(3, AP_CONTENT_MODE_RELIC) == 6 && staged == 1 &&
 		       staged_race.mode == AP_CONTENT_MODE_RELIC && staged_race.laps == 3, "A4-70: the Relic Race stages the relic laps");
 		reset_calls();
@@ -461,7 +502,7 @@ int main(void)
 		snprintf(plan_pad.entry_id, sizeof plan_pad.entry_id, "entry/cortex_vortex");
 		snprintf(plan_pad.track_id, sizeof plan_pad.track_id, "cortex_vortex");
 		reset_calls();
-		ap_content_cortex_ready = AP_ContentScanCortex();
+		ap_content_cortex_ready = AP_ContentScanCortex(NULL);
 		expect(!ap_content_cortex_ready && !AP_ContentPadReady(5) && strstr(log_text, "refused Cortex Vortex"),
 		       "missing bundled pair: Cortex Vortex is not Ready");
 		ap_cortex_track_content_required = 0;
@@ -475,7 +516,7 @@ int main(void)
 		expect(system(cmd) == 0, "bundled main pair copied");
 		/* CV1: the merged mode build needs its relic pair too. */
 		reset_calls();
-		ap_content_cortex_ready = AP_ContentScanCortex();
+		ap_content_cortex_ready = AP_ContentScanCortex(NULL);
 		expect(!ap_content_cortex_ready && !AP_ContentPadReady(5) && strstr(log_text, "Relic Race files"),
 		       "bundled main pair without the relic pair is not Ready");
 		snprintf(cmd, sizeof cmd, "cp '%s/assets/tracks/cortex-vortex/" CTR_CFG_CORTEX_RELIC_LEV_FILE "' '%s' && "
@@ -486,11 +527,11 @@ int main(void)
 		snprintf(cmd, sizeof cmd, "cp '%s' '%s.main' && cp '%s' '%s'", cvLev, cvLev, cvRelicLev, cvLev);
 		expect(system(cmd) == 0, "relic LEV put in the main LEV's place");
 		reset_calls();
-		expect(!AP_ContentScanCortex() && strstr(log_text, "not the pinned pair"), "a relic LEV in the main place is refused");
+		expect(!AP_ContentScanCortex(NULL) && strstr(log_text, "not the pinned pair"), "a relic LEV in the main place is refused");
 		snprintf(cmd, sizeof cmd, "mv '%s.main' '%s'", cvLev, cvLev);
 		expect(system(cmd) == 0, "main LEV restored");
 		reset_calls();
-		ap_content_cortex_ready = AP_ContentScanCortex();
+		ap_content_cortex_ready = AP_ContentScanCortex(NULL);
 		expect(ap_content_cortex_ready && AP_ContentPadReady(5), "pinned bundled pairs are Ready");
 		ap_cortex_track_content_required = 0;
 		expect(AP_ContentPreparePad(5, AP_CONTENT_MODE_RELIC) == 13, "Cortex Vortex enters on host level 13");
@@ -530,16 +571,16 @@ int main(void)
 		       ap_cortex_track_content_required && ap_content_cortex_load_error == CTR_CT_MANAGER_LOAD_FAILED + 1 && staged == 0,
 		       "Cortex Vortex loader refusal also updates pad and seed readiness");
 		refuse_files = 0;
-		ap_content_cortex_ready = AP_ContentScanCortex();
+		ap_content_cortex_ready = AP_ContentScanCortex(NULL);
 		expect(AP_ContentPadReady(5) && !ap_content_cortex_load_error, "a scan clears the Cortex Vortex load failure");
 		lengthen_assets_root();
-		ap_content_cortex_ready = AP_ContentScanCortex();
+		ap_content_cortex_ready = AP_ContentScanCortex(NULL);
 		expect(!AP_ContentPadReady(5) && ap_content_cortex_load_error == CTR_CT_MANAGER_PATH_TOO_LONG + 1,
 		       "bundled files at an overlong path are refused");
-		expect(!AP_ContentScanCortex() && ap_content_cortex_load_error == CTR_CT_MANAGER_PATH_TOO_LONG + 1,
+		expect(!AP_ContentScanCortex(NULL) && ap_content_cortex_load_error == CTR_CT_MANAGER_PATH_TOO_LONG + 1,
 		       "rescanning the same long path leaves Cortex Vortex refused");
 		strcpy(assets_root, short_root);
-		ap_content_cortex_ready = AP_ContentScanCortex();
+		ap_content_cortex_ready = AP_ContentScanCortex(NULL);
 		expect(AP_ContentPadReady(5) && !ap_content_cortex_load_error, "the shorter path restores Cortex Vortex readiness");
 		/* A changed byte after admission: same size, other hash. */
 		snprintf(cmd, sizeof cmd, "printf 'X' | dd of='%s' bs=1 seek=100 conv=notrunc status=none", cvLev);
@@ -794,7 +835,7 @@ int main(void)
 
 	/* No package record: nothing to scan or enter. */
 	plan_has_package = 0;
-	expect(!AP_ContentScanPackage(0, 0, &ap_custom_content_status) && AP_ContentPreparePad(3, AP_CONTENT_MODE_TROPHY) == -1, "missing record refused");
+	expect(!AP_ContentScanPackage(0, 0, &ap_custom_content_status, NULL) && AP_ContentPreparePad(3, AP_CONTENT_MODE_TROPHY) == -1, "missing record refused");
 
 	unlink(lev); unlink(vrm); rmdir(dir);
 	snprintf(dir, sizeof dir, "%s/tracks/fixture-loop", assets_root); rmdir(dir);

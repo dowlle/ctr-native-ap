@@ -12,10 +12,9 @@
                 Export YAML, and for a track with a release profile also
                 Verify / Finish setup and Relic times.
      This Seed  the tracks the connected room or Play Solo seed needs, Ready,
-                Missing, Wrong version and so on, against the same store.
-                Install missing, Rescan, Seed identity; per track Resolve,
-                Verify / Finish setup, Open source, Required files and
-                Installed copies.
+                Missing, File mismatch and so on, against the same store.
+                Review download, Rescan files, Room details and Next issue.
+                Per track, check local copies, verify files and view sources.
      Import     hosts the xdelta importer (MM_CustomImport.c) unchanged; a
                 drop on the window opens it here.
 
@@ -30,7 +29,9 @@
 
 #include "../../ap/ap_net.h" // ap_net_seed_name, ap_net_slot_name: Seed identity
 #include "../../ap/ap_track_consent.h" // the track author permission check (A4-74)
+#include "../../ap/ap_track_registry.h"
 #include "../../ap/ap_solo.h"
+#include "../../ap/ap_track_collections.h"
 #include "../../ap/ap_content_plan.h"
 #include <platform/native_track_credit.h>
 
@@ -38,6 +39,12 @@ enum { CT_TAB_LIBRARY, CT_TAB_SEED, CT_TAB_IMPORT, CT_TAB_COUNT };
 enum { CT_FOCUS_TABS, CT_FOCUS_LIST, CT_FOCUS_CONTROLS, CT_FOCUS_ACTIONS, CT_FOCUS_SUB };
 enum { CT_SUB_NONE, CT_SUB_VERSIONS, CT_SUB_EXPORT, CT_SUB_RELIC, CT_SUB_INFO, CT_SUB_INSTALL, CT_SUB_IMPORT_DONE };
 enum { CT_FILTER_ALL, CT_FILTER_INSTALLED, CT_FILTER_BROWSE, CT_FILTER_COUNT };
+enum { CT_MODE_ALL, CT_MODE_ARCADE, CT_MODE_TT, CT_MODE_RELIC, CT_MODE_COUNT };
+enum { CT_COLLECTION_LIST = 50, CT_COLLECTION_ACTIONS, CT_COLLECTION_EDIT, CT_COLLECTION_FILES,
+       CT_COLLECTION_REVIEW, CT_COLLECTION_NAME };
+static const char *const s_ctModes[] = {"All", "Arcade", "Time Trial", "Relic Race"};
+static int s_ctMode;
+static void CT_LibraryResetMode(void) { s_ctMode = CT_MODE_ALL; }
 enum { CT_ITEM_INSTALLED, CT_ITEM_CATALOGUE, CT_ITEM_PACKAGE };
 
 #define CT_LIST_X 32
@@ -53,6 +60,8 @@ enum { CT_ITEM_INSTALLED, CT_ITEM_CATALOGUE, CT_ITEM_PACKAGE };
 #define CT_HINT_Y 196
 #define CT_PAGE_FRAMES 150 /* a detail text longer than its lines turns a page every 2.5 s */
 #define CT_TEXT_MAX 1024
+/* Manual install help includes the permission note, revision, URL and folder. */
+#define CT_INSTRUCTION_MAX 384
 #define CT_ACTIONS_MAX 8
 
 static const char *const s_ctTabNames[CT_TAB_COUNT] = {"Library", "This Seed", "Import"};
@@ -62,6 +71,15 @@ static int s_ctTab, s_ctFocus, s_ctSub, s_ctFilter;
 static int s_ctListSel[CT_TAB_COUNT], s_ctControlSel[CT_TAB_COUNT], s_ctActionSel, s_ctSubSel;
 static int s_ctInfoTop, s_ctClearArmed;
 static unsigned int s_ctLastFrame;
+static int s_ctEntering;
+static uint64_t s_ctHubEpoch;
+
+/* Pausing can freeze the game timer. A menu entry is authoritative even
+   when no timer ticks separate two visits or two Adventure saves. */
+static void CT_EnterPage(void)
+{
+    s_ctEntering = 1;
+}
 static char s_ctMessage[512];
 static char s_ctInfoTitle[160], s_ctInfo[CT_TEXT_MAX];
 static int s_ctLegacyDownload; /* the release-profile package download (old package page) runs */
@@ -204,6 +222,7 @@ static int CT_PackageTrackID(void)
 
 struct CT_LibItem { int kind; size_t index; };
 static struct CT_LibItem s_ctItems[CTR_LIBRARY_MAX + 1];
+static const char *s_ctImportFocusPin;
 static int s_ctItemCount;
 
 struct CT_LibView
@@ -382,6 +401,29 @@ static int CT_ItemCompare(const void *a, const void *b)
     return (unsigned char)*x - (unsigned char)*y;
 }
 
+static const char *CT_InstalledRelicReason(const struct CT_LibView *v);
+static int CT_LocalMode(const struct CustomTrackLibraryEntry *e)
+{
+    if (!s_ctMode) return 1;
+    if (!e->installed || e->scanFailed) return 0;
+    if (s_ctMode == CT_MODE_ARCADE) return e->local.arcade;
+    if (s_ctMode == CT_MODE_TT) return e->local.timeTrial;
+    if (e->local.relic) return 1;
+    if (!e->local.arcade || e->local.trackID <= 0) return 0;
+    struct CT_LibView view = {0};
+    view.installed = e;
+    view.source = CT_PreferredSource(e->local.trackID);
+    return !CT_InstalledRelicReason(&view)[0];
+}
+
+static int CT_AdvertisedMode(const struct CustomSaphiRevision *r)
+{
+    if (!s_ctMode || (r->modeTags & (1u << (s_ctMode - 1)))) return 1;
+    if (s_ctMode != CT_MODE_RELIC || !(r->modeTags & 1)) return 0;
+    const struct CustomSaphiRevision *other = CustomSaphi_FindRelicCompanion(s_saphiCatalogue, r);
+    return other && CT_RevisionAllowed(other);
+}
+
 /* The Library rows for the filter and search: installed revisions folded by
    package uuid (newest shown), catalogue tracks folded by Saphi track id
    (preferred revision), and the release-profile package when neither lists
@@ -396,7 +438,7 @@ static void CT_BuildLibrary(void)
         {
             const struct CustomTrackLibraryEntry *r = &s_contentLibrary.entries[i];
             int at;
-            if (!r->installed && !r->scanFailed) continue;
+            if ((!r->installed && !r->scanFailed) || !CT_LocalMode(r)) continue;
             if (!(MM_CustomSearchMatch(r->title, s_saphiQuery) || MM_CustomSearchMatch(r->author, s_saphiQuery) ||
                   MM_CustomSearchMatch(r->version, s_saphiQuery))) continue;
             for (at = 0; at < n; at++)
@@ -422,6 +464,7 @@ static void CT_BuildLibrary(void)
             {
                 const struct CustomSaphiRevision *r = CustomSaphi_Row(s_saphiCatalogue, i);
                 int at, shown = 0;
+                if (!CT_AdvertisedMode(r)) continue;
                 if (!(MM_CustomSearchMatch(r->title, s_saphiQuery) || MM_CustomSearchMatch(r->author, s_saphiQuery))) continue;
                 /* A4-74: only tracks whose author said yes are offered. An
                    installed copy is still listed above, from the store. */
@@ -453,15 +496,17 @@ static void CT_BuildLibrary(void)
             if (!listed) s_ctNotAllowed++;
         }
     }
-    for (i = 0; i < (size_t)n; i++)
+    /* No need to search the catalogue and store for each row just to match an ID. */
+    for (i = 0; !s_ctMode && packageID > 0 && !packageListed && i < (size_t)n; i++)
     {
-        struct CT_LibView v;
-        CT_View(&s_ctItems[i], &v);
-        if (v.package) packageListed = 1;
+        const struct CT_LibItem *row = &s_ctItems[i];
+        packageListed = packageID == (row->kind == CT_ITEM_INSTALLED ?
+            s_contentLibrary.entries[row->index].local.trackID :
+            CustomSaphi_Row(s_saphiCatalogue, row->index)->trackID);
     }
     /* A4-74: the release-profile row offers a download only when allowed;
        without one it is listed only when its files are already there. */
-    if (!packageListed && packageID > 0 && s_ctFilter != CT_FILTER_BROWSE && package &&
+    if (!s_ctMode && !packageListed && packageID > 0 && s_ctFilter != CT_FILTER_BROWSE && package &&
         (ap_track_permission(packageID, 0, AP_TRACK_PERMISSION_UNKNOWN, NULL) == AP_TRACK_PERMISSION_ALLOW ||
          AP_CustomContentStatus()->state != CTR_CT_MANAGER_NOT_INSTALLED) &&
         (s_ctFilter == CT_FILTER_ALL || AP_CustomContentStatus()->state == CTR_CT_MANAGER_READY) &&
@@ -518,7 +563,7 @@ static const char *CT_InstalledRelicReason(const struct CT_LibView *v)
                 CT_RevisionAllowed(companion) ? "Relic files need download" : "Relic download unavailable";
         }
     }
-    return local->relicReason[0] ? local->relicReason : "No verified Relic metadata";
+    return local->relicReason[0] ? local->relicReason : "Relic times not verified";
 }
 
 static void CT_ModesText(const struct CT_LibView *v, char *out, size_t size)
@@ -534,9 +579,19 @@ static void CT_ModesText(const struct CT_LibView *v, char *out, size_t size)
                  *raceReason ? ". " : "", raceReason);
         return;
     }
-    snprintf(out, size, "%s", v->source ? ((v->source->modeTags & 1) ? "Arcade tagged" :
-             (v->source->modeTags & 2) ? "Time Trial tagged" : "Other modes") :
-             AP_CustomContentStatus()->state == CTR_CT_MANAGER_READY ? "Files verified" : "");
+    if (v->source)
+    {
+        const unsigned modes = v->source->modeTags;
+        const struct CustomSaphiRevision *other = (modes & 1) ?
+            CustomSaphi_FindRelicCompanion(s_saphiCatalogue, v->source) : NULL;
+        snprintf(out, size, "Saphi lists: %s%s%s%s%s", modes & 1 ? "Arcade" : "",
+                 (modes & 3) == 3 ? ", " : "", modes & 2 ? "Time Trial" : "",
+                 modes & 4 ? (modes & 3 ? ", Relic Race" : "Relic Race") :
+                 other && CT_RevisionAllowed(other) ? ", separate Relic Race" : "",
+                 modes & 7 ? "" : "No race modes");
+        return;
+    }
+    snprintf(out, size, "%s", AP_CustomContentStatus()->state == CTR_CT_MANAGER_READY ? "Files verified" : "");
 }
 
 /* Where the shown copy comes from, for the detail panel. */
@@ -558,7 +613,7 @@ static void CT_Badges(const struct CT_LibView *v, int kind, char *out, size_t si
 }
 
 enum { CT_ACT_INSTALL, CT_ACT_VERSIONS, CT_ACT_SOURCE, CT_ACT_VERIFY, CT_ACT_EXPORT, CT_ACT_RELIC,
-       CT_ACT_RESOLVE, CT_ACT_SEED_VERIFY, CT_ACT_FILES, CT_ACT_COPIES };
+       CT_ACT_RESOLVE, CT_ACT_SEED_VERIFY, CT_ACT_FILES, CT_ACT_COPIES, CT_ACT_MODES, CT_ACT_COLLECTIONS };
 struct CT_Action { int id; char label[48]; char reason[200]; };
 
 /* What an available action does, for the detail panel. */
@@ -569,14 +624,18 @@ static const char *CT_ActionHelp(const struct CT_Action *a)
     case CT_ACT_INSTALL:
         return !strncmp(a->label, "Recheck", 7) ? "Check the installed files again." :
                !strncmp(a->label, "Update Relic", 12) ? "Download verified Relic laps and targets for this version." :
-               !strncmp(a->label, "Update", 6) ? "Download the newer version. A room keeps the version it pins." :
+               !strncmp(a->label, "Update", 6) ? "Download the update. Older rooms keep their version." :
                "Download this version. Rooms, Play Solo and Arcade all use it.";
-    case CT_ACT_VERSIONS: return "Every version on Project Saphi, with its race modes.";
+    case CT_ACT_VERSIONS: return "Compare versions on Project Saphi.";
+    case CT_ACT_MODES: return "Check race modes for this version.";
+    case CT_ACT_COLLECTIONS: return "Add this track to a saved list.";
     case CT_ACT_SOURCE: return "Open the track's Project Saphi page.";
     case CT_ACT_VERIFY: return "Check the files again and finish the local setup.";
     case CT_ACT_EXPORT: return "Copy or save the verified custom_tracks YAML.";
     case CT_ACT_RELIC: return "Set the Sapphire, Gold and Platinum times. Export YAML uses them.";
-    case CT_ACT_RESOLVE: return "Use installed files that match, download them, or show where they go.";
+    case CT_ACT_RESOLVE: return !strcmp(a->label, "Review download") ?
+        "Check local files, then review all downloads for this seed." :
+        "Check local files, then show what is missing.";
     case CT_ACT_SEED_VERIFY: return "Check this track's files again.";
     case CT_ACT_FILES: return "Which files the seed needs and where they go.";
     case CT_ACT_COPIES: return "Installed versions of this track.";
@@ -678,7 +737,7 @@ static int CT_LibraryActions(const struct CT_LibItem *item, const struct CT_LibV
     CT_Add(a, &n, CT_ACT_INSTALL, label, reason);
     CT_Add(a, &n, CT_ACT_VERSIONS, "Versions", !v->source ? "Not in the Project Saphi catalogue." :
            !v->allowed ? ap_track_permission_text() : "");
-    CT_Add(a, &n, CT_ACT_SOURCE, "Open source page",
+    CT_Add(a, &n, CT_ACT_SOURCE, "Track website",
            CT_SourceTrackID(v) > 0 || item->kind == CT_ITEM_PACKAGE ||
            (v->installed && v->installed->local.sourceUrl[0]) ? "" :
            v->installed && v->installed->local.xdelta ? "Imported from a patch. No source page is known." :
@@ -688,6 +747,9 @@ static int CT_LibraryActions(const struct CT_LibItem *item, const struct CT_LibV
     const char *exportReason = CT_ExportReason(item, v);
     CT_Add(a, &n, CT_ACT_EXPORT, *exportReason ? "Why YAML is unavailable" : "Export YAML", exportReason);
     CT_Add(a, &n, CT_ACT_RELIC, "Relic times", CT_RelicReason(item, v));
+    CT_Add(a, &n, CT_ACT_MODES, "Race modes", "");
+    if (v->installed && v->installed->installed)
+        CT_Add(a, &n, CT_ACT_COLLECTIONS, "Add to collection", "");
     return n;
 }
 
@@ -934,6 +996,27 @@ static void CT_Export(const struct CT_LibItem *item, const struct CT_LibView *v,
 
 static struct AP_SeedContentRow s_ctSeedRows[AP_SEED_ROWS_MAX];
 static int s_ctSeedCount, s_ctSeedLegacy;
+static struct AP_SeedReview s_ctReview;
+static int s_ctReviewLegacy, s_ctRetry;
+static char s_ctReviewSeed[256];
+
+/* Preserve the room's ordering and select the next problem without moving a
+   row out from under a user who is reviewing a working copy. */
+static int CT_NextIssue(int after)
+{
+    for (int step = 1; step <= s_ctSeedCount; ++step)
+    {
+        int i = (after + step) % s_ctSeedCount;
+        if (ap_seed_row_state(&s_ctSeedRows[i]) != AP_SEED_STATE_READY) return i;
+    }
+    return -1;
+}
+
+static void CT_FocusIssue(void)
+{
+    int i = CT_NextIssue(-1);
+    s_ctListSel[CT_TAB_SEED] = i < 0 ? 0 : i;
+}
 
 static int CT_ScanFromStatus(int state)
 {
@@ -957,12 +1040,38 @@ static int CT_ScanFromStatus(int state)
 
 /* The loaded seed's tracks: a content-plan room's list, or the one release-
    profile package a room without a plan names (the old package page). */
-static void CT_BuildSeed(void)
+static void CT_BuildSeed(int force)
 {
+    /* A non-Ready merged row may verify whole packages on disk. Keep only a
+       display snapshot, invalidated by room/scan, registry or permission
+       changes. Sample before building so a refresh that completes while the
+       rows are being filled triggers another pass next frame. */
+    static int valid, registryState, consentState;
+    static uint64_t epoch;
+    static unsigned stateGen;
+    static uint32_t registryGen, consentGen;
     s_ctSeedLegacy = 0;
     if (AP_SeedContentActive())
+    {
+        const uint64_t room = ap_content_plan_epoch();
+        const unsigned state = AP_StateGen();
+        const uint32_t registry = ap_track_registry_generation(), consent = ap_track_consent_generation();
+        const int rs = ap_track_registry_status(NULL, NULL, 0), cs = ap_track_consent_status(NULL, NULL, 0);
+        if (!force && valid && epoch == room && stateGen == state &&
+            registryGen == registry && consentGen == consent && registryState == rs && consentState == cs)
+            return;
         s_ctSeedCount = AP_SeedContentRows(s_ctSeedRows, AP_SEED_ROWS_MAX);
-    else if (AP_CustomContentSeedSelected())
+        valid = 1;
+        epoch = room;
+        stateGen = state;
+        registryGen = registry;
+        consentGen = consent;
+        registryState = rs;
+        consentState = cs;
+        return;
+    }
+    valid = 0;
+    if (AP_CustomContentSeedSelected())
     {
         const struct CustomTrackManagerPackage *p = AP_CustomContentPackage();
         struct AP_SeedContentRow *r = &s_ctSeedRows[0];
@@ -992,15 +1101,15 @@ static const char *CT_SeedStateText(const struct AP_SeedContentRow *r)
     switch (r->scan)
     {
     case AP_SEED_SCAN_READY: return "Ready";
-    case AP_SEED_SCAN_NOT_INSTALLED:
-    case AP_SEED_SCAN_MISSING_FILE: return "Missing";
+    case AP_SEED_SCAN_NOT_INSTALLED: return "Missing";
+    case AP_SEED_SCAN_MISSING_FILE: return "Incomplete";
     case AP_SEED_SCAN_MISMATCH: return "Mismatch";
     case AP_SEED_SCAN_SETUP: return "Setup";
-    case AP_SEED_SCAN_REFUSED: return "Refused";
+    case AP_SEED_SCAN_REFUSED: return "Unsupported";
     case AP_SEED_SCAN_IO_ERROR: return "Error";
     case AP_SEED_SCAN_LOAD_FAILED: return "Load failed";
     case AP_SEED_SCAN_PATH_TOO_LONG: return "Path too long";
-    case AP_SEED_SCAN_RACE_GRID_UNSUPPORTED: return "Grid refused";
+    case AP_SEED_SCAN_RACE_GRID_UNSUPPORTED: return "No race grid";
     default: return "Unknown";
     }
 }
@@ -1008,9 +1117,11 @@ static const char *CT_SeedStateText(const struct AP_SeedContentRow *r)
 /* The full state for the detail panel; the list uses the short word. */
 static const char *CT_SeedStateLong(const struct AP_SeedContentRow *r)
 {
+    if (ap_seed_row_state(r) == AP_SEED_STATE_MISSING && r->main_present && !r->relic_present)
+        return "Relic missing";
     switch (r->scan)
     {
-    case AP_SEED_SCAN_MISMATCH: return "Wrong version";
+    case AP_SEED_SCAN_MISMATCH: return "File mismatch";
     case AP_SEED_SCAN_SETUP: return "Finish setup";
     case AP_SEED_SCAN_REFUSED: return "Unsupported";
     case AP_SEED_SCAN_IO_ERROR: return "Read error";
@@ -1060,10 +1171,10 @@ static int CT_SeedActions(const struct AP_SeedContentRow *r, struct CT_Action *a
 {
     int n = 0, state = ap_seed_row_state(r);
     const int busy = AP_SeedContentInstallBusy() || s_ctLegacyDownload;
-    CT_Add(a, &n, CT_ACT_RESOLVE, "Resolve track",
+    CT_Add(a, &n, CT_ACT_RESOLVE, ap_seed_row_downloadable(r) ? "Review download" : "Find local files",
            r->source == AP_SEED_SOURCE_BUNDLED && state == AP_SEED_STATE_READY ? "Comes with the client. Nothing to do." :
            busy ? "An install is running. Wait for it to finish." : "");
-    CT_Add(a, &n, CT_ACT_SEED_VERIFY, "Verify / Setup", busy ? "An install is running. Wait for it to finish." : "");
+    CT_Add(a, &n, CT_ACT_SEED_VERIFY, "Verify files", busy ? "An install is running. Wait for it to finish." : "");
     {
         int trackID = r->saphi_track_id;
         size_t i;
@@ -1071,7 +1182,7 @@ static int CT_SeedActions(const struct AP_SeedContentRow *r, struct CT_Action *a
             if (!strcmp(s_contentLibrary.entries[i].title, r->title)) trackID = s_contentLibrary.entries[i].local.trackID;
         for (i = 0; i < CustomSaphi_Count(s_saphiCatalogue) && !trackID; i++)
             if (!strcmp(CustomSaphi_Row(s_saphiCatalogue, i)->title, r->title)) trackID = CustomSaphi_Row(s_saphiCatalogue, i)->trackID;
-        CT_Add(a, &n, CT_ACT_SOURCE, "Open source page",
+        CT_Add(a, &n, CT_ACT_SOURCE, "Track website",
                r->index == -2 || trackID > 0 ? "" : r->source == AP_SEED_SOURCE_BUNDLED ? "Comes with the client." :
                "No source page is known for this track.");
     }
@@ -1092,21 +1203,31 @@ static void CT_Info(const char *title, const char *text)
 
 static void CT_RequiredFiles(const struct AP_SeedContentRow *r)
 {
-    char text[CT_TEXT_MAX], lev[24], vrm[24], instruction[256], locator[160], folder[AP_SEED_ID_MAX];
+    char text[CT_TEXT_MAX], lev[24], vrm[24], instruction[CT_INSTRUCTION_MAX], locator[160], folder[AP_SEED_ID_MAX];
     ap_seed_format_bytes(r->lev_bytes, lev, sizeof lev);
     ap_seed_format_bytes(r->vrm_bytes, vrm, sizeof vrm);
-    ap_seed_instruction(r, instruction, sizeof instruction);
+    ap_seed_instruction_for_menu(r, instruction, sizeof instruction, Config_FromHub());
     ap_seed_locator_line(r, locator, sizeof locator);
     ap_seed_plain_text(r->folder, folder, sizeof folder);
     if (r->source == AP_SEED_SOURCE_BUNDLED)
         snprintf(text, sizeof text, "Comes with the client in tracks/%s. %s", folder, instruction);
     else if (r->lev_bytes || r->vrm_bytes)
-        snprintf(text, sizeof text, "Version %s. LEV %s and VRM %s with the exact hashes the seed pins. "
-                 "Folder for files added by hand: tracks/%s/original. %s. %s",
+        snprintf(text, sizeof text, "Main v%s. Level %s, textures %s. "
+                 "Use tracks/%s/original. %s. %s",
                  r->revision, lev, vrm, folder, locator, instruction);
     else
         snprintf(text, sizeof text, "Version %s. The original LEV and VRM go in tracks/%s/original. %s",
                  r->revision, folder, instruction);
+    if (r->relic_revision[0])
+    {
+        char main[CT_TEXT_MAX];
+        snprintf(main, sizeof main, "%s", text);
+        ap_seed_format_bytes(r->relic_lev_bytes, lev, sizeof lev);
+        ap_seed_format_bytes(r->relic_vrm_bytes, vrm, sizeof vrm);
+        snprintf(text, sizeof text, "Relic v%s %s. Level %s, textures %s. Main files %s. %.790s",
+                 r->relic_revision, r->relic_present ? "verified" : "needed", lev, vrm,
+                 r->main_present ? "verified" : "needed", main);
+    }
     CT_Info(r->title, text);
 }
 
@@ -1123,7 +1244,7 @@ static void CT_SeedIdentity(void)
         snprintf(text, sizeof text, "%s. Seed %s. Slot %s. Needs %d custom track%s, %d ready.",
                  AP_Solo_SessionActive() ? "Play Solo seed" : "Connected room", seed[0] ? seed : "unknown",
                  slot[0] ? slot : "unknown", s_ctSeedCount, s_ctSeedCount == 1 ? "" : "s", CT_SeedReady());
-    CT_Info("Seed identity", text);
+    CT_Info("Room details", text);
 }
 
 static void CT_SeedRescan(void)
@@ -1135,11 +1256,12 @@ static void CT_SeedRescan(void)
     }
     AP_SeedContentRegistryRetry();
     AP_CustomContentRescan();
-    CT_BuildSeed();
+    CT_BuildSeed(1);
+    if (s_ctFocus == CT_FOCUS_CONTROLS) CT_FocusIssue();
     snprintf(s_ctMessage, sizeof s_ctMessage, "Rescanned. Ready: %d / %d.", CT_SeedReady(), s_ctSeedCount);
 }
 
-/* Install missing: the overview first, nothing changes before Confirm. */
+/* Nothing changes until the final review page is confirmed. */
 static void CT_InstallMissing(void)
 {
     int plan[AP_SEED_ROWS_MAX], queued = 0;
@@ -1149,11 +1271,17 @@ static void CT_InstallMissing(void)
     {
         if (ap_seed_row_state(&s_ctSeedRows[0]) == AP_SEED_STATE_READY) CT_SetMessage("Every track this seed needs is ready.");
         else if (s_ctSeedRows[0].source == AP_SEED_SOURCE_NOT_ALLOWED) CT_RequiredFiles(&s_ctSeedRows[0]);
-        else CT_LegacyDownload();
-        return;
+        else if (ap_seed_row_downloadable(&s_ctSeedRows[0])) { plan[0] = 0; queued = 1; }
+        else CT_RequiredFiles(&s_ctSeedRows[0]);
+        if (!queued) return;
     }
-    if (AP_SeedContentInstallPreview(plan, &queued, &bytes, reason, sizeof reason) == AP_SEED_PLAN_OK)
+    if (s_ctSeedLegacy || AP_SeedContentPreviewRows(s_ctSeedRows, s_ctSeedCount, plan, &queued,
+                                                    &bytes, reason, sizeof reason) == AP_SEED_PLAN_OK)
     {
+        s_ctReviewLegacy = s_ctSeedLegacy;
+        s_ctReviewSeed[0] = 0;
+        ap_net_seed_name(s_ctReviewSeed, sizeof s_ctReviewSeed);
+        ap_seed_review_capture(&s_ctReview, ap_content_plan_epoch(), s_ctSeedRows, plan, queued);
         s_ctSub = CT_SUB_INSTALL;
         s_ctFocus = CT_FOCUS_SUB;
         s_ctSubSel = 0;
@@ -1168,16 +1296,19 @@ static void CT_Resolve(const struct AP_SeedContentRow *r)
     {
         if (ap_seed_row_state(r) == AP_SEED_STATE_READY) CT_SetMessage("Ready. Files verified.");
         else if (r->source == AP_SEED_SOURCE_NOT_ALLOWED) CT_RequiredFiles(r);
-        else CT_LegacyDownload();
+        else CT_InstallMissing();
         return;
     }
     /* The shared store first: a rescan finds an installed copy with the
        seed's exact files. Then the seed's download, then the instructions. */
+    const uint64_t epoch = ap_content_plan_epoch();
+    const int index = r->index;
     if (ap_seed_row_state(r) != AP_SEED_STATE_READY) CT_SeedRescan();
+    if (epoch != ap_content_plan_epoch() || s_ctSeedLegacy || !s_ctSeedCount ||
+        r >= s_ctSeedRows + s_ctSeedCount || r->index != index)
     {
-        int i;
-        for (i = 0; i < s_ctSeedCount; i++)
-            if (!strcmp(s_ctSeedRows[i].title, r->title) && !strcmp(s_ctSeedRows[i].revision, r->revision)) { r = &s_ctSeedRows[i]; break; }
+        CT_SetMessage("Room changed. Check tracks again.");
+        return;
     }
     if (ap_seed_row_state(r) == AP_SEED_STATE_READY) CT_SetMessage("Ready. The installed files match this seed.");
     else if (ap_seed_row_downloadable(r)) CT_InstallMissing();
@@ -1207,7 +1338,13 @@ static void CT_Poll(void)
         s_saphiRefreshFailed = !s_saphiRefreshBusy;
         ap_track_consent_refresh_assets(NativeAssets_GetAssetDir()); /* A4-74 */
     }
-    AP_SeedContentInstallTick(s_ctMessage, sizeof s_ctMessage);
+    const int installing = AP_SeedContentInstallBusy();
+    if (!AP_SeedContentInstallTick(s_ctMessage, sizeof s_ctMessage) && installing)
+    {
+        CT_BuildSeed(1);
+        CT_FocusIssue();
+        s_ctRetry = s_ctReview.epoch == ap_content_plan_epoch() && CT_SeedInstallAvailable();
+    }
     /* A finished refresh: the page controls show the catalogue state instead. */
     if (!s_saphiRefreshBusy && !strncmp(s_ctMessage, "Refreshing", 10)) s_ctMessage[0] = 0;
     if (!MM_CustomLibrary_Busy() && !strncmp(s_ctMessage, "Rescanning", 10))
@@ -1240,6 +1377,7 @@ static int MM_CustomTracks_ConsumesBack(int section)
 
 static void CT_GoTab(int tab)
 {
+    if (Config_FromHub()) return;
     if (tab == s_ctTab) return;
     DecalFont_ResetLineBox(TEXT_SLOT_LIBRARY);
     s_ctTab = tab;
@@ -1269,9 +1407,11 @@ static void CT_DrawTabs(uint32_t *ot)
 {
     static const int centre[CT_TAB_COUNT] = {140, 256, 372};
     int t;
-    MM_CustomText_Draw("L1", 42, CT_TAB_Y, 28, 1, WHITE, ot);
+    const int hub = Config_FromHub();
+    if (!hub) MM_CustomText_Draw("L1", 42, CT_TAB_Y, 28, 1, WHITE, ot);
     for (t = 0; t < CT_TAB_COUNT; t++)
     {
+        if (hub && t != CT_TAB_SEED) continue;
         DecalFont_DrawLineOT((char *)s_ctTabNames[t], centre[t], CT_TAB_Y, FONT_SMALL,
                              JUSTIFY_CENTER | (t == s_ctTab ? ORANGE : WHITE), ot);
         if (t == s_ctTab && s_ctFocus == CT_FOCUS_TABS)
@@ -1281,7 +1421,7 @@ static void CT_DrawTabs(uint32_t *ot)
             CTR_Box_DrawClearBox(&box, &sdata->menuRowHighlight_Normal, TRANS_50_DECAL, ot);
         }
     }
-    MM_CustomText_Draw("R1", 456, CT_TAB_Y, 28, 1, WHITE, ot);
+    if (!hub) MM_CustomText_Draw("R1", 456, CT_TAB_Y, 28, 1, WHITE, ot);
 }
 
 static void CT_DrawPanels(uint32_t *ot)
@@ -1320,6 +1460,7 @@ static void CT_LibraryVersions(int trackID, size_t *rows, int *count)
 }
 
 static int s_ctExporting;
+#include "MM_CustomCollections.c"
 
 static void CT_LibraryFrame(int tapped, uint32_t *ot)
 {
@@ -1330,7 +1471,31 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
     int nActions = 0, *sel = &s_ctListSel[CT_TAB_LIBRARY], i, first;
     char line[256], badges[64];
 
+    if (CT_InCollections()) { CT_CollectionFrame(tapped, ot); return; }
     CT_BuildLibrary();
+    int filtered = s_ctFilter != CT_FILTER_ALL || s_ctMode || s_saphiQuery[0];
+    if (!s_ctItemCount && filtered && s_ctFocus == CT_FOCUS_LIST && (tapped & (BTN_CROSS | BTN_CIRCLE)))
+    {
+        s_ctFilter = CT_FILTER_ALL;
+        CT_LibraryResetMode();
+        s_saphiQuery[0] = 0;
+        filtered = 0;
+        CT_BuildLibrary();
+        tapped = 0;
+    }
+    /* A player who has already moved must keep their selection, even if the
+       store scan finishes several frames after leaving the Import tab. */
+    if (s_ctImportFocusPin && !MM_CustomLibrary_Busy())
+    {
+        for (i = 0; i < s_ctItemCount; i++)
+            if (s_ctItems[i].kind == CT_ITEM_INSTALLED &&
+                !strcmp(s_contentLibrary.entries[s_ctItems[i].index].manifestSha256, s_ctImportFocusPin))
+            {
+                *sel = i;
+                break;
+            }
+        s_ctImportFocusPin = NULL;
+    }
     if (*sel >= s_ctItemCount) *sel = s_ctItemCount ? s_ctItemCount - 1 : 0;
     if (s_ctFocus == CT_FOCUS_LIST)
     {
@@ -1366,7 +1531,7 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
                 if (state == AP_SOLO_JOB_DONE)
                 {
                     AP_Solo_ExportReadyYamlResult(result, sizeof result);
-                    CT_Info("Export Ready YAML", result);
+                    CT_Info(s_ctExporting == 2 ? "Saved for Play Solo" : "Export tracks", result);
                 }
                 else
                     CT_Info("Could not export YAML", AP_Solo_JobErrorText());
@@ -1377,7 +1542,14 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
             }
             tapped = 0;
         }
-        *c = CT_Step(*c, 5, tapped);
+        *c = CT_Step(*c, 7, tapped);
+        if (*c == 5 && (tapped & (BTN_LEFT | BTN_RIGHT)))
+        {
+            s_ctMode = (s_ctMode + ((tapped & BTN_LEFT) ? CT_MODE_COUNT - 1 : 1)) % CT_MODE_COUNT;
+            *sel = 0;
+            OtherFX_Play(0, 1);
+            tapped = 0;
+        }
         if (*c == 0 && (tapped & (BTN_LEFT | BTN_RIGHT)))
         {
             s_ctFilter = (s_ctFilter + ((tapped & BTN_LEFT) ? CT_FILTER_COUNT - 1 : 1)) % CT_FILTER_COUNT;
@@ -1386,7 +1558,7 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         if (tapped & (BTN_CROSS | BTN_CIRCLE))
         {
             OtherFX_Play(1, 1);
-            if (*c == 0) { s_ctFilter = (s_ctFilter + 1) % CT_FILTER_COUNT; *sel = 0; }
+            if (*c == 0 || *c == 5) s_ctFocus = CT_FOCUS_LIST;
             else if (*c == 1)
             {
                 strcpy(s_contentSearchBackup, s_saphiQuery);
@@ -1409,6 +1581,7 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
                 s_contentStoreWanted = 1;
                 CT_SetMessage("Rescanning the installed track files...");
             }
+            else if (*c == 6) { CT_CollectionsOpen(NULL); return; }
             else if (CT_JobsBusy()) CT_SetMessage("Wait for the Custom Tracks job to finish, then export.");
             else if (AP_Solo_ExportReadyYamlStart())
             {
@@ -1464,6 +1637,18 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
             case CT_ACT_RELIC:
                 s_ctSub = CT_SUB_RELIC; s_ctFocus = CT_FOCUS_SUB; CT_RelicOpen();
                 break;
+            case CT_ACT_COLLECTIONS:
+                CT_CollectionsOpen(v.installed);
+                return;
+            case CT_ACT_MODES:
+            {
+                char text[CT_TEXT_MAX], modes[320];
+                CT_ModesText(&v, modes, sizeof modes);
+                snprintf(text, sizeof text, "%.640s by %.80s. v%.64s. %.224s",
+                         v.title, v.author[0] ? v.author : "Unknown", v.version, modes);
+                CT_Info("Race modes", text);
+                return;
+            }
             }
         }
     }
@@ -1499,13 +1684,14 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
     /* Draw. */
     if (s_ctFocus == CT_FOCUS_CONTROLS)
     {
-        static const char *const help[5] = {
-            "Left/Right or Confirm changes the filter. All lists installed tracks and the catalogue; "
-            "Installed only the track store; Browse the Project Saphi catalogue.",
-            "Search titles, authors and installed versions. Back on the keyboard keeps the old search.",
-            "Load the Project Saphi catalogue again. Installed tracks stay listed if it fails.",
-            "Check the installed track files again. Rooms, Play Solo and Arcade use the same copies.",
-            "Save a player YAML for all installed tracks that can be shared in a room."};
+        static const char *const help[7] = {
+            "Left/Right changes the filter.",
+            "Find a title, author or installed version.",
+            "Reload the Saphi catalogue.",
+            "Check installed files again.",
+            "Export all shareable tracks as YAML.",
+            "Left/Right changes the race mode.",
+            "Save a list for Play Solo or sharing."};
         const int c = s_ctControlSel[CT_TAB_LIBRARY];
         snprintf(line, sizeof line, "Filter: %s", s_ctFilterNames[s_ctFilter]);
         CT_Row(0, line, c == 0, WHITE, ot);
@@ -1513,10 +1699,13 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         CT_Row(1, line, c == 1, WHITE, ot);
         CT_Row(2, "Refresh catalogue", c == 2, WHITE, ot);
         CT_Row(3, "Rescan local files", c == 3, WHITE, ot);
-        CT_Row(4, "Export Ready YAML", c == 4, WHITE, ot);
+        CT_Row(4, "Export tracks", c == 4, WHITE, ot);
+        snprintf(line, sizeof line, "Mode: %s", s_ctModes[s_ctMode]);
+        CT_Row(5, line, c == 5, WHITE, ot);
+        CT_Row(6, "Collections", c == 6, WHITE, ot);
         CT_DrawPaged(help[c], CT_DETAIL_X, 70, CT_DETAIL_W, 4, WHITE, ot);
         {
-            const char *state = c == 4 && s_ctMessage[0] ? s_ctMessage :
+            const char *state = (c == 4 || c == 6) && s_ctMessage[0] ? s_ctMessage :
                 s_contentStoreMessage[0] ? s_contentStoreMessage :
                 s_ctMessage[0] ? s_ctMessage : s_saphiRefreshBusy ? "Catalogue: loading..." :
                 !s_saphiCatalogue ? "Catalogue: unavailable. Installed tracks still listed." :
@@ -1542,9 +1731,8 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         {
             const struct CustomSaphiRevision *r = CustomSaphi_Row(s_saphiCatalogue, versions[i]);
             int older;
-            snprintf(line, sizeof line, "v%.32s %s", r->version, (r->modeTags & 1) ? "Arcade" :
-                     (r->modeTags & 4) ? "Relic" : (r->modeTags & 2) ? "TT" : "Other");
-            CT_RowState(i - first, line, MM_CustomSourceInstalled(r, &older) ? "Installed" : r->disabledReason[0] ? "Off" : "",
+            snprintf(line, sizeof line, "v%.64s", r->version);
+            CT_RowState(i - first, line, MM_CustomSourceInstalled(r, &older) ? "Installed" : r->disabledReason[0] ? "Off" : "Available",
                         i == s_ctSubSel, WHITE, ot);
         }
         CT_ScrollBar(count, first, ot);
@@ -1557,14 +1745,18 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
                 CustomTrackLibrary_Admission(exact, 1) == CTR_ADMISSION_READY &&
                 ap_content_track_fill_available(exact->local.levSha256, exact->local.vrmSha256, exact->local.laps);
             CT_DrawPaged(r->title, CT_DETAIL_X, 70, CT_DETAIL_W, 2, ORANGE, ot);
-            snprintf(line, sizeof line, "v%s%s", r->version, r->current ? ", current" : "");
+            snprintf(line, sizeof line, "v%.64s %s", r->version, (r->modeTags & 1) ? "Arcade" :
+                     (r->modeTags & 4) ? "Relic" : (r->modeTags & 2) ? "TT" : "Other");
             MM_CustomText_Draw(line, CT_DETAIL_X, 98, CT_DETAIL_W, 1, WHITE, ot);
+            if (v.installed && v.installed->installed && strcmp(v.installed->version, r->version))
+                snprintf(line, sizeof line, "Add this copy. Keep v%.64s for older rooms.", v.installed->version);
+            else snprintf(line, sizeof line, "Download this version. Older rooms keep their version.");
             CT_DrawPaged(s_ctMessage[0] ? s_ctMessage : r->disabledReason[0] ? r->disabledReason :
                          exact ? (CT_NeedsRelicUpdate(r, exact) && CT_RevisionAllowed(r) ?
                          "Installed. Confirm updates its Relic data." : relicFill ?
                          "Installed. Relic Race uses verified crates and times for this edition." :
                          "Installed. Confirm checks the files again.") :
-                         "Confirm downloads this exact version. A room keeps the version it pins.",
+                         line,
                          CT_DETAIL_X, 112, CT_DETAIL_W, 5, WHITE, ot);
         }
     }
@@ -1584,19 +1776,20 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
         first = CT_First(*sel);
         for (i = first; i < first + CT_ROWS && i < s_ctItemCount; i++)
         {
-            struct CT_LibView row;
-            CT_View(&s_ctItems[i], &row);
-            CT_Row(i - first, row.title, i == *sel && s_ctFocus == CT_FOCUS_LIST, WHITE, ot);
+            CT_Row(i - first, CT_ItemTitle(&s_ctItems[i]), i == *sel && s_ctFocus == CT_FOCUS_LIST, WHITE, ot);
         }
         CT_ScrollBar(s_ctItemCount, first, ot);
+        if (!s_ctItemCount && filtered)
+            CT_Row(0, "Clear filters", s_ctFocus == CT_FOCUS_LIST, WHITE, ot);
         if (!s_ctItemCount)
             MM_CustomText_Draw(s_saphiQuery[0] ? "No search matches" :
+                               s_ctMode ? "No matches for this mode." :
                                s_ctFilter == CT_FILTER_INSTALLED ? "No installed tracks. Import or Browse to add some." :
                                s_saphiRefreshBusy ? "Loading Project Saphi..." :
                                s_ctNotAllowed ? CT_PermissionEmpty() :
                                s_ctFilter == CT_FILTER_BROWSE ? "Catalogue unavailable. Refresh it from the page controls." :
                                "No tracks yet. Refresh the catalogue or import a patch.",
-                               CT_LIST_X, 84, CT_LIST_W, 3, WHITE, ot);
+                               CT_LIST_X, 90, CT_LIST_W, 4, WHITE, ot);
         if (s_ctFocus == CT_FOCUS_TABS && !s_saphiDownloading && !s_ctLegacyDownload &&
             !strstr(s_saphiMessage, "publication failed"))
         {
@@ -1637,7 +1830,7 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
                     v.older && !v.exact && v.source ? "Update available" : "";
                 CT_ModesText(&v, line, sizeof line);
                 if (e && !e->installed && e->disabledReason[0])
-                    snprintf(line, sizeof line, "%s", e->disabledReason);
+                    snprintf(line, sizeof line, "%.*s", (int)sizeof line - 1, e->disabledReason);
                 const int bad = (v.source && v.source->disabledReason[0] && !e) || strstr(s_saphiMessage, "failed") ||
                                 (item->kind == CT_ITEM_PACKAGE && AP_CustomContentStatus()->state != CTR_CT_MANAGER_READY);
                 CT_DrawPaged(status[0] ? status : line, CT_DETAIL_X, 132, CT_DETAIL_W, 2, status[0] && bad ? RED : WHITE, ot);
@@ -1648,20 +1841,100 @@ static void CT_LibraryFrame(int tapped, uint32_t *ot)
 
     if (!s_contentSearchEditing)
     {
-        snprintf(line, sizeof line, "Filter: %s   Search: %.24s   %d/%d", s_ctFilterNames[s_ctFilter],
-                 s_saphiQuery[0] ? s_saphiQuery : "none", s_ctItemCount ? *sel + 1 : 0, s_ctItemCount);
-        if (s_saphiRefreshBusy) snprintf(line, sizeof line, "Loading Saphi catalogue...");
-        else if (s_saphiRefreshFailed) snprintf(line, sizeof line, "Saphi refresh failed. Retry Refresh.");
+        snprintf(line, sizeof line, "Filter: %s   %d/%d%s%.12s", s_ctFilterNames[s_ctFilter],
+                 s_ctItemCount ? *sel + 1 : 0, s_ctItemCount, s_saphiQuery[0] ? "   " : "", s_saphiQuery);
+        if (s_ctMode) snprintf(line, sizeof line, "%s  %s  %d/%d", s_ctFilterNames[s_ctFilter],
+                               s_ctModes[s_ctMode], s_ctItemCount ? *sel + 1 : 0, s_ctItemCount);
+        if (s_ctItemCount && s_saphiRefreshBusy) snprintf(line, sizeof line, "Loading Saphi catalogue...");
+        else if (s_ctItemCount && s_saphiRefreshFailed) snprintf(line, sizeof line, "Could not refresh catalogue.");
         CT_Footer(line, NULL, ot);
     }
     CT_Footer(NULL, s_ctExporting ? NativeMenu_Labels("^: Cancel") :
-                    s_ctFocus == CT_FOCUS_TABS ? NULL : s_ctFocus == CT_FOCUS_LIST ? NativeMenu_Labels("*: Actions  [: Controls  ^: Back") :
+                    s_ctFocus == CT_FOCUS_TABS ? NULL :
+                    s_ctFocus == CT_FOCUS_LIST && !s_ctItemCount ? NativeMenu_Labels(filtered ? "*: Clear   [: Filter   ^: Back" : "[: Filter   ^: Back") :
+                    s_ctFocus == CT_FOCUS_LIST ? NativeMenu_Labels("*: Actions  [: Filter  ^: Back") :
                     s_ctFocus == CT_FOCUS_CONTROLS ? NativeMenu_Labels("*: Select   [: Tracks   ^: Tabs") :
                     s_ctFocus == CT_FOCUS_ACTIONS ? NativeMenu_Labels("*: Select   ^: Tracks") :
                     s_ctSub == CT_SUB_RELIC ? NativeMenu_Labels("Left/Right: Move   ^: Cancel") : NativeMenu_Labels("*: Select   ^: Back"), ot);
 }
 
 /* ---- This Seed tab ------------------------------------------------------ */
+
+/* The room contents and permissions may change between reviewing and
+   confirming. Revalidate on the very frame of the press, including legacy
+   rooms. Never let a change turn a review into an install of another list. */
+static int CT_ReviewDownload(int tapped, uint32_t *ot)
+{
+    int plan[AP_SEED_ROWS_MAX], n = 0, cached = 0;
+    uint64_t bytes = 0;
+    char reason[200] = "", title[256], line[96], seed[256] = "", size[24];
+    ap_net_seed_name(seed, sizeof seed);
+    if (s_ctSeedLegacy && CT_SeedInstallAvailable()) { plan[0] = 0; n = 1; }
+    else if (!s_ctSeedLegacy)
+        AP_SeedContentPreviewRows(s_ctSeedRows, s_ctSeedCount, plan, &n, &bytes, reason, sizeof reason);
+    if ((tapped & (BTN_TRIANGLE | BTN_START)) || !n || CT_JobsBusy() ||
+        s_ctReviewLegacy != s_ctSeedLegacy || strcmp(seed, s_ctReviewSeed) ||
+        !ap_seed_review_matches(&s_ctReview, ap_content_plan_epoch(), s_ctSeedRows, plan, n))
+    {
+        CT_SetMessage((tapped & (BTN_TRIANGLE | BTN_START)) ? "Nothing was installed." :
+                      (reason[0] ? reason : "Track list changed. Review again."));
+        s_ctSub = CT_SUB_NONE;
+        s_ctFocus = CT_FOCUS_CONTROLS;
+        OtherFX_Play(2, 1);
+        return 0;
+    }
+    const int pageSize = CT_ROWS - 1;
+    const int pages = (n + pageSize - 1) / pageSize;
+    int page = s_ctSubSel / pageSize;
+    if (tapped & (BTN_CROSS | BTN_CIRCLE))
+    {
+        OtherFX_Play(1, 1);
+        if (page + 1 == pages)
+        {
+            s_ctSub = CT_SUB_NONE;
+            s_ctFocus = CT_FOCUS_CONTROLS;
+            if (s_ctSeedLegacy) CT_LegacyDownload();
+            else s_ctRetry = !AP_SeedContentInstallReviewed(&s_ctReview, s_ctMessage, sizeof s_ctMessage);
+            return 0;
+        }
+        s_ctSubSel = (page + 1) * pageSize;
+    }
+    else if ((tapped & BTN_LEFT) && page) s_ctSubSel = (page - 1) * pageSize;
+    else if ((tapped & BTN_RIGHT) && page + 1 < pages) s_ctSubSel = (page + 1) * pageSize;
+    else if ((tapped & BTN_UP) && s_ctSubSel > 0) s_ctSubSel--;
+    else if ((tapped & BTN_DOWN) && s_ctSubSel + 1 < n) s_ctSubSel++;
+    if (tapped) DecalFont_ResetLineBox(TEXT_SLOT_LIBRARY);
+    page = s_ctSubSel / pageSize;
+    int first = page * pageSize;
+    for (int i = first; i < first + pageSize && i < n; ++i)
+        CT_Row(i - first, s_ctSeedRows[plan[i]].title, i == s_ctSubSel, WHITE, ot);
+    for (int i = 0; i < n; ++i)
+        if (s_ctSeedRows[plan[i]].registry == AP_SEED_REGISTRY_CACHED) ++cached;
+    const struct AP_SeedContentRow *item = &s_ctSeedRows[plan[s_ctSubSel]];
+    const int other = s_ctSeedCount - CT_SeedReady() - n;
+    snprintf(line, sizeof line, "Page %d/%d", page + 1, pages);
+    ap_seed_format_bytes(bytes, size, sizeof size);
+    CT_RowState(6, line, bytes ? size : "Saphi", 0, ORANGE, ot);
+    CT_DrawPaged(item->title, CT_DETAIL_X, 70, CT_DETAIL_W, 2, ORANGE, ot);
+    if (item->relic_revision[0] && !item->relic_present && !item->main_present)
+        snprintf(title, sizeof title, "Main v%s Relic v%s", item->revision, item->relic_revision);
+    else snprintf(title, sizeof title, "%s v%s", item->main_present ? "Relic" : "Main",
+                  item->main_present ? item->relic_revision : item->revision);
+    CT_DrawPaged(title, CT_DETAIL_X, 96, CT_DETAIL_W, 3, WHITE, ot);
+    if (bytes)
+    {
+        ap_seed_format_bytes(ap_seed_missing_bytes(item), size, sizeof size);
+        MM_CustomText_Draw(size, CT_DETAIL_X, 134, CT_DETAIL_W, 1, WHITE, ot);
+    }
+    MM_CustomText_Draw(cached ? "Saphi cached" : "Project Saphi", CT_DETAIL_X, 148, CT_DETAIL_W, 1, WHITE, ot);
+    snprintf(line, sizeof line, "%d track%s", n, n == 1 ? "" : "s");
+    MM_CustomText_Draw(line, CT_DETAIL_X, 161, CT_DETAIL_W, 1, ORANGE, ot);
+    if (other) snprintf(line, sizeof line, "%d more need%s attention", other, other == 1 ? "s" : "");
+    else snprintf(line, sizeof line, "Leaving pauses the install queue.");
+    CT_Footer(line, NativeMenu_Labels(page + 1 == pages ? "*: Install required   ^: Cancel" :
+                                                             "*: Next page   ^: Cancel"), ot);
+    return 1;
+}
 
 static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
 {
@@ -1670,7 +1943,6 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
     int nActions = 0, *sel = &s_ctListSel[CT_TAB_SEED], i, first;
     char line[256], size[24], seed[96] = "";
 
-    CT_BuildSeed();
     if (*sel >= s_ctSeedCount) *sel = s_ctSeedCount ? s_ctSeedCount - 1 : 0;
     if (s_ctFocus == CT_FOCUS_LIST)
     {
@@ -1691,13 +1963,33 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
     if (s_ctFocus == CT_FOCUS_CONTROLS)
     {
         int *c = &s_ctControlSel[CT_TAB_SEED];
-        *c = CT_Step(*c, 3, tapped);
+        const int old = *c;
+        *c = CT_Step(*c, CT_SeedReady() + 1 < s_ctSeedCount ? 4 : 3, tapped);
+        if (*c != old && !AP_SeedContentInstallBusy()) CT_SetMessage("");
         if (tapped & (BTN_CROSS | BTN_CIRCLE))
         {
             OtherFX_Play(1, 1);
-            if (*c == 0) CT_InstallMissing();
+            if (*c == 0)
+            {
+                if (installAvailable) CT_InstallMissing();
+                else if (CT_JobsBusy()) CT_SetMessage("Wait for the install to finish.");
+                else if (CT_SeedReady() < s_ctSeedCount)
+                {
+                    if (!r || ap_seed_row_state(r) == AP_SEED_STATE_READY) CT_FocusIssue();
+                    CT_RequiredFiles(&s_ctSeedRows[*sel]);
+                }
+                else if (s_ctSeedCount) s_ctFocus = CT_FOCUS_LIST;
+                else CT_SeedIdentity();
+            }
             else if (*c == 1) CT_SeedRescan();
-            else CT_SeedIdentity();
+            else if (*c == 2) CT_SeedIdentity();
+            else
+            {
+                const int current = r && ap_seed_row_state(r) != AP_SEED_STATE_READY ? *sel : CT_NextIssue(-1);
+                const int next = CT_NextIssue(current);
+                if (next >= 0) *sel = next;
+                CT_SetMessage("");
+            }
         }
         else if (tapped & (BTN_TRIANGLE | BTN_START)) { s_ctFocus = CT_FOCUS_TABS; OtherFX_Play(2, 1); }
         else if ((tapped & BTN_SQUARE) && s_ctSeedCount) { s_ctFocus = CT_FOCUS_LIST; OtherFX_Play(0, 1); }
@@ -1716,7 +2008,7 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
             case CT_ACT_RESOLVE: CT_Resolve(r); break;
             case CT_ACT_SEED_VERIFY:
                 AP_CustomContentVerify();
-                CT_BuildSeed();
+                CT_BuildSeed(1);
                 if (r->index == -2) CT_SetMessage(AP_CustomContentStatus()->detail);
                 else snprintf(s_ctMessage, sizeof s_ctMessage, "Checked. %s: %s.", r->title, CT_SeedStateText(r));
                 break;
@@ -1746,60 +2038,62 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
     }
     else if (s_ctFocus == CT_FOCUS_SUB && s_ctSub == CT_SUB_INSTALL)
     {
-        if (tapped & (BTN_TRIANGLE | BTN_START)) { s_ctSub = CT_SUB_NONE; s_ctFocus = CT_FOCUS_CONTROLS; CT_SetMessage("Nothing was installed."); OtherFX_Play(2, 1); }
-        else if (tapped & (BTN_CROSS | BTN_CIRCLE))
-        {
-            s_ctSub = CT_SUB_NONE; s_ctFocus = CT_FOCUS_CONTROLS;
-            OtherFX_Play(1, 1);
-            AP_SeedContentInstallStart(s_ctMessage, sizeof s_ctMessage);
-        }
+        if (CT_ReviewDownload(tapped, ot)) return;
     }
 
-    /* Draw. */
-    if (s_ctFocus == CT_FOCUS_SUB && s_ctSub == CT_SUB_INSTALL)
+    /* A review opened by this very press is drawn with no input. */
+    if (s_ctFocus == CT_FOCUS_SUB && s_ctSub == CT_SUB_INSTALL && CT_ReviewDownload(0, ot)) return;
+    if (s_ctFocus == CT_FOCUS_CONTROLS)
     {
-        int plan[AP_SEED_ROWS_MAX], queued = 0, manual = 0, cached = 0;
-        uint64_t bytes = 0;
-        char reason[200];
-        if (AP_SeedContentInstallPreview(plan, &queued, &bytes, reason, sizeof reason) != AP_SEED_PLAN_OK)
-        {
-            /* Something changed while the overview was open: show why and close. */
-            CT_SetMessage(reason);
-            s_ctSub = CT_SUB_NONE; s_ctFocus = CT_FOCUS_CONTROLS;
-        }
-        else
-        {
-            for (i = 0; i < queued && i < CT_ROWS; i++)
-            {
-                const struct AP_SeedContentRow *q = &s_ctSeedRows[plan[i]];
-                ap_seed_format_bytes((uint64_t)q->lev_bytes + q->vrm_bytes, size, sizeof size);
-                snprintf(line, sizeof line, "%.48s v%.24s", q->title, q->revision);
-                CT_RowState(i, i == CT_ROWS - 1 && queued > CT_ROWS ? "and more" : line, size, 0, WHITE, ot);
-            }
-            for (i = 0; i < s_ctSeedCount; i++)
-                if (ap_seed_row_state(&s_ctSeedRows[i]) != AP_SEED_STATE_READY && !ap_seed_row_downloadable(&s_ctSeedRows[i])) manual++;
-            for (i = 0; i < queued; i++)
-                if (s_ctSeedRows[plan[i]].registry == AP_SEED_REGISTRY_CACHED) cached++;
-            ap_seed_format_bytes(bytes, size, sizeof size);
-            snprintf(line, sizeof line, "Install missing: %d track%s, %s from Project Saphi.%s%s",
-                     queued, queued == 1 ? "" : "s", size,
-                     manual ? " Tracks without a download need their files added by hand." : "",
-                     cached ? " Locations from the cached registry." : "");
-            CT_DrawPaged(line, CT_DETAIL_X, 70, CT_DETAIL_W, 7, WHITE, ot);
-        }
-    }
-    else if (s_ctFocus == CT_FOCUS_CONTROLS)
-    {
-        static const char *const help[3] = {
-            "Download every missing track this seed can get from Project Saphi. You see the list first.",
-            "Check the track files and the track registry again.",
-            "Which room or Play Solo seed this list is for."};
         const int c = s_ctControlSel[CT_TAB_SEED];
-        CT_Row(0, "Install missing", c == 0, WHITE, ot);
-        CT_Row(1, "Rescan", c == 1, WHITE, ot);
-        CT_Row(2, "Seed identity", c == 2, WHITE, ot);
-        CT_DrawPaged(help[c], CT_DETAIL_X, 70, CT_DETAIL_W, 3, WHITE, ot);
-        if (s_ctMessage[0]) CT_DrawPaged(s_ctMessage, CT_DETAIL_X, 110, CT_DETAIL_W, 5, ORANGE, ot);
+        const int issues = s_ctSeedCount - CT_SeedReady();
+        const int selected = *sel;
+        const int here = selected < s_ctSeedCount && ap_seed_row_state(&s_ctSeedRows[selected]) != AP_SEED_STATE_READY;
+        const int index = here ? selected : CT_NextIssue(-1);
+        const struct AP_SeedContentRow *issue = index >= 0 ? &s_ctSeedRows[index] : NULL;
+        const char *action = installAvailable ? (s_ctRetry ? (issues == 1 ? "Retry download" : "Resume download") : "Review download") :
+                             issue ? "Required files" : "Show tracks";
+        CT_Row(0, action, c == 0, WHITE, ot);
+        CT_Row(1, "Rescan files", c == 1, WHITE, ot);
+        CT_Row(2, "Room details", c == 2, WHITE, ot);
+        if (issues > 1) CT_Row(3, "Next issue", c == 3, WHITE, ot);
+        if (issue)
+        {
+            MM_CustomText_Draw(issue->title, CT_LIST_X, CT_ROW_Y0 + 4 * CT_ROW_H + 2, CT_LIST_W, 2, WHITE, ot);
+            const char *why = CT_SeedStateLong(issue);
+            if (ap_seed_row_state(issue) == AP_SEED_STATE_MISSING)
+            {
+                if (issue->main_present && !issue->relic_present) why = "Relic files needed";
+                else if (issue->relic_present && !issue->main_present) why = "Main files needed";
+                else if (issue->relic_revision[0]) why = "Main, Relic needed";
+            }
+            CT_Row(6, why, 0, ORANGE, ot);
+        }
+        if (s_ctMessage[0]) CT_DrawPaged(s_ctMessage, CT_DETAIL_X, 70, CT_DETAIL_W, 8, ORANGE, ot);
+        else if (issue && (c == 0 || c == 3))
+        {
+            CT_DrawPaged(issue->title, CT_DETAIL_X, 70, CT_DETAIL_W, 2, ORANGE, ot);
+            const int split = issue->relic_revision[0] != 0;
+            snprintf(line, sizeof line, "%s v%s", split ? "Main" : "Needs", issue->revision);
+            CT_DrawPaged(line, CT_DETAIL_X, 96, CT_DETAIL_W, 2, WHITE, ot);
+            if (split)
+            {
+                snprintf(line, sizeof line, "Relic v%s", issue->relic_revision);
+                CT_DrawPaged(line, CT_DETAIL_X, 120, CT_DETAIL_W, 2, WHITE, ot);
+            }
+            if (ap_seed_row_downloadable(issue))
+            {
+                uint64_t needed = ap_seed_missing_bytes(issue);
+                ap_seed_format_bytes(needed, size, sizeof size);
+                snprintf(line, sizeof line, "Saphi %s", needed ? size : "");
+            }
+            else snprintf(line, sizeof line, "%s", issue->source == AP_SEED_SOURCE_NOT_ALLOWED ? "Manual import" : "Check files");
+            CT_DrawPaged(line, CT_DETAIL_X, 146, CT_DETAIL_W, 2, WHITE, ot);
+        }
+        else CT_DrawPaged(c == 1 ? "Check local files and refresh download sources." :
+                          c == 2 ? "Show room, player and required tracks." :
+                          s_ctSeedCount ? "All tracks ready." : "No custom tracks listed.",
+                          CT_DETAIL_X, 70, CT_DETAIL_W, 8, WHITE, ot);
     }
     else if (s_ctFocus == CT_FOCUS_ACTIONS && r)
     {
@@ -1823,13 +2117,13 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
                                "This seed needs no custom tracks. Retail tracks are ready to play." :
                                seed[0] || AP_Solo_SessionActive() ?
                                "Seed data is not loaded yet. Wait for the room connection." :
-                               "No seed loaded. Connect to a room or start a Play Solo seed to see its tracks.",
+                               "No seed loaded. Load an Adventure save, then open Options > Custom Tracks in the hub.",
                                CT_LIST_X, 72, CT_LIST_W, 7, WHITE, ot);
             CT_DrawPaged("Only required custom tracks. Library and Import need no seed.", CT_DETAIL_X, 70, CT_DETAIL_W, 7, WHITE, ot);
         }
         if (r)
         {
-            char instruction[256], about[400];
+            char instruction[CT_INSTRUCTION_MAX], about[CT_INSTRUCTION_MAX + 128];
             const int ready = ap_seed_row_state(r) == AP_SEED_STATE_READY;
             CT_DrawPaged(r->title, CT_DETAIL_X, 70, CT_DETAIL_W, 2, ORANGE, ot);
             snprintf(line, sizeof line, "Needs v%.40s", r->revision);
@@ -1847,9 +2141,9 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
                                          r->author, CustomTrackCredit_PatchSource(r->locator.patch_name, r->locator.patch_sha256));
             UI_DrawTrackCredit(credit, CT_DETAIL_X + CT_DETAIL_W / 2, 108, CT_DETAIL_W, TEXT_MARQUEE);
             MM_CustomText_Draw(CT_SeedStateLong(r), CT_DETAIL_X, 120, CT_DETAIL_W, 1, ready ? ORANGE : RED, ot);
-            ap_seed_instruction(r, instruction, sizeof instruction);
-            if (r->index == -2 && s_ctLegacyDownload) snprintf(instruction, sizeof instruction, "%s", s_ctMessage);
-            ap_seed_format_bytes((uint64_t)r->lev_bytes + r->vrm_bytes, size, sizeof size);
+            ap_seed_instruction_for_menu(r, instruction, sizeof instruction, Config_FromHub());
+            if (r->index == -2 && s_ctLegacyDownload) snprintf(instruction, sizeof instruction, "%.255s", s_ctMessage);
+            ap_seed_format_bytes(ap_seed_missing_bytes(r), size, sizeof size);
             if (r->source == AP_SEED_SOURCE_BUNDLED || ready) snprintf(about, sizeof about, "%s", instruction);
             else snprintf(about, sizeof about, "%s%s%s. %s", r->lev_bytes ? size : "", r->lev_bytes ? ", " : "",
                           ap_seed_source_text(r), instruction);
@@ -1861,7 +2155,14 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
     ap_net_seed_name(seed, sizeof seed);
     if (!s_ctSeedCount && !ap_net_is_connected() && (seed[0] || AP_Solo_SessionActive()))
         snprintf(line, sizeof line, "Waiting for seed data");
-    else if (s_ctSeedCount || ap_net_is_connected())
+    else if (!s_ctSeedCount && ap_net_is_connected())
+    {
+        char full[256];
+        snprintf(full, sizeof full, "%s %s", AP_Solo_SessionActive() ? "Play Solo" : "Room",
+                 seed[0] ? seed : "connected");
+        CT_Fit(full, line, sizeof line, 456);
+    }
+    else if (s_ctSeedCount)
     {
         char full[256];
         snprintf(full, sizeof full, "Ready %d/%d   %s %s", CT_SeedReady(), s_ctSeedCount,
@@ -1870,17 +2171,27 @@ static void CT_SeedFrame(int tapped, int installAvailable, uint32_t *ot)
     }
     else snprintf(line, sizeof line, "No seed loaded");
     if (AP_SeedContentInstallBusy() || s_ctLegacyDownload) snprintf(line, sizeof line, "Installing...");
-    const int confirmingInstall = s_ctFocus == CT_FOCUS_SUB && s_ctSub == CT_SUB_INSTALL;
-    CT_Footer(confirmingInstall ? "Leaving pauses the install queue." : line,
+    CT_Footer(line,
                     s_ctFocus == CT_FOCUS_TABS ? NULL :
-                    s_ctFocus == CT_FOCUS_LIST ? NativeMenu_Labels(installAvailable ? "[: Install missing   ^: Controls"
+                    s_ctFocus == CT_FOCUS_LIST ? NativeMenu_Labels(installAvailable ? "[: Review download   ^: Controls"
                                                                                  : "*: Actions   ^: Page controls") :
                     s_ctFocus == CT_FOCUS_CONTROLS ? (s_ctSeedCount ? NativeMenu_Labels("*: Select   [: Tracks   ^: Tabs") : NativeMenu_Labels("*: Select   ^: Tabs")) :
                     s_ctFocus == CT_FOCUS_ACTIONS ? NativeMenu_Labels("*: Select   ^: Tracks") :
-                    confirmingInstall ? NativeMenu_Labels("*: Install   ^: Cancel") : NativeMenu_Labels("^: Back"), ot);
+                    NativeMenu_Labels("^: Back"), ot);
 }
 
 /* ---- Import tab --------------------------------------------------------- */
+
+static int CT_ImportInstalled(const char *pin)
+{
+    if (!pin[0]) return 0;
+    for (size_t i = 0; i < s_contentLibrary.count; i++)
+    {
+        const struct CustomTrackLibraryEntry *r = &s_contentLibrary.entries[i];
+        if (r->installed && !r->scanFailed && !strcmp(r->manifestSha256, pin)) return 1;
+    }
+    return 0;
+}
 
 static void CT_ImportFrame(int tapped, uint32_t *ot, struct GamepadBuffer *pad)
 {
@@ -1905,7 +2216,7 @@ static void CT_ImportFrame(int tapped, uint32_t *ot, struct GamepadBuffer *pad)
     }
     if (s_ctFocus == CT_FOCUS_SUB && s_ctSub == CT_SUB_IMPORT_DONE)
     {
-        static const char *const rows[3] = {"Show in Library", "Go to This Seed", "Import another"};
+        static const char *const rows[3] = {"View in Library", "Check This Seed", "Import more"};
         s_ctSubSel = CT_Step(s_ctSubSel, 3, tapped);
         if (tapped & (BTN_TRIANGLE | BTN_START)) { s_ctSub = CT_SUB_NONE; s_ctFocus = CT_FOCUS_TABS; OtherFX_Play(2, 1); return; }
         if (tapped & (BTN_CROSS | BTN_CIRCLE))
@@ -1915,7 +2226,21 @@ static void CT_ImportFrame(int tapped, uint32_t *ot, struct GamepadBuffer *pad)
             if (s_ctSubSel == 0)
             {
                 s_ctTab = CT_TAB_LIBRARY; s_ctFilter = CT_FILTER_INSTALLED; s_ctFocus = CT_FOCUS_LIST;
-                s_contentStoreWanted = 1;
+                CT_LibraryResetMode();
+                s_saphiQuery[0] = 0;
+                s_ctListSel[CT_TAB_LIBRARY] = 0;
+                /* The result already requested a refresh. The summary survives
+                   until the next import. Renames invalidate the scanned pin. */
+                if (!s_importFailed)
+                    for (unsigned i = 0; i < s_importSummary.count; i++)
+                    {
+                        const struct XdeltaImportItem *item = &s_importSummary.items[i];
+                        if (s_importSelected[i] && item->pin[0] && item->nameSource != XDELTA_NAME_EDITED)
+                        {
+                            s_ctImportFocusPin = item->pin;
+                            break;
+                        }
+                    }
             }
             else if (s_ctSubSel == 1)
             {
@@ -1926,16 +2251,16 @@ static void CT_ImportFrame(int tapped, uint32_t *ot, struct GamepadBuffer *pad)
             return;
         }
         for (int i = 0; i < 3; i++) CT_Row(i, rows[i], i == s_ctSubSel, WHITE, ot);
-        CT_DrawPaged("Import done", CT_DETAIL_X, 70, CT_DETAIL_W, 1, ORANGE, ot);
+        CT_DrawPaged(s_importFailed ? "Import failed" : "Import done", CT_DETAIL_X, 70, CT_DETAIL_W, 1, ORANGE, ot);
         CT_DrawPaged(s_importMessage, CT_DETAIL_X, 86, CT_DETAIL_W, 7, WHITE, ot);
         CT_Footer(NULL, NativeMenu_Labels("*: Select   ^: Tabs"), ot);
         return;
     }
     if (s_ctFocus == CT_FOCUS_LIST || s_ctFocus == CT_FOCUS_CONTROLS) CT_OpenImport();
     /* The tab strip shows what the tab does. */
-    MM_CustomText_Draw("Import an xdelta patch using your own game disc. Open to choose a patch file.", CT_LIST_X, 72, CT_LIST_W, 7, WHITE, ot);
+    MM_CustomText_Draw("Import tracks from an xdelta patch. Use your own disc. Open to choose a patch.", CT_LIST_X, 72, CT_LIST_W, 7, WHITE, ot);
     CT_DrawPaged(s_ctMessage[0] ? s_ctMessage :
-                 "Choose a file, scan assets/tracks/import, or drop a patch. Confirm after review.",
+                 "Drop a patch or use assets/tracks/import. Confirm after review.",
                  CT_DETAIL_X, 70, CT_DETAIL_W, 8, WHITE, ot);
 }
 
@@ -1952,19 +2277,38 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
     s_contentSearchPadPrev = rawPad;
     s_ctPageClock = tapped ? 0 : s_ctPageClock + 1;
 
+    const int hub = Config_FromHub();
+    const uint64_t epoch = hub ? ap_content_plan_epoch() : 0;
+    const int entering = s_ctEntering || (hub ? epoch != s_ctHubEpoch || s_ctTab != CT_TAB_SEED :
+                                         now - s_ctLastFrame > 2);
+    s_ctEntering = 0;
+    if (entering && s_ctSub == CT_COLLECTION_REVIEW) AP_CollectionCancel();
+    if (entering || tapped || s_ctTab != CT_TAB_LIBRARY) s_ctImportFocusPin = NULL;
+    s_ctHubEpoch = epoch;
     CT_Poll();
-    CT_BuildSeed();
-    /* This Seed opens on Install missing when there is a batch to offer.
-       For tracks that need manual attention, show the first affected row. */
-    if (now - s_ctLastFrame > 2 && !MM_CustomImport_Active() && !s_contentSearchEditing &&
+    /* A confirmation must recheck the selected room. Library and Import
+       presses should never hash split-package files in the background. */
+    CT_BuildSeed(entering || (s_ctTab == CT_TAB_SEED && s_ctSub == CT_SUB_INSTALL &&
+                              (tapped & (BTN_CROSS | BTN_CIRCLE))));
+    if (s_ctRetry && (s_ctReview.epoch != ap_content_plan_epoch() || s_ctSeedLegacy)) s_ctRetry = 0;
+    /* A single unresolved track always lands on its next available action. */
+    if (entering && !MM_CustomImport_Active() && !s_contentSearchEditing &&
         !s_ctExporting && !exportDetails)
     {
         const int needsTracks = CT_SeedReady() < s_ctSeedCount;
-        s_ctTab = needsTracks ? CT_TAB_SEED : CT_TAB_LIBRARY;
+        s_ctTab = hub || needsTracks ? CT_TAB_SEED : CT_TAB_LIBRARY;
+        if (hub)
+        {
+            s_ctListSel[CT_TAB_SEED] = 0;
+            s_ctControlSel[CT_TAB_SEED] = 0;
+            tapped = 0; /* never confirm a previous room's preview */
+        }
         s_ctFocus = CT_FOCUS_TABS;
         if (needsTracks)
         {
-            if (CT_SeedInstallAvailable())
+            const int single = CT_SeedReady() + 1 == s_ctSeedCount;
+            if (single) CT_FocusIssue();
+            if (single || CT_SeedInstallAvailable())
             {
                 s_ctFocus = CT_FOCUS_CONTROLS;
                 s_ctControlSel[CT_TAB_SEED] = 0;
@@ -1996,24 +2340,33 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
         }
         if (NativeText_Result())
         {
-            if (NativeText_Result() == 2) strcpy(s_saphiQuery, s_contentSearchBackup);
+            int cancelled = NativeText_Result() == 2;
             NativeText_End();
             s_contentSearchEditing = 0;
-            s_ctListSel[CT_TAB_LIBRARY] = 0;
+            if (s_ctSub == CT_COLLECTION_NAME)
+            {
+                if (cancelled) s_ctSub = CT_COLLECTION_LIST;
+                else CT_CollectionStartEdit(-1);
+            }
+            else
+            {
+                if (cancelled) strcpy(s_saphiQuery, s_contentSearchBackup);
+                s_ctListSel[CT_TAB_LIBRARY] = 0;
+            }
         }
         tapped = 0;
     }
 
     /* A patch dropped on the window opens Import with it, unless a job runs. */
     if (s_ctExporting) tapped &= BTN_TRIANGLE | BTN_START;
-    if (!s_ctExporting && !exportDetails && !s_contentSearchEditing && !CT_JobsBusy() &&
-        s_ctSub != CT_SUB_RELIC && MM_CustomImport_TakeDrop())
+    if (!hub && !s_ctExporting && !exportDetails && !s_contentSearchEditing && !CT_JobsBusy() &&
+        !CT_InCollections() && s_ctSub != CT_SUB_RELIC && MM_CustomImport_TakeDrop())
     {
         s_ctTab = CT_TAB_IMPORT; s_ctFocus = CT_FOCUS_LIST; s_ctSub = CT_SUB_NONE;
         tapped = 0;
     }
     /* Select stays a shortcut to Import (seed instructions name it). */
-    if ((tapped & BTN_SELECT) && !MM_CustomImport_Active() && s_ctSub != CT_SUB_RELIC && !s_contentSearchEditing)
+    if (!hub && !CT_InCollections() && (tapped & BTN_SELECT) && !MM_CustomImport_Active() && s_ctSub != CT_SUB_RELIC && !s_contentSearchEditing)
     {
         CT_OpenImport();
         OtherFX_Play(1, 1);
@@ -2061,7 +2414,8 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
         if (tapped & (BTN_TRIANGLE | BTN_START | BTN_CROSS | BTN_CIRCLE))
         {
             s_ctSub = CT_SUB_NONE;
-            s_ctFocus = s_ctInfoReturn == CT_FOCUS_ACTIONS && s_ctSeedCount ? CT_FOCUS_ACTIONS : CT_FOCUS_CONTROLS;
+            s_ctFocus = s_ctInfoReturn == CT_FOCUS_ACTIONS && (s_ctTab == CT_TAB_LIBRARY || s_ctSeedCount) ?
+                        CT_FOCUS_ACTIONS : CT_FOCUS_CONTROLS;
             OtherFX_Play(2, 1);
         }
         else
@@ -2096,7 +2450,7 @@ static void MM_ConfigProc_CustomTracks(struct RectMenu *menu, uint32_t *ot, stru
     }
     if (s_ctFocus == CT_FOCUS_TABS && s_ctTab != CT_TAB_IMPORT)
         CT_Footer(NULL, NativeMenu_Labels(CT_JobsBusy() ? "Working...   *: Open" :
-                                        s_ctTab == CT_TAB_SEED && installAvailable ? "*: Open [: Install missing ^: Back" :
+                                        s_ctTab == CT_TAB_SEED && installAvailable ? "*: Open [: Review download ^: Back" :
                                         "*: Open   ^: Options"), ot);
     CT_DrawPanels(ot);
 }

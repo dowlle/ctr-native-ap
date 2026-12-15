@@ -51,7 +51,7 @@ static struct {
 	int map_x, map_y, map_w, map_h;
 } ap_tracker;
 
-static void AP_TrackerRect(int x, int y, int w, int h, uint32_t color)
+static void AP_TrackerPaintRect(int x, int y, int w, int h, uint32_t color)
 {
 	int i, j;
 	if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; }
@@ -59,31 +59,26 @@ static void AP_TrackerRect(int x, int y, int w, int h, uint32_t color)
 	if (y + h > TRACKER_H) h = TRACKER_H - y;
 	for (j = y; j < y + h; j++) for (i = x; i < x + w; i++) ap_tracker.canvas[j * TRACKER_W + i] = color;
 }
-static void AP_TrackerLine(int x0, int y0, int x1, int y1, uint32_t color, int thick)
+static void AP_TrackerPaintLine(int x0, int y0, int x1, int y1, uint32_t color, int thick)
 {
 	int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
 	int err = dx + dy, e;
 	for (;;) {
-		AP_TrackerRect(x0 - thick / 2, y0 - thick / 2, thick, thick, color);
+		AP_TrackerPaintRect(x0 - thick / 2, y0 - thick / 2, thick, thick, color);
 		if (x0 == x1 && y0 == y1) break;
 		e = 2 * err; if (e >= dy) { err += dy; x0 += sx; } if (e <= dx) { err += dx; y0 += sy; }
 	}
 }
-static void AP_TrackerBorder(int x, int y, int w, int h, uint32_t color, int thick)
-{
-	AP_TrackerRect(x, y, w, thick, color); AP_TrackerRect(x, y + h - thick, w, thick, color);
-	AP_TrackerRect(x, y, thick, h, color); AP_TrackerRect(x + w - thick, y, thick, h, color);
-}
-static void AP_TrackerCircle(int x, int y, int radius, uint32_t color, int outline)
+static void AP_TrackerPaintCircle(int x, int y, int radius, uint32_t color, int outline)
 {
 	int i, j, d;
 	for (j = -radius; j <= radius; j++) for (i = -radius; i <= radius; i++) {
 		d = i * i + j * j;
 		if (d <= radius * radius && (!outline || d >= (radius - outline) * (radius - outline)))
-			AP_TrackerRect(x + i, y + j, 1, 1, color);
+			AP_TrackerPaintRect(x + i, y + j, 1, 1, color);
 	}
 }
-static void AP_TrackerBlit(const uint32_t *pixels, int sw, int sh, int x, int y, int w, int h, uint32_t tint)
+static void AP_TrackerPaintBlit(const uint32_t *pixels, int sw, int sh, int x, int y, int w, int h, uint32_t tint)
 {
 	int i, j; unsigned char mod[4]; memcpy(mod, &tint, 4);
 	if (!pixels || sw < 1 || sh < 1 || w < 1 || h < 1) return;
@@ -95,6 +90,83 @@ static void AP_TrackerBlit(const uint32_t *pixels, int sw, int sh, int x, int y,
 			src[1] * mod[1] / 255, src[2] * mod[2] / 255, src[3]);
 	}
 }
+
+/* Compare the final drawing commands instead of predicting which AP changes
+ * affect the UI. Glyphs and hub sprites stay immutable until tracker shutdown.
+ * The bounded list is also the replay buffer. Excess commands draw immediately
+ * after the prefix and force the next frame to repaint. */
+enum AP_TrackerOpKind { TRACKER_RECT, TRACKER_LINE, TRACKER_CIRCLE, TRACKER_BLIT };
+typedef struct {
+	enum AP_TrackerOpKind kind;
+	int x, y, w, h, a, b;
+	uint32_t color;
+	const uint32_t *pixels;
+} AP_TrackerOp;
+
+#define TRACKER_MAX_OPS 8192
+static struct {
+	AP_TrackerOp ops[TRACKER_MAX_OPS];
+	int previous, count, changed, overflow;
+} ap_tracker_draw;
+static uint32_t ap_tracker_revision;
+
+static void AP_TrackerPaint(const AP_TrackerOp *op)
+{
+	switch (op->kind) {
+	case TRACKER_RECT: AP_TrackerPaintRect(op->x, op->y, op->w, op->h, op->color); break;
+	case TRACKER_LINE: AP_TrackerPaintLine(op->x, op->y, op->w, op->h, op->color, op->a); break;
+	case TRACKER_CIRCLE: AP_TrackerPaintCircle(op->x, op->y, op->w, op->color, op->a); break;
+	case TRACKER_BLIT: AP_TrackerPaintBlit(op->pixels, op->a, op->b, op->x, op->y, op->w, op->h, op->color); break;
+	}
+}
+
+static void AP_TrackerRepaint(void)
+{
+	memset(ap_tracker.canvas, 0, TRACKER_W * TRACKER_H * 4);
+	for (int i = 0; i < ap_tracker_draw.count; ++i) AP_TrackerPaint(&ap_tracker_draw.ops[i]);
+	++ap_tracker_revision;
+}
+
+static void AP_TrackerQueue(AP_TrackerOp op)
+{
+	if (ap_tracker_draw.count == TRACKER_MAX_OPS) {
+		if (!ap_tracker_draw.overflow) AP_TrackerRepaint();
+		ap_tracker_draw.overflow = 1;
+		AP_TrackerPaint(&op);
+		return;
+	}
+	int i = ap_tracker_draw.count++;
+	AP_TrackerOp *prev = &ap_tracker_draw.ops[i];
+	if (!ap_tracker_draw.changed && i < ap_tracker_draw.previous &&
+	    prev->kind == op.kind && prev->x == op.x && prev->y == op.y &&
+	    prev->w == op.w && prev->h == op.h && prev->a == op.a && prev->b == op.b &&
+	    prev->color == op.color && prev->pixels == op.pixels) return;
+	ap_tracker_draw.changed = 1;
+	*prev = op;
+}
+
+static void AP_TrackerRect(int x, int y, int w, int h, uint32_t color)
+{
+	AP_TrackerQueue((AP_TrackerOp){TRACKER_RECT, x, y, w, h, 0, 0, color, NULL});
+}
+static void AP_TrackerLine(int x0, int y0, int x1, int y1, uint32_t color, int thick)
+{
+	AP_TrackerQueue((AP_TrackerOp){TRACKER_LINE, x0, y0, x1, y1, thick, 0, color, NULL});
+}
+static void AP_TrackerCircle(int x, int y, int radius, uint32_t color, int outline)
+{
+	AP_TrackerQueue((AP_TrackerOp){TRACKER_CIRCLE, x, y, radius, 0, outline, 0, color, NULL});
+}
+static void AP_TrackerBlit(const uint32_t *pixels, int sw, int sh, int x, int y, int w, int h, uint32_t tint)
+{
+	AP_TrackerQueue((AP_TrackerOp){TRACKER_BLIT, x, y, w, h, sw, sh, tint, pixels});
+}
+static void AP_TrackerBorder(int x, int y, int w, int h, uint32_t color, int thick)
+{
+	AP_TrackerRect(x, y, w, thick, color); AP_TrackerRect(x, y + h - thick, w, thick, color);
+	AP_TrackerRect(x, y, thick, h, color); AP_TrackerRect(x + w - thick, y, thick, h, color);
+}
+
 static AP_TrackerSprite *AP_TrackerGlyph(unsigned char ch, int index)
 {
 	if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
@@ -286,7 +358,6 @@ static int AP_TrackerTabShown(int tab) { return AP_TrackerTabShownPure(tab, AP_T
 /* Shared frame for every tab: panel, border, title between the tab arrows. */
 static void AP_TrackerFrame(const char *title)
 {
-	memset(ap_tracker.canvas, 0, TRACKER_W * TRACKER_H * 4);
 	AP_TrackerRect(16, 24, 1248, 744, AP_TrackerRGBA(0, 5, 10, 172));
 	AP_TrackerBorder(16, 24, 1248, 744, TRACKER_MINT, 3);
 	AP_TrackerLine(16, 96, 1264, 96, TRACKER_MINT, 2);
@@ -1495,6 +1566,15 @@ static void AP_TrackerDraw(void)
 	if (ap_tracker.shop_open) AP_TrackerDrawShop();
 }
 
+static void AP_TrackerRender(void)
+{
+	ap_tracker_draw.count = ap_tracker_draw.changed = ap_tracker_draw.overflow = 0;
+	AP_TrackerDraw();
+	if (!ap_tracker_draw.overflow && (ap_tracker_draw.changed || ap_tracker_draw.count != ap_tracker_draw.previous))
+		AP_TrackerRepaint();
+	ap_tracker_draw.previous = ap_tracker_draw.overflow ? -1 : ap_tracker_draw.count;
+}
+
 int AP_TrackerOpen(void) { return ap_tracker.open; }
 /* The hub pause menu's TRACKER row. The request is consumed by the next
  * AP_TrackerMenuFrame, which opens the tracker only in the same pause context
@@ -1634,16 +1714,17 @@ int AP_TrackerMenuFrame(void)
 		ap_tracker.checks_page%=AP_TrackerChecksPages(&ap_tracker.nodes[ap_tracker.focus]);
 		ap_tracker.checks_detail%=AP_TrackerChecksDetails(&ap_tracker.nodes[ap_tracker.focus]);
 	}
-	AP_TrackerDraw(); return 1;
+	AP_TrackerRender(); return 1;
 }
 void AP_TrackerPresent(void)
 {
 	if(ap_tracker.open && (!sdata->gGT || !(sdata->gGT->gameMode1&PAUSE_1) || !ctr_cfg_active())) AP_TrackerClose();
-	if(ap_tracker.open && ap_tracker.canvas) NativeRenderer_PresentOverlayRGBA((const unsigned char *)ap_tracker.canvas,TRACKER_W,TRACKER_H);
+	if(ap_tracker.open && ap_tracker.canvas) NativeRenderer_PresentOverlayRGBA((const unsigned char *)ap_tracker.canvas,TRACKER_W,TRACKER_H,ap_tracker_revision);
 }
 void AP_TrackerShutdown(void)
 {
 	int h,f,c; AP_TrackerClose();
+	ap_tracker_draw.previous = -1;
 	for(h=0;h<5;h++) free(ap_tracker.hubs[h].pixels);
 	for(f=0;f<2;f++) for(c=0;c<96;c++) free(ap_tracker.glyphs[f][c].pixels);
 	free(ap_tracker.canvas); memset(&ap_tracker,0,sizeof ap_tracker);

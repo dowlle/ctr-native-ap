@@ -10,6 +10,8 @@
 #include "ap_perf.h"
 #include "ap_hooks.h" // AP_LogLine (non-static log shim), same as ap_traps.c
 #include "ap_frame_watch_logic.h"
+#include "ap_frame_capture.h"
+#include <stdlib.h>
 
 #include <stdio.h> // snprintf
 
@@ -80,6 +82,57 @@ static long long s_fwLastItem = 0;
 static int       s_fwChecks = 0;
 static int       s_fwDumped = 0;
 
+static AP_CaptureRing s_capture;
+static AP_CaptureRow s_captureRow;
+
+static void AP_CaptureResponse(double elapsed)
+{
+	s_captureRow.responses++;
+	if (elapsed > s_captureRow.responseMax) s_captureRow.responseMax = elapsed;
+}
+
+void AP_PerfCaptureStart(void)
+{
+	if (s_capture.rows) return;
+	s_capture.rows = calloc(18000, sizeof *s_capture.rows);
+	if (s_capture.rows)
+	{
+		s_capture.capacity = 18000;
+		ap_net_set_response_timer(AP_CaptureResponse);
+	}
+	else fprintf(stderr, "[AP PERF] frame buffer unavailable\n");
+}
+
+void AP_PerfCpuIndex(unsigned index) { s_captureRow.cpu = (int)index; }
+void AP_PerfGpuIndex(unsigned index) { s_captureRow.gpu = (int)index; }
+void AP_PerfVBlank(int catchup, int rebase)
+{
+	if (!s_capture.rows) return;
+	s_captureRow.vblanks += !rebase;
+	s_captureRow.catchups += catchup;
+	s_captureRow.rebases += rebase;
+}
+void AP_PerfDrawStats(unsigned splits, unsigned uniforms)
+{
+	s_captureRow.splits += splits;
+	s_captureRow.uniforms += uniforms;
+}
+
+void AP_PerfCaptureSave(const char *path)
+{
+	if (!s_capture.rows) return;
+	if (s_capture.count)
+	{
+		FILE *out = fopen(path, "wb");
+		int ok = out && AP_CaptureWrite(out, &s_capture);
+		if (out && fclose(out)) ok = 0;
+		if (!ok) fprintf(stderr, "[AP PERF] failed to write %s\n", path);
+	}
+	ap_net_set_response_timer(NULL);
+	free(s_capture.rows);
+	memset(&s_capture, 0, sizeof s_capture);
+}
+
 // Emit one of this module's own lines without the LOG_IO section billing it to
 // the current frame.
 static void ap_perf_emit(const char *msg)
@@ -111,7 +164,7 @@ void AP_PerfFrameBegin(int levelID, int loadStage, unsigned timer)
 
 	// Clear the section breakdown up front so an unbalanced End left over from a
 	// prior frame cannot leak into this one.
-	for (i = 0; i < AP_PERF_SEC__COUNT; i++)
+	for (i = 0; i <= AP_PERF_SEC_LOG_IO; i++)
 	{
 		s_secAccumMs[i] = 0.0;
 		s_secOpen[i] = 0;
@@ -126,6 +179,8 @@ void AP_PerfFrameBegin(int levelID, int loadStage, unsigned timer)
 void AP_PerfSectionBegin(int sec)
 {
 	if (sec < 0 || sec >= AP_PERF_SEC__COUNT)
+		return;
+	if (sec > AP_PERF_SEC_LOG_IO && !s_capture.rows)
 		return;
 	if (sec == AP_PERF_SEC_LOG_IO && s_emittingOwnLine)
 		return; // our own line: the matching End is then ignored as unbalanced
@@ -255,7 +310,12 @@ void AP_FrameWatchNativeEnd(int nativeBucket)
 		return;
 	b = ap_fw_bucket_for_native(nativeBucket);
 	if (b >= 0)
-		AP_FwEnd(&s_fw, b, Platform_PerfNowMs());
+	{
+		const double now = Platform_PerfNowMs();
+		AP_FwEnd(&s_fw, b, now);
+		if (b == AP_FW_SWAP && s_capture.rows)
+			AP_CaptureSwap(&s_capture, &s_captureRow, now);
+	}
 }
 
 void AP_FrameWatchLogFlushBegin(void)
@@ -301,6 +361,7 @@ void AP_PerfAnnounce(void)
 void AP_FrameWatchBegin(void)
 {
 	int i;
+	if (s_capture.rows) AP_CaptureBegin(&s_captureRow);
 	// A frame that never reaches AP_OnFrame (the load-complete and reset states)
 	// must not report the previous slice's sections.
 	for (i = 0; i < AP_PERF_SEC__COUNT; i++)
@@ -319,6 +380,25 @@ void AP_FrameWatchEnd(void)
 {
 	const double now = Platform_PerfNowMs();
 	const double total = AP_FwFrameEnd(&s_fw, now);
+	if (s_capture.rows && sdata->gGT)
+	{
+		const struct GameTracker *gt = sdata->gGT;
+		s_captureRow.total = total;
+		s_captureRow.mode = (unsigned)gt->gameMode1;
+		s_captureRow.timer = (unsigned)gt->timer;
+#ifdef CTR_CUSTOM_PACKAGES
+		s_captureRow.level = MainRaceTrack_IdentityLevelID();
+#else
+		s_captureRow.level = (int)gt->levelID;
+#endif
+		s_captureRow.load = s_fwLoadStageBegin == LOAD_IDLE ? (int)sdata->Loading.stage : s_fwLoadStageBegin;
+		s_captureRow.connected = ap_net_is_connected();
+		s_captureRow.items = s_fwItems;
+		s_captureRow.checks = s_fwChecks;
+		memcpy(s_captureRow.bucket, s_fw.accum, sizeof s_fw.accum);
+		memcpy(s_captureRow.detail, s_secAccumMs, sizeof s_secAccumMs);
+		AP_CapturePush(&s_capture, &s_captureRow);
+	}
 
 	// StateZero (mainGameState 0) is the one-time boot initialisation: memory
 	// card, CD directory, first language file. Long by design and not a freeze.

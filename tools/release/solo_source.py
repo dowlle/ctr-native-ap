@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 
-SOLO_TOOL_NAMES = {"ctr_solo.py", "trim_core.py", "options-overlay.json"}
+SOLO_TOOL_NAMES = {"ctr_solo.py", "trim_core.py", "options-overlay.json", "pad_preview.py"}
 
 
 def archive_members(path: Path) -> dict[str, bytes]:
@@ -67,6 +67,10 @@ def solo_source_files(checkout: Path) -> tuple[Path, dict[str, Path]]:
         "options-overlay.json": solo / "options-overlay.json",
         "LICENSES/ctr-apworld-LICENSE.txt": world / "LICENSE",
     }
+    # Older tags predate the on-demand preview. Never mix their wrapper
+    # with a helper copied from a different checkout.
+    if b"preview-pads" in files["ctr_solo.py"].read_bytes():
+        files["pad_preview.py"] = solo / "pad_preview.py"
     if not (presets / "presets.json").is_file():
         raise FileNotFoundError(f"missing Solo preset index in {presets}")
     files.update((f"presets/{path.relative_to(presets).as_posix()}", path)

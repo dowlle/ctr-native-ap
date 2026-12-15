@@ -84,6 +84,12 @@ struct CustomTrackSeedDescriptor
 // Stage only after applying a verified standalone descriptor. Entry sites
 // select retail explicitly; a same-host request without selection is restart.
 int CustomTrack_StageStandaloneRace(const struct CustomTrackRaceContext *context);
+// Content-plan entry uses the exact pair validated during this entry scan.
+// On success the latch takes ownership. On failure the caller retains it.
+struct CustomContentOwnedPair;
+int CustomTrack_StageMeasuredRace(const struct CustomTrackSeedDescriptor *descriptor,
+                                  const struct CustomTrackRaceContext *context,
+                                  struct CustomContentOwnedPair *pair);
 // Content-plan cup legs (#133 PR 5): open the window in which the next leg's
 // package may be armed while the cup is running, stage that leg, close it.
 int CustomTrack_BeginCupLegSwitch(void);

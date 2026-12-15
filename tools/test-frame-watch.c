@@ -23,6 +23,10 @@
 #include <string.h>
 
 #include "ap_frame_watch_logic.h"
+#ifndef CTR_AP
+#define CTR_AP
+#endif
+#include "ap_frame_capture.h"
 
 static int g_checks;
 static int g_failures;
@@ -242,8 +246,56 @@ static void test_line_format(void)
 	expect(strlen(line) < 400, "line fits the emit buffer with room to spare");
 }
 
+static int columns(const char *line)
+{
+	int n = 1;
+	while (*line) if (*line++ == ',') n++;
+	return n;
+}
+
+static void test_ring(void)
+{
+	AP_CaptureRow rows[2], row;
+	AP_CaptureRing ring = {0};
+	char line[1024];
+	FILE *f = tmpfile();
+	int n;
+	expect(f != NULL, "capture scratch file");
+	if (!f) return;
+	AP_CaptureBegin(&row);
+	AP_CapturePush(&ring, &row);
+	expect(!ring.count, "disabled capture stores nothing");
+	ring.rows = rows;
+	ring.capacity = 2;
+	AP_CaptureSwap(&ring, &row, 1000.0);
+	expect(!row.interval && row.swaps == 1, "first swap has no predecessor");
+	AP_CapturePush(&ring, &row);
+	AP_CaptureBegin(&row);
+	row.cpu = 9;
+	row.gpu = 12;
+	row.load = AP_FW_LOAD_IDLE;
+	row.detail[AP_PERF_SEC_UNLOCK] = 4;
+	AP_CaptureSwap(&ring, &row, 1045.25);
+	expect(near(row.interval, 45.25), "sub-threshold hitch measured");
+	AP_CapturePush(&ring, &row);
+	AP_CaptureBegin(&row);
+	expect(!row.swaps && !row.interval && !row.detail[AP_PERF_SEC_UNLOCK], "no stale details");
+	AP_CapturePush(&ring, &row);
+	expect(ring.count == 2 && AP_CaptureWrite(f, &ring), "bounded ring writes");
+	rewind(f);
+	expect(fgets(line, sizeof line, f) && strstr(line, "unlock_ms"), "detail header");
+	n = columns(line);
+	expect(fgets(line, sizeof line, f) && columns(line) == n && !strncmp(line, "1,9,12,", 7)
+	       && strstr(line, ",45.250,") && strstr(line, ",4.000,"), "oldest retained row and both indices");
+	expect(fgets(line, sizeof line, f) && columns(line) == n && !strncmp(line, "2,-1,-1,", 8),
+	       "missing CPU and GPU samples explicit");
+	expect(!fgets(line, sizeof line, f), "overwritten row omitted");
+	fclose(f);
+}
+
 int main(void)
 {
+	test_ring();
 	test_exclusive_accounting();
 	test_unbalanced();
 	test_overflow();

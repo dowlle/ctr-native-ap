@@ -6,13 +6,8 @@
 // tools/test-custom-track-hash.c can pin it against the published NIST vectors
 // out of engine, with no disc, no display and no seed.
 //
-// Why the port carries its own implementation rather than calling OpenSSL:
-// OpenSSL is linked only on the CTR_AP target (CMakeLists.txt, the ap_net
-// archive), and the custom-track loader is independent of CTR_AP -- a clean
-// build with CTR_CUSTOM_TRACKS on must still be able to refuse a track whose
-// bytes are not the bytes it was promised. The digest is used for content
-// verification only, never for authentication, so a compact reference-shaped
-// implementation is the right amount of code.
+// The custom-track loader also runs without OpenSSL. Package builds can use
+// the library for large buffers, with the portable digest as fallback.
 //
 // Shared by custom-track verification and AP retail-asset imports.
 
@@ -179,6 +174,25 @@ static void NativeSha256_Final(struct NativeSha256Ctx *ctx, unsigned char digest
 		digest[i * 4 + 2] = (unsigned char)((ctx->state[i] >> 8) & 0xff);
 		digest[i * 4 + 3] = (unsigned char)(ctx->state[i] & 0xff);
 	}
+}
+
+#ifdef CTR_PACKAGE_OPENSSL_SHA256
+#ifdef __cplusplus
+extern "C"
+#endif
+int CustomPackage_TrySha256(const void *data, size_t size, unsigned char digest[NATIVE_SHA256_DIGEST_BYTES]);
+#endif
+
+// Only for buffers already in memory. Streaming callers keep their bounded reads.
+static inline void NativeSha256_Buffer(const void *data, size_t size, unsigned char digest[NATIVE_SHA256_DIGEST_BYTES])
+{
+#ifdef CTR_PACKAGE_OPENSSL_SHA256
+	if (size >= 65536 && CustomPackage_TrySha256(data, size, digest)) return;
+#endif
+	struct NativeSha256Ctx context;
+	NativeSha256_Init(&context);
+	NativeSha256_Update(&context, data, size);
+	NativeSha256_Final(&context, digest);
 }
 
 // Render a digest as 64 lowercase hex digits plus a NUL.

@@ -11,7 +11,10 @@ set(CTR_NATIVE_VERSION "0.1.0-beta.6.1")
 # Build clean:  cmake -S . -B build
 # Build mod:    cmake -S . -B build-ap -DCTR_AP=ON   (outputs ctr_native_ap.exe)
 option(CTR_AP "Build with Archipelago integration" OFF)
+option(CTR_AP_RELIC_CALIBRATION "Record local Relic reports for private playtests" OFF)
+option(CTR_AP_FRAME_CAPTURE "Capture recent AP frame timings on exit without Steam launch arguments" OFF)
 option(CTR_AP_CHARACTER_LOOKS "Enable the experimental character look hooks" OFF)
+option(CTR_AP_LAP_UPLOAD "Enable the experimental AI lap upload action" OFF)
 # CI release packaging (tools/ci/build-clients.sh) sets this ON so the window
 # title is the plain version. Local builds leave it OFF and keep the dev
 # marker "| Internal" in the title. Title only; no other behaviour changes.
@@ -151,6 +154,12 @@ add_subdirectory(externals/SDL)
 
 # CTR Native
 add_executable(ctr_native main.c)
+if(CTR_AP AND CTR_CUSTOM_TRACKS AND CTR_AP_RELIC_CALIBRATION)
+    target_compile_definitions(ctr_native PRIVATE CTR_AP_RELIC_CALIBRATION)
+endif()
+if(CTR_AP AND CTR_AP_FRAME_CAPTURE)
+    target_compile_definitions(ctr_native PRIVATE CTR_AP_FRAME_CAPTURE)
+endif()
 target_include_directories(ctr_native PRIVATE ${CMAKE_SOURCE_DIR}/include)
 if(CTR_RELEASE_BUILD)
     target_compile_definitions(ctr_native PRIVATE CTR_RELEASE_BUILD)
@@ -326,6 +335,10 @@ if(CTR_AP)
     # SDL3's process API, so the library sees SDL's headers.
     target_sources(ap_net PRIVATE ap/ap_solo.cpp ap/ap_save_room.cpp)
     target_link_libraries(ap_net PRIVATE SDL3::SDL3)
+    if(CTR_AP_LAP_UPLOAD)
+        target_sources(ap_net PRIVATE ap/ap_lap_upload.cpp ap/ap_lap_upload_http.cpp ap/ap_contribute.cpp)
+        target_compile_definitions(ctr_native PRIVATE CTR_AP_LAP_UPLOAD)
+    endif()
     if(CTR_CUSTOM_TRACKS)
         target_sources(ap_net PRIVATE ap/ap_custom_track_download.cpp ap/ap_track_registry.cpp ap/ap_track_consent.cpp)
         target_compile_definitions(ap_net PRIVATE CTR_CUSTOM_TRACKS)
@@ -395,13 +408,21 @@ if(CTR_AP)
     if(WIN32)
         target_link_libraries(ctr_native ws2_32 crypt32)
         # WinHTTP: the custom-track downloader and the signed updater (#301).
-        if(CTR_CUSTOM_TRACKS OR NOT CTR_AP_AUTHORING)
+        if(CTR_CUSTOM_TRACKS OR CTR_AP_LAP_UPLOAD OR NOT CTR_AP_AUTHORING)
             target_link_libraries(ctr_native winhttp)
         endif()
     else()
         target_link_libraries(ctr_native Threads::Threads)
     endif()
     target_link_options(ctr_native PRIVATE -static-libstdc++)
+endif()
+# Package builds already use OpenSSL for downloads. Keep the accelerator
+# inside the package library so the unity translation unit stays independent
+# of OpenSSL headers and bare custom-track builds retain the portable digest.
+if(TARGET custom_package)
+    target_compile_definitions(custom_package PRIVATE CTR_PACKAGE_OPENSSL_SHA256)
+    target_compile_definitions(ctr_native PRIVATE CTR_PACKAGE_OPENSSL_SHA256)
+    target_link_libraries(custom_package PRIVATE OpenSSL::Crypto)
 endif()
 # OpenSSL 4's static random provider calls BCryptGenRandom. Keep the system
 # import library after Crypto for both AP and standalone authoring builds.

@@ -67,7 +67,7 @@ void RR_EndEvent_UnlockAward(void)
 {
 #ifdef CTR_AP
 #ifdef CTR_CUSTOM_TRACKS
-	if (AP_TrackFillFailed(sdata->gGT))
+	if (AP_TrackFillFailed(sdata->gGT) || AP_RelicRuntimeFailed())
 		return;
 #endif
 	// #49: the Relic Race perfect check reads the same crate counters as the
@@ -90,8 +90,15 @@ void RR_EndEvent_UnlockAward(void)
 	if (driver->numTimeCrates == gGT->timeCratesInLEV)
 	{
 		raceTime -= RR_RACE_TIME_TEN_SECONDS;
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+		if (AP_RelicRuntimeActive() && raceTime < 0)
+			raceTime = 0;
+#endif
 	}
 
+#ifdef CTR_AP_RELIC_CALIBRATION
+	AP_CalibrationEnd(1, raceTime);
+#endif
 #if defined(CTR_AP) && defined(CTR_CUSTOM_PACKAGES)
 	if (AP_TrackFillOfflineTarget(0) > 0)
 	{
@@ -272,7 +279,8 @@ void RR_EndEvent_DrawMenu(void)
 	}
 #endif
 
-	sdata->ptrTimebox1->scale = (SVec3){{RR_TIMEBOX_SCALE, RR_TIMEBOX_SCALE, RR_TIMEBOX_SCALE}};
+	if (sdata->ptrTimebox1)
+		sdata->ptrTimebox1->scale = (SVec3){{RR_TIMEBOX_SCALE, RR_TIMEBOX_SCALE, RR_TIMEBOX_SCALE}};
 
 	if (sdata->framesSinceRaceEnded < RR_RESULT_MAX_FRAMES)
 	{
@@ -405,8 +413,11 @@ void RR_EndEvent_DrawMenu(void)
 			UI_Lerp2D_Linear(pos.v, 200, 0x79, 200, 0x79, elapsedFrames, RR_LERP_FRAMES);
 		}
 
-		sdata->ptrTimebox1->matrix.t[0] = UI_ConvertX_2(pos.x, RR_SCREEN_DEPTH);
-		sdata->ptrTimebox1->matrix.t[1] = UI_ConvertY_2(pos.y, RR_SCREEN_DEPTH);
+		if (sdata->ptrTimebox1)
+		{
+			sdata->ptrTimebox1->matrix.t[0] = UI_ConvertX_2(pos.x, RR_SCREEN_DEPTH);
+			sdata->ptrTimebox1->matrix.t[1] = UI_ConvertY_2(pos.y, RR_SCREEN_DEPTH);
+		}
 
 		DecalFont_DrawLine((char *)&s_timeCrateXString223, pos.x + 0x14, pos.y - 10, 2, 0);
 		sprintf(crateCountText, s_crateCountFormat223, driver->numTimeCrates, CTR_PRINTF_PSX_LONG(gGT->timeCratesInLEV));
@@ -491,6 +502,10 @@ void RR_EndEvent_DrawMenu(void)
 					{
 						// subtract a second
 						driver->timeElapsedInRace -= RR_RACE_TIME_ONE_SECOND;
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+						if (AP_RelicRuntimeActive() && driver->timeElapsedInRace < 0)
+							driver->timeElapsedInRace = 0;
+#endif
 						// NOTE(aalhendi): ASM-verified NTSC-U 926 0x800a08e0-0x800a08f4 for relic countdown tick SFX.
 						OtherFX_Play(RR_COUNTDOWN_TICK_SFX, 1);
 					}
@@ -671,7 +686,7 @@ void RR_EndEvent_DrawHighScore(s16 startX, int startY, s16 scoreMode)
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
 	// A content-plan custom track keeps no scores, and the table below would
 	// be its engine host's saved best times.
-	if (CustomTrack_KeepsNoScores(gGT->levelID)
+	if (CustomTrack_KeepsNoScores(gGT->levelID) || AP_RelicRuntimeActive()
 #ifdef CTR_CUSTOM_PACKAGES
 	    || AP_TrackFillOfflineTarget(0) > 0
 #endif

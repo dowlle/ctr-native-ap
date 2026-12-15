@@ -72,7 +72,8 @@ assert "outBits[count++]" not in glow and glow.count("AP_GlowPush(") >= 8
 assert "sanity" not in glow
 # The glow and the display still pass no codes.
 assert "AP_ContentPadGlowBits(destLevelID, outBits, NULL, cap, 0)" in pads
-assert "AP_ContentPadGlowBits(destLevelID, outBits, NULL, cap, 1)" in pads
+assert "AP_VisiblePadGlow(destLevelID, outBits, NULL, cap)" in pads
+assert "AP_ContentPadGlowBits(physical, list->bits, list->codes, cap, 1)" in pads
 
 # Seed key: reset every parse, read only after an admitted plan.
 assert "ctr_cfg.pad_approach_hints = 0;" in seed

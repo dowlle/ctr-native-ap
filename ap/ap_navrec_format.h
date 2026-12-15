@@ -602,6 +602,39 @@ static int AP_NavRecFormat_LapBoundaryBanks(int lastLapIndex, int lapIndex, int 
 	return banks;
 }
 
+// Increase sampling around real bends, elevation changes and jump boundaries.
+// A bounded weighting prevents noisy yaw at low speed from consuming the lap.
+static double AP_NavRecAdaptiveLength(const struct AP_NavRecSample *s, unsigned int i)
+{
+    const struct AP_NavRecSample *a = &s[i-1], *b = &s[i];
+    double distance = AP_NavRecFormat_SampleDist(a, b);
+    if (distance == 0) return 0;
+    int turn = ((b->rotY - a->rotY + 2048) & 4095) - 2048;
+    double extra = fabs((double)turn) / 96.0 + fabs((double)b->y - a->y) / distance;
+    if ((a->flags ^ b->flags) & 0x400) extra += 1.0;
+    if (i > 1) {
+        double prev = AP_NavRecFormat_SampleDist(a-1, a);
+        if (prev > 0) {
+            double dot = ((double)a->x - (a-1)->x) * ((double)b->x - a->x)
+                       + ((double)a->z - (a-1)->z) * ((double)b->z - a->z);
+            double bend = 1.0 - dot / (prev * distance);
+            if (bend > 0.0001) extra += 4.0 * sqrt(bend);
+        }
+    }
+    return distance * (1.0 + (extra > 2.0 ? 2.0 : extra));
+}
+
+static unsigned int AP_NavRecAdaptiveTarget(const struct AP_NavRecSample *s, unsigned int n)
+{
+    double weighted = 0.0;
+    for (unsigned int i = 1; i < n; ++i)
+        weighted += AP_NavRecAdaptiveLength(s, i);
+    double target = ceil(weighted / (256.0 * 400.0));
+    if (target > AP_NAVREC_MAX_NODES) target = AP_NAVREC_MAX_NODES;
+    if (target < AP_NAVREC_TARGET_NODES) target = AP_NAVREC_TARGET_NODES;
+    return (unsigned int)target;
+}
+
 // Arc-length decimate one lap of raw samples into `targetNodes` evenly spaced
 // nodes, and record for each node the frame at which the driver reached it.
 //
@@ -611,7 +644,7 @@ static int AP_NavRecFormat_LapBoundaryBanks(int lastLapIndex, int lapIndex, int 
 // which is what makes the timestamps free here.
 //
 // Returns the node count written, or 0 when the lap is unusable.
-static unsigned int AP_NavRecFormat_Decimate(const struct AP_NavRecSample *samples, unsigned int sampleCount, unsigned int targetNodes,
+static unsigned int AP_NavRecFormat_SampleLane(int adaptive, const struct AP_NavRecSample *samples, unsigned int sampleCount, unsigned int targetNodes,
                                              struct AP_NavRecNode *outNodes, unsigned int *outStamps)
 {
 	double       total = 0.0;
@@ -629,7 +662,7 @@ static unsigned int AP_NavRecFormat_Decimate(const struct AP_NavRecSample *sampl
 		return 0;
 
 	for (i = 1; i < sampleCount; i++)
-		total += AP_NavRecFormat_SampleDist(&samples[i - 1u], &samples[i]);
+		total += adaptive ? AP_NavRecAdaptiveLength(samples, i) : AP_NavRecFormat_SampleDist(&samples[i - 1u], &samples[i]);
 
 	if (total < 1.0)
 		return 0;
@@ -638,7 +671,7 @@ static unsigned int AP_NavRecFormat_Decimate(const struct AP_NavRecSample *sampl
 
 	for (i = 1; (i < sampleCount) && (written < targetNodes); i++)
 	{
-		double segLen = AP_NavRecFormat_SampleDist(&samples[i - 1u], &samples[i]);
+		double segLen = adaptive ? AP_NavRecAdaptiveLength(samples, i) : AP_NavRecFormat_SampleDist(&samples[i - 1u], &samples[i]);
 		if (segLen <= 0.0)
 			continue;
 
@@ -709,6 +742,12 @@ static unsigned int AP_NavRecFormat_Decimate(const struct AP_NavRecSample *sampl
 }
 
 // ---------------------------------------------------------------------------
+static unsigned int AP_NavRecFormat_Decimate(const struct AP_NavRecSample *s, unsigned int count, unsigned int target,
+                                             struct AP_NavRecNode *nodes, unsigned int *stamps)
+{
+    return AP_NavRecFormat_SampleLane(0, s, count, target, nodes, stamps);
+}
+
 // Shortcut classification
 // ---------------------------------------------------------------------------
 

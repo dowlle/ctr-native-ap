@@ -1,5 +1,6 @@
 #ifndef AP_WIN_LOGIC_H
 #define AP_WIN_LOGIC_H
+#include "ap_relic_ranks.h"
 
 // Race-loss DeathLink stakes (native #449, 0.2.4): the freestanding half.
 //
@@ -359,10 +360,11 @@ static inline int AP_WinLogicCap(const AP_WinLogic *wl, const AP_WinLogicEnv *en
 static inline unsigned AP_WinLogicStatUpgrades(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
                                                int racer, int stats_mode)
 {
-	long base = stats_mode == 1 ? AP_WL_PROGRESSIVE_BOOST_ID : AP_WL_BOOST_ITEM[racer];
+	// Low two bits hold ownership, remaining bits hold profile minus one.
+	long base = (stats_mode & 3) == 1 ? AP_WL_PROGRESSIVE_BOOST_ID : AP_WL_BOOST_ITEM[racer];
 	unsigned owned = 0;
 	for (int axis = 0; axis < 3; ++axis)
-		if (AP_WinLogicCount(wl, env, base + 1 + axis) >= 1) owned |= 1u << axis;
+		if (AP_WinLogicCount(wl, env, base + 1 + axis) >= AP_StatMinimum(1 + (stats_mode >> 2), axis)) owned |= 1u << axis;
 	return owned;
 }
 
@@ -374,7 +376,7 @@ static inline int AP_WinLogicStatCap(const AP_WinLogic *wl, const AP_WinLogicEnv
 	int c, first = racer >= 0 ? racer : 0, last = racer >= 0 ? racer + 1 : 16;
 	if (stats_mode == 0)
 		return AP_WinLogicCap(wl, env, boost, racer);
-	if (first < 0 || last > 16 || stats_mode < 1 || stats_mode > 2)
+	if (first < 0 || last > 16 || stats_mode < 1 || stats_mode > 18 || !(stats_mode & 3) || (stats_mode & 3) == 3)
 		return 0;
 	for (c = first; c < last; c++)
 	{
@@ -898,6 +900,8 @@ struct GameTracker;
 // the connected seed and slot (AP_WinStakesConnect).
 void AP_WinLogicTallyReset(void);
 void AP_WinLogicTallyItem(long long itemId, long long location, unsigned flags);
+// Every receipt, including non-gate items, and the per-connect tally reset.
+unsigned AP_LocationTallyRevision(void);
 // Current exported reachability, including the region and location rule.
 int AP_LocationInLogic(long long code);
 // The same question as three answers (AP_PAD_LOGIC_*, ap_pad_logic_look.h): in

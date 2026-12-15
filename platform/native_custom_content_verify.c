@@ -61,7 +61,13 @@ static void seterr(char*d,size_t n,const char*s){if(d&&n)snprintf(d,n,"%s",s);}
 static uint32_t rd32(const unsigned char*p){return(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 static int rd16s(const unsigned char*p){unsigned v=p[0]|((unsigned)p[1]<<8);return(v&0x8000)?(int)v-0x10000:(int)v;}
 static int fits(size_t at,size_t n,size_t limit){return at<=limit&&n<=limit-at;}
-static void digest(const unsigned char*p,size_t n,char out[NATIVE_SHA256_HEX_BYTES]){struct NativeSha256Ctx c;unsigned char d[NATIVE_SHA256_DIGEST_BYTES];(void)NativeSha256_HexEquals;NativeSha256_Init(&c);NativeSha256_Update(&c,p,n);NativeSha256_Final(&c,d);NativeSha256_ToHex(d,out);}
+static void digest(const unsigned char *p, size_t n, char out[NATIVE_SHA256_HEX_BYTES])
+{
+	unsigned char d[NATIVE_SHA256_DIGEST_BYTES];
+	(void)NativeSha256_HexEquals;
+	NativeSha256_Buffer(p, n, d);
+	NativeSha256_ToHex(d, out);
+}
 
 static int read_file(const char*path,size_t max,unsigned char**out,size_t*n,char*e,size_t en)
 {

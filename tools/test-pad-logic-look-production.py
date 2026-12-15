@@ -30,15 +30,18 @@ glow = body(pads, "static int AP_PadLogicLook(")
 # player can act on now), through the three-way classifier.
 assert "AP_PAD_LOOK_OPEN" in glow and "AP_PAD_LOOK_STAGE2_OPEN" in glow
 assert "ap_content_plan_active()" in glow
-assert "AP_ContentPadGlowBits(physLevelID, bits, codes, AP_PAD_DISPLAY_BITS_MAX, 1)" in glow
+assert "AP_VisiblePadGlow(physLevelID, bits, codes, AP_PAD_DISPLAY_BITS_MAX)" in glow
 assert "AP_LocationLogicState((long long)codes[i])" in glow
-assert "AP_PadLookByLogic(look, n + sharedCount, in, unknown)" in glow
+assert "AP_PadLookByLogic(look, n + sharedCount, 0, 0)" in glow
 # Asked fresh, never cached: a server update or boss-win reply moves no local
 # counter, so a cached answer could stay green.
 assert "static" not in glow.split("{", 1)[1] and "AP_StateGen" not in glow
 # The rebuild watches the state generation plus those two inputs.
 redraw = body((root / "ap/ap_hooks_goal.c").read_text(encoding="utf-8"), "unsigned AP_PadRedrawGen(void)")
 assert "ap_state_gen" in redraw and "ap_net_locations_revision()" in redraw and "ap_net_boss_won_bits()" in redraw
+assert "AP_LocationTallyRevision()" in redraw and "ap_content_plan_epoch()" in redraw
+assert "++g_location_tally_revision;" in body(logic, "void AP_WinLogicTallyReset(")
+assert "++g_location_tally_revision;" in body(logic, "void AP_WinLogicTallyItem(")
 assert "unsigned rbGen = AP_PadRedrawGen();" in warp and "unsigned rbGen = AP_StateGen();" not in warp
 net = (root / "ap/ap_net.cpp").read_text(encoding="utf-8")
 assert "g_locs_revision++;" in body(net, "static void ap_locs_invalidate(void)")
@@ -94,15 +97,16 @@ static int AP_ContentPadSharedChecks(const ctr_content_pad *p, unsigned modes, a
     if (modes != (1u << AP_CONTENT_MODE_CTR) || checked[104]) return 0;
     out[0].code = 104; return 1;
 }
-static int AP_ContentPadGlowBits(int physical, int *bits, int64_t *codes, int cap, int open) {
-    (void)physical; (void)bits; (void)cap; assert(open == 1);
+static int AP_VisiblePadGlow(int physical, int *bits, int64_t *codes, int cap) {
+    (void)physical; (void)bits; (void)cap;
     codes[0] = 1; return glow_count;
 }
 int ap_content_plan_sanity_pad(int physical, int family, int64_t *codes, int cap) {
     (void)physical; assert(cap >= 1); codes[0] = 101 + family; return 1;
 }
 static int AP_ContentCodeChecked(int64_t code) { return checked[code]; }
-static int AP_LocationLogicState(long long code) { return states[code]; }
+static int logicCalls;
+static int AP_LocationLogicState(long long code) { ++logicCalls; return states[code]; }
 '''
 program += glow + '\n}\n'
 program += r'''
@@ -129,7 +133,10 @@ int main(void) {
     glow_count = 1;
     assert(AP_PadLogicLook(3, AP_PAD_LOOK_OPEN) == AP_PAD_LOOK_STAGE2_WAITING);
     states[1] = AP_PAD_LOGIC_IN;
+    checked[101] = 0;
+    logicCalls = 0;
     assert(AP_PadLogicLook(3, AP_PAD_LOOK_OPEN) == AP_PAD_LOOK_OPEN);
+    assert(logicCalls == 1);
     assert(AP_PadLogicLook(3, AP_PAD_LOOK_CLOSED) == AP_PAD_LOOK_CLOSED);
     active = 0; states[1] = AP_PAD_LOGIC_OUT;
     assert(AP_PadLogicLook(3, AP_PAD_LOOK_OPEN) == AP_PAD_LOOK_OPEN);

@@ -9,6 +9,8 @@
 
 #ifdef CTR_AP
 
+#include "ap_unlock_reasons_logic.h" // AP_UnlockPadSlot
+
 // Content-plan pad lifecycle and reward display. Physical IDs own both gates
 // and locations; the loaded engine track does not select a retail seed row.
 static int AP_PadBoxLive(long code, void *ctx);
@@ -190,6 +192,7 @@ static int AP_ContentPadGlowBits(int destLevelID, int *outBits, int64_t *outCode
                                       slots[k]<0 ? AP_CONTENT_BIT_TROPHY+pad->physical
                                                  : AP_CONTENT_BIT_CUP+pad->physical*AP_CONTENT_CUP_STRIDE+slots[k],
                                       codes[k]);
+            if (count == cap) return count;
             c=ap_content_cup_track_checks(pad,ap_content_plan_pad,rows);
             for(k=0;k<c && count<cap;++k) {
                 if(ap_net_location_checked((long)rows[k].code))continue;
@@ -206,10 +209,12 @@ static int AP_ContentPadGlowBits(int destLevelID, int *outBits, int64_t *outCode
         // open now, in the pad's mode order, as the glow ruling of 2026-09-30
         // asks. A mode still locked behind stage 2 stays hidden, like a legacy
         // pad (decision 26, review finding 11).
+        unsigned visibleModes = 0;
         for(n=0;!pad->crystal && n<pad->mode_count && count<cap;++n) {
             int64_t codes[3]={0,0,0};
             int k,c;
             if(openOnly && !AP_ContentModeOpen(pad,pad->modes[n]))continue;
+            visibleModes |= 1u << n;
             c=ap_content_mode_codes(pad,pad->modes[n],codes);
             for(k=0;k<c && count<cap;++k) {
                 if(codes[k]<=0 || ap_net_location_checked((long)codes[k]))continue;
@@ -236,7 +241,7 @@ static int AP_ContentPadGlowBits(int destLevelID, int *outBits, int64_t *outCode
                 int64_t codes[AP_CONTENT_FAMILY_SLOTS];
                 int slots[AP_CONTENT_FAMILY_SLOTS];
                 int k,c;
-                if(openOnly && !AP_ContentModeOpen(pad,pad->modes[n]))continue;
+                if (!(visibleModes & (1u << n))) continue;
                 c=ap_content_mode_family_codes(pad,pad->modes[n],codes,slots);
                 for(k=0;k<c && count<cap;++k) {
                     if((seen & (1u<<slots[k])) || ap_net_location_checked((long)codes[k]))continue;
@@ -439,11 +444,37 @@ int AP_PadUncollectedBoxCount(int destLevelID)
 	return 0;
 }
 
+// Only cache the visible list. Entry gates, hint sends, total counts and
+// the logic classifier still run independently. Keep the matching codes
+// beside each bit for the map and beam. Never store a truncated list.
+static int AP_VisiblePadGlow(int physical, int *bits, int64_t *codes, int cap)
+{
+	struct AP_GlowList {
+		unsigned revision;
+		int count, bits[AP_PAD_DISPLAY_BITS_MAX];
+		int64_t codes[AP_PAD_DISPLAY_BITS_MAX];
+	};
+	static struct AP_GlowList lists[AP_UNLOCK_PAD_COUNT];
+	const int slot = AP_UnlockPadSlot(physical);
+	if (slot < 0 || !bits || cap != AP_PAD_DISPLAY_BITS_MAX)
+		return AP_ContentPadGlowBits(physical, bits, codes, cap, 1);
+	struct AP_GlowList *list = &lists[slot];
+	const unsigned revision = AP_PadRedrawGen();
+	if (list->revision != revision)
+	{
+		list->count = AP_ContentPadGlowBits(physical, list->bits, list->codes, cap, 1);
+		list->revision = revision;
+	}
+	memcpy(bits, list->bits, list->count * sizeof *bits);
+	if (codes) memcpy(codes, list->codes, list->count * sizeof *codes);
+	return list->count;
+}
+
 // Display only the plan-owned locations whose race mode is open.
 int AP_PadUncollectedDisplayBits(int destLevelID, int *outBits, int cap)
 {
 	if (ap_content_plan_active())
-		return AP_ContentPadGlowBits(destLevelID, outBits, NULL, cap, 1);
+		return AP_VisiblePadGlow(destLevelID, outBits, NULL, cap);
 	return 0;
 }
 
@@ -598,14 +629,14 @@ int AP_PadState(int physLevelID, int destLevelID)
 #endif
 		if (!AP_ContentPadOpen(pad)) return 1;
         if(pad->crystal) {
-            int bits[21];
-            return AP_PadUncollectedGlowBits(physLevelID,bits,21) ? 2 : 5;
+            int bit;
+            return AP_PadUncollectedGlowBits(physLevelID, &bit, 1) ? 2 : 5;
         }
         // Cups (#133 PR 5): open while a cup check or a check of its tracks
         // is left, then Done (AP_PadReplayable keeps the race open).
         if(pad->cup) {
-            int bits[6+AP_CONTENT_CUP_TRACK_CHECKS];
-            return (AP_PadUncollectedGlowBits(physLevelID,bits,6+AP_CONTENT_CUP_TRACK_CHECKS) ||
+            int bit;
+            return (AP_PadUncollectedGlowBits(physLevelID, &bit, 1) ||
                     AP_ContentPadSharedChecks(pad, 0, NULL) ||
                     AP_SanityPadPending(physLevelID,0) || AP_SanityPadPending(physLevelID,1) || AP_SanityPadPending(physLevelID,2)) ? 2 : 5;
         }
@@ -628,7 +659,7 @@ static int AP_PadLogicLook(int physLevelID, int look)
 	int bits[AP_PAD_DISPLAY_BITS_MAX];
 	int64_t codes[AP_PAD_DISPLAY_BITS_MAX];
 	ap_pad_shared_check shared[AP_PAD_SHARED_CHECKS_MAX];
-	int n, i, family, sharedCount, in = 0, unknown = 0;
+	int n, i, family, sharedCount;
 	unsigned modes = 0;
 	const ctr_content_pad *pad;
 
@@ -636,12 +667,11 @@ static int AP_PadLogicLook(int physLevelID, int look)
 		return look;
 	if (!ap_content_plan_active())
 		return look;
-	n = AP_ContentPadGlowBits(physLevelID, bits, codes, AP_PAD_DISPLAY_BITS_MAX, 1);
+	n = AP_VisiblePadGlow(physLevelID, bits, codes, AP_PAD_DISPLAY_BITS_MAX);
 	for (i = 0; i < n; i++)
 	{
 		int st = AP_LocationLogicState((long long)codes[i]);
-		if (st == AP_PAD_LOGIC_IN) in++;
-		else if (st == AP_PAD_LOGIC_UNKNOWN) unknown++;
+		if (st != AP_PAD_LOGIC_OUT) return look;
 	}
 	// Ordinary pickup checks affect the colour but deliberately have no glow
 	// entry. Count only their open codes, using the same exported logic.
@@ -654,12 +684,9 @@ static int AP_PadLogicLook(int physLevelID, int look)
 			if (AP_ContentCodeChecked(codes[i])) continue;
 			++n;
 			st = AP_LocationLogicState((long long)codes[i]);
-			if (st == AP_PAD_LOGIC_IN) in++;
-			else if (st == AP_PAD_LOGIC_UNKNOWN) unknown++;
+			if (st != AP_PAD_LOGIC_OUT) return look;
 		}
 	}
-	if (in || unknown)
-		return look;
 	pad = ap_content_plan_pad(physLevelID);
 	for (i = 0; pad && i < pad->mode_count; ++i)
 		if (AP_ContentModeOpen(pad, pad->modes[i]))
@@ -668,10 +695,9 @@ static int AP_PadLogicLook(int physLevelID, int look)
 	for (i = 0; i < sharedCount; ++i)
 	{
 		int st = AP_LocationLogicState(shared[i].code);
-		if (st == AP_PAD_LOGIC_IN) in++;
-		else if (st == AP_PAD_LOGIC_UNKNOWN) unknown++;
+		if (st != AP_PAD_LOGIC_OUT) return look;
 	}
-	return AP_PadLookByLogic(look, n + sharedCount, in, unknown);
+	return AP_PadLookByLogic(look, n + sharedCount, 0, 0);
 }
 
 int AP_PadLook(int physLevelID, int destLevelID)

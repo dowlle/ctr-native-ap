@@ -2,6 +2,9 @@
 #define GAME_UNITY_H
 
 #include <common.h>
+#ifdef CTR_AP_LAP_UPLOAD
+#include "../ap/ap_lap_upload.h"
+#endif
 
 // Archipelago hook declarations (CTR_AP build only; see ap/ap_hooks.h)
 #ifdef CTR_AP
@@ -23,6 +26,13 @@
 #include "../ap/ap_deathlink.h" // DeathLink (issue #6): send/receive semantics
 #include "../ap/ap_marker_model.h" // STATIC_AP marker model id + tint strength (#124)
 #include "../ap/ap_capability.h" // progressive boost + progressive stats (#12/#13)
+#ifdef CTR_AP_RELIC_CALIBRATION
+static void AP_CalibrationClock(struct GameTracker *g);
+static void AP_CalibrationHit(int value);
+static void AP_CalibrationRestore(void);
+static void AP_CalibrationRestart(void);
+static void AP_CalibrationEnd(int finished, int finalTime);
+#endif
 #include "../ap/ap_item_aliases.h" // native display aliases (#324); racer short name for AH_WarpPad.c (#362)
 #include "../ap/ap_blue_fire.h" // Retro-Fueled Blue Fire palette state (#12)
 #include "../ap/ap_charseat.h"   // stored-racer seat state machine (#54/#209)
@@ -453,6 +463,10 @@
 #include "../ap/ap_trial_letters.c"
 #include "../ap/ap_arcade_crystals.c"
 #include "../ap/ap_track_fill.c"
+#include "../ap/ap_relic_runtime.c"
+#ifdef CTR_AP_RELIC_CALIBRATION
+#include "../ap/ap_relic_calibration.h"
+#endif
 #include "../ap/ap_author.c"
 #include "../ap/ap_boxes.c"
 #include "../ap/ap_navrec.c"

@@ -174,7 +174,7 @@ void AP_TrackerBuildNodes(int resetFocus) {
         ap_tracker.focus = first >= 0 ? first : 0;
     }
 }
-void AP_TrackerDraw(void) {}
+void AP_TrackerRender(void) {}
 void AP_TrackerActivitiesBuild(void) {
     ap_tracker.acts.count=1; ap_tracker.acts.reason[0]=AP_PADACT_OPEN;
 }

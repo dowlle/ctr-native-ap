@@ -7,6 +7,9 @@
 #include <ctr_options_help.h>
 #include <platform/native_renderer.h> // NativeRenderer_CaptureWindowGeometry, ahead of the NativeConfig_Save calls below
 #include <platform/native_controls.h> // the Controls page (MM_ControlsConfig.c)
+#ifdef CTR_AP_LAP_UPLOAD
+#include "../../ap/ap_lap_upload.h"
+#endif
 #ifdef CTR_AP
 // Platform_InputRawGamepadButtons: physical-pad-only button mask, used by the
 // connection manager's controller commit / cancel (not in common.h's platform set).
@@ -330,7 +333,7 @@ static int Config_FromHub(void)
 
 static int Config_HubSectionLocked(int sec)
 {
-#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS) && !defined(MM_CUSTOM_TRACKS_SCREEN)
 	return Config_FromHub() && sec == s_customContentSection;
 #else
 	(void)sec;
@@ -383,6 +386,9 @@ int MM_ConfigOwnsPauseInput(void)
 
 static void Config_Close(void)
 {
+#ifdef CTR_AP_LAP_UPLOAD
+	AP_LapUpload_AbandonSelection();
+#endif
 	NativeRenderer_CaptureWindowGeometry();
 	NativeConfig_Save();
 	NativeControls_Save();
@@ -1691,6 +1697,9 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 		OtherFX_Play(2, 1);
 		if (s_currentSection >= 0)
 		{
+#ifdef CTR_AP_LAP_UPLOAD
+			AP_LapUpload_AbandonSelection();
+#endif
 #if defined(CTR_AP) && !defined(CTR_AP_AUTHORING)
 			if (s_roomReturn)
 			{
@@ -1759,6 +1768,12 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 		const int textBusy = TextEdit_Update() || s_connEditing;
 		const int linkRow = Config_LinkRow(sec, numRows);
 		const int authorRow = Config_AuthorRow(sec, numRows);
+#ifdef CTR_AP_LAP_UPLOAD
+		const int uploadRow = !Config_FromHub() && strcmp(s_sectionName[sec], "Authoring") == 0
+			? numRows + (authorRow >= 0) : -1;
+		if (uploadRow >= 0 && AP_LapUpload_Frame())
+			return;
+#endif
 		const int hintsRow = Config_FromHub() && strcmp(s_sectionName[sec], "Gameplay") == 0 ? numRows : -1;
 		if (linkRow >= 0 && !Config_FromHub())
 			AP_LinkRegPageFrame();
@@ -1778,7 +1793,11 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 		const int authorRow = -1;
 		const int hintsRow = -1;
 #endif
-		const int pageRows = numRows + (linkRow >= 0) + (authorRow >= 0) + (hintsRow >= 0);
+		const int pageRows = numRows + (linkRow >= 0) + (authorRow >= 0) + (hintsRow >= 0)
+#ifdef CTR_AP_LAP_UPLOAD
+			+ (uploadRow >= 0)
+#endif
+			;
 
 		if (!textBusy)
 		{
@@ -1826,6 +1845,13 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 			OtherFX_Play(1, 1);
 			const ConfigEntry *e = selEntry;
 #ifdef CTR_AP
+#ifdef CTR_AP_LAP_UPLOAD
+			if (menu->rowSelected == uploadRow)
+			{
+				AP_LapUpload_Pick();
+				return;
+			}
+#endif
 			if (menu->rowSelected == hintsRow)
 			{
 				Config_OpenChild(&D232.menuHintMenu);
@@ -1884,6 +1910,10 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 			}
 		}
 
+#ifdef CTR_AP_LAP_UPLOAD
+		if (selEntry && (selEntry->valuePtr == &apShareAI || selEntry->valuePtr == &apShareRelics))
+			AP_ContributionChange((bool *)selEntry->valuePtr, g_config.navDriverName);
+#endif
 		// enum entries: tap left/right to step through the preset ladder
 		{
 			const ConfigEntry *e = selEntry;
@@ -1914,6 +1944,9 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 				Config_UpdateSlider(pad, menu->rowSelected, j, (int *)e->valuePtr, e->min, e->max, e->step);
 		}
 		} // !textBusy
+#ifdef CTR_AP_LAP_UPLOAD
+		const ConfigEntry *selEntry = menu->rowSelected < numRows ? Section_Entry(sec, menu->rowSelected) : NULL;
+#endif
 
 		DecalFont_DrawLineOT((char *)s_sectionName[sec],
 			0x100, 0x18, FONT_BIG, JUSTIFY_CENTER | ORANGE, ot);
@@ -1972,6 +2005,13 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 
 		if (s_connEditing)
 			TextEdit_DrawHint(0xC0, ot);
+#ifdef CTR_AP_LAP_UPLOAD
+		else if (selEntry && (selEntry->valuePtr == &apShareAI || selEntry->valuePtr == &apShareRelics))
+			Config_DrawHelpLines(AP_ContributionStatus(selEntry->valuePtr == &apShareRelics),
+			                     "Opt in separately. Off clears pending.", ot);
+		else if (uploadRow >= 0 && menu->rowSelected == uploadRow)
+			Config_DrawHelpLines(AP_LapUpload_Status(), "Choose recordings from one track.", ot);
+#endif
 #ifdef AP_AUTHOR_SESSION_SWITCH
 		else if (menu->rowSelected == authorRow)
 		{
@@ -1998,6 +2038,15 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 #endif
 		if (numRows > 0 && menu->rowSelected < numRows)
 			Config_DrawRowHelp(Section_Entry(sec, menu->rowSelected), ot);
+#ifdef CTR_AP_LAP_UPLOAD
+		if (uploadRow >= s_configTop && uploadRow < s_configTop + CONFIG_PAGE_WINDOW)
+		{
+			const int y = startY + (uploadRow - s_configTop) * rowSpacing;
+			DecalFont_DrawLineOT("Upload AI Laps", labelX, y, FONT_SMALL, ORANGE, ot);
+			if (menu->rowSelected == uploadRow)
+				Config_DrawOptionHighlight(ot, y);
+		}
+#endif
 #ifdef CTR_AP
 		if (strcmp(s_sectionName[sec], "DeathLink and Traps") == 0)
 		{
@@ -2033,6 +2082,10 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 				return;
 			}
 			s_currentSection = menu->rowSelected;
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+			if (s_currentSection == s_customContentSection)
+				CT_EnterPage();
+#endif
 			menu->rowSelected = 0;
 #ifdef AP_AUTHOR_SESSION_SWITCH
 			AP_Author_MenuLeave(); // a refusal from an earlier visit never carries over
@@ -2065,6 +2118,11 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 #ifdef CTR_AP
 		// Keep the tester-visible pair identity available in-game, without using a
 		// main-menu row or colliding with the denser section submenus.
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+		if (Config_FromHub() && menu->rowSelected == s_customContentSection)
+			Config_DrawHelpLines("This Seed", "Manage tracks for this save.", ot);
+		else
+#endif
 		if (Config_HubSectionLocked(menu->rowSelected))
 			Config_DrawHelpLines("Return to the main menu", "to manage custom tracks.", ot);
 		else

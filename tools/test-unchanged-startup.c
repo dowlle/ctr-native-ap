@@ -361,8 +361,30 @@ static void TestArgumentParsing(void)
 }
 
 
+static void check_raw_run(void)
+{
+	struct NativeDiscImageFile file = {0, 3 * 2336};
+	u8 raw[2352] = {0}, out[2336 * 3];
+	s_nativeDiscImageFile = tmpfile();
+	expect(s_nativeDiscImageFile != NULL, "raw run: fixture");
+	if (!s_nativeDiscImageFile) return;
+	memset(raw + 1, 0xff, 10);
+	raw[15] = 2;
+	for (int i = 0; i < 3; ++i) {
+		raw[16] = i + 1;
+		if (i == 2) raw[15] = 1;
+		expect(fwrite(raw, sizeof raw, 1, s_nativeDiscImageFile) == 1, "raw run: write sector");
+	}
+	expect(NativeDiscImage_ReadRawSectors(&file, 0, 2, out) && out[0] == 1 && out[2336] == 2, "raw run: contiguous payloads");
+	expect(!NativeDiscImage_ReadRawSectors(&file, 0, 3, out), "raw run: reject bad last header");
+	expect(!NativeDiscImage_ReadRawSectors(&file, 1, 3, out), "raw run: refuse overrun");
+	fclose(s_nativeDiscImageFile);
+	s_nativeDiscImageFile = NULL;
+}
+
 int main(void)
 {
+	check_raw_run();
 	char root[256];
 	char baseA[400];
 	char baseB[400];

@@ -272,6 +272,10 @@ int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max)
 {
 	int i, n = 0;
 	if (!rows || max <= 0 || !ap_content_plan_active()) return 0;
+#ifdef CTR_CUSTOM_PACKAGES
+	// Do not label unverified tracks as missing or plan downloads for them.
+	if (ap_content_pending_epoch) return 0;
+#endif
 	AP_SeedRegistryEnsure(0);
 	AP_SeedConsentEnsure(0);
 	for (i = 0; i < AP_CONTENT_MAX_PACKAGES && n < max; ++i)
@@ -290,6 +294,16 @@ int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max)
 		row->lev_bytes = pkg->lev_bytes;
 		row->vrm_bytes = pkg->vrm_bytes;
 		row->scan = AP_SeedScanFromManager(ap_content_package_scan[i]);
+		if (!compiled && pkg->has_relic_files)
+		{
+			row->relic_lev_bytes = pkg->relic_lev_bytes;
+			row->relic_vrm_bytes = pkg->relic_vrm_bytes;
+			snprintf(row->relic_revision, sizeof row->relic_revision, "%s",
+			         pkg->relic_revision[0] ? pkg->relic_revision : pkg->revision);
+			/* The normal scan already checked both parts for Ready tracks. */
+			row->main_present = row->scan == AP_SEED_SCAN_READY || AP_ContentPairInstalled(pkg, 0);
+			row->relic_present = row->scan == AP_SEED_SCAN_READY || AP_ContentPairInstalled(pkg, 1);
+		}
 		row->source = compiled && compiled->downloadApiUrl && compiled->downloadApiUrl[0]
 		              ? AP_SEED_SOURCE_SAPHI : AP_SEED_SOURCE_MANUAL;
 		if (compiled)
@@ -319,16 +333,21 @@ int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max)
 			// Merged mode builds: a main pair that is already installed (by patch
 			// import or by hand) needs no source of its own; the relic pair
 			// downloads from the source of its own pins.
-			if (row->source != AP_SEED_SOURCE_SAPHI && row->scan != AP_SEED_SCAN_READY && pkg->has_relic_files &&
-			    AP_ContentPairInstalled(pkg, 0) && !AP_ContentPairInstalled(pkg, 1))
+			if (pkg->has_relic_files && !row->relic_present &&
+			    (row->main_present || row->source == AP_SEED_SOURCE_SAPHI))
 			{
 				struct ApTrackRegistryMatch relicMatch;
 				struct CustomTrackManagerStatus relicPaths;
 				char relicTracks[CTR_CT_MANAGER_PATH_MAX];
+				const int mainID = row->saphi_track_id;
+				row->source = AP_SEED_SOURCE_MANUAL;
+				row->permission[0] = 0;
 				if (AP_SeedRelicTarget(pkg, &relicMatch, &relicPaths, relicTracks, sizeof relicTracks))
 				{
 					row->source = AP_SEED_SOURCE_SAPHI;
 					AP_SeedPermission(row, relicMatch.saphi_track_id, pkg->content_id);
+					if (!row->main_present && row->source == AP_SEED_SOURCE_SAPHI)
+						row->saphi_track_id = mainID;
 				}
 			}
 		}
@@ -363,6 +382,7 @@ static struct
 	int active, waiting, count, at, installed;
 	int relic_pass; // 1 while the current track's relic pair (relic_files) downloads
 	int queue[AP_SEED_ROWS_MAX];      // package indices
+	unsigned char main_present[AP_SEED_ROWS_MAX], relic_present[AP_SEED_ROWS_MAX];
 	char title[AP_SEED_ROWS_MAX][48]; // plain titles for the messages
 	uint64_t epoch;
 } ap_seed_install;
@@ -374,6 +394,9 @@ int AP_SeedContentInstallBusy(void)
 
 static int AP_SeedDownloaderBusy(void)
 {
+#ifdef CTR_CUSTOM_PACKAGES
+	if (ap_content_pending_epoch) return 1;
+#endif
 	return ap_seed_install.active || ap_custom_track_download_status(NULL, 0) == AP_CT_DOWNLOAD_RUNNING;
 }
 
@@ -381,6 +404,12 @@ int AP_SeedContentInstallPreview(int *plan, int *count, uint64_t *bytes, char *r
 {
 	struct AP_SeedContentRow rows[AP_SEED_ROWS_MAX];
 	const int n = AP_SeedContentRows(rows, AP_SEED_ROWS_MAX);
+	return AP_SeedContentPreviewRows(rows, n, plan, count, bytes, reason, reasonSize);
+}
+
+int AP_SeedContentPreviewRows(const struct AP_SeedContentRow *rows, int n,
+                              int *plan, int *count, uint64_t *bytes, char *reason, size_t reasonSize)
+{
 	return ap_seed_install_plan(rows, n, AP_SeedDownloaderBusy(), plan, count, bytes, reason, reasonSize);
 }
 
@@ -466,10 +495,8 @@ static int AP_SeedInstallBegin(int at, char *message, size_t messageSize)
 	int started = 0;
 	int relicPass = ap_seed_install.relic_pass;
 	memset(&match, 0, sizeof match);
-	// A track with `relic_files` whose main pair is already installed only
-	// needs its relic pair.
-	if (pkg && !relicPass && pkg->has_relic_files && !AP_ContentPackage(index) && AP_ContentPairInstalled(pkg, 0))
-		relicPass = 1;
+	// Never expand the approved transfer when local files change mid-queue.
+	if (ap_seed_install.main_present[at]) relicPass = 1;
 	ap_seed_install.relic_pass = relicPass;
 	if (relicPass)
 	{
@@ -537,6 +564,11 @@ static int AP_SeedInstallBegin(int at, char *message, size_t messageSize)
 
 int AP_SeedContentInstallStart(char *message, size_t messageSize)
 {
+	return AP_SeedContentInstallReviewed(NULL, message, messageSize);
+}
+
+int AP_SeedContentInstallReviewed(const struct AP_SeedReview *review, char *message, size_t messageSize)
+{
 	struct AP_SeedContentRow rows[AP_SEED_ROWS_MAX];
 	int plan[AP_SEED_ROWS_MAX], count = 0, i, n;
 	uint64_t bytes = 0;
@@ -545,6 +577,11 @@ int AP_SeedContentInstallStart(char *message, size_t messageSize)
 	n = AP_SeedContentRows(rows, AP_SEED_ROWS_MAX);
 	if (ap_seed_install_plan(rows, n, AP_SeedDownloaderBusy(), plan, &count, &bytes, message, messageSize) != AP_SEED_PLAN_OK)
 		return 0;
+	if (review && !ap_seed_review_matches(review, ap_content_plan_epoch(), rows, plan, count))
+	{
+		snprintf(message, messageSize, "Track list changed. Review again.");
+		return 0;
+	}
 	// Check every queued track before the first download: a refusal here
 	// changes nothing on disk.
 	for (i = 0; i < count; ++i)
@@ -559,10 +596,10 @@ int AP_SeedContentInstallStart(char *message, size_t messageSize)
 		// A merged package whose main pair is installed needs only the source of
 		// its relic pair; otherwise the main pair's source is checked, and the
 		// relic pair's too when that one is missing as well.
-		const int mainHere = merged && AP_ContentPairInstalled(queued, 0);
+		const int mainHere = merged && rows[plan[i]].main_present;
 		if (!(mainHere ? AP_SeedRelicTarget(queued, &match, &paths, tracks, sizeof tracks)
 		               : AP_SeedInstallTarget(rows[plan[i]].index, &profile, &match, &paths, tracks, sizeof tracks)) ||
-		    (merged && !mainHere && !AP_ContentPairInstalled(queued, 1) &&
+		    (merged && !mainHere && !rows[plan[i]].relic_present &&
 		     !AP_SeedRelicTarget(queued, &match, &paths, tracks, sizeof tracks)))
 		{
 			snprintf(message, messageSize, "%s has no safe install folder. Nothing was installed.", title);
@@ -575,6 +612,8 @@ int AP_SeedContentInstallStart(char *message, size_t messageSize)
 	for (i = 0; i < count; ++i)
 	{
 		ap_seed_install.queue[i] = rows[plan[i]].index;
+		ap_seed_install.main_present[i] = rows[plan[i]].main_present;
+		ap_seed_install.relic_present[i] = rows[plan[i]].relic_present;
 		ap_seed_plain_text(rows[plan[i]].title, ap_seed_install.title[i], sizeof ap_seed_install.title[i]);
 	}
 	ap_seed_install.active = 1;
@@ -595,7 +634,7 @@ static void AP_SeedInstallFinish(char *message, size_t messageSize, const char *
 	char line[512];
 	const int installed = ap_seed_install.installed;
 	AP_SeedInstallStop();
-	if (installed) AP_CustomContentRescan();
+	if (installed || ap_seed_install.relic_pass) AP_CustomContentRescan();
 	for (i = 0; i < installed; ++i)
 		if (ap_content_package_scan[ap_seed_install.queue[i]] != CTR_CT_MANAGER_READY + 1 ||
 		    !ap_content_descriptor_publication[ap_seed_install.queue[i]])
@@ -659,7 +698,8 @@ int AP_SeedContentInstallTick(char *message, size_t messageSize)
 	{
 		const int index = ap_seed_install.queue[ap_seed_install.at];
 		const ctr_content_package *pkg = ap_content_plan_package(index);
-		if (pkg && pkg->has_relic_files && !AP_ContentPackage(index) && !AP_ContentPairInstalled(pkg, 1))
+		if (pkg && pkg->has_relic_files && !AP_ContentPackage(index) &&
+		    !ap_seed_install.relic_present[ap_seed_install.at] && !AP_ContentPairInstalled(pkg, 1))
 		{
 			ap_seed_install.relic_pass = 1;
 			if (!AP_SeedInstallBegin(ap_seed_install.at, failure, sizeof failure))

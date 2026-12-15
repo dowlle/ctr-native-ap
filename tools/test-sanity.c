@@ -37,8 +37,10 @@ static uint64_t epoch = 1;
 static int sent, checked, route_valid = 1, notices;
 static int scout_known = 1, own_slot, sent_toasts;
 static AP_FeedLines feed;
-static int logic_state = 1;
-static int AP_LocationLogicState(long long code) { (void)code; return logic_state; }
+static int logic_state = 1, logic_calls;
+static unsigned revision = 1;
+unsigned AP_PadRedrawGen(void) { return revision; }
+static int AP_LocationLogicState(long long code) { (void)code; ++logic_calls; return logic_state; }
 int ctr_cfg_active(void) { return 1; }
 int ap_content_plan_active(void) { return 1; }
 uint64_t ap_content_plan_epoch(void) { return epoch; }
@@ -89,11 +91,15 @@ int main(void) {
     AP_SanityLevelInstances(defs, 4); AP_SanityTick(&gt);
     assert(AP_SanityRecolourTag(&objects[0]) == 0 && objects[1].colorRGBA == 0);
     assert(AP_SanityRecolourTag(&objects[1]) == AP_SanityTag(AP_PAD_LOOK_OPEN, AP_SANITY_VISIBILITY));
-    logic_state = 0; AP_SanityTick(&gt);
+    logic_calls = 0;
+    for (i = 0; i < 120; ++i) AP_SanityTick(&gt);
+    assert(logic_calls == 0);
+    logic_state = 0; ++revision; AP_SanityTick(&gt);
+    assert(logic_calls == 3);
     for (i = 1; i < 4; ++i) assert(AP_SanityRecolourTag(&objects[i]) == AP_SanityTag(AP_PAD_LOOK_CLOSED, AP_SANITY_VISIBILITY));
-    logic_state = 2; AP_SanityTick(&gt);
+    logic_state = 2; ++revision; AP_SanityTick(&gt);
     assert(AP_SanityRecolourTag(&objects[1]) == AP_SanityTag(AP_PAD_LOOK_OPEN, AP_SANITY_VISIBILITY));
-    logic_state = 1;
+    logic_state = 1; ++revision;
     assert(AP_SanityPickup(&objects[3], &bot) == 0 && !sent);
     assert(AP_SanityPickup(&objects[1], &bot) == 1 && !sent);
     AP_SanityPickup(&objects[1], &second); assert(!sent);
@@ -184,6 +190,34 @@ int main(void) {
         AP_SanityLevelInstances(defs, 4);
         AP_SanityPickup(&objects[1], &player);
         assert(sent == before + 1);
+    }
+    /* Two objects in one probe chain. Rebuild without the first, then
+       invalidate the seed before the next tick. */
+    {
+        struct Instance pool[1025] = {{0}};
+        defs[1].ptrInstance = &pool[0];
+        defs[2].ptrInstance = &pool[1024];
+        gt.gameMode1 = ADVENTURE_MODE;
+        context.seedEpoch = ++epoch;
+        AP_SanityLevelInstances(defs, 4);
+        AP_SanityTick(&gt);
+        assert(AP_SanityRecolourTag(&pool[0]) && AP_SanityRecolourTag(&pool[1024]));
+        boss_record = record;
+        boss_record.locations[0][1] = 0;
+        gt.gameMode1 |= 128;
+        assert(!AP_SanityRecolourTag(&pool[0]));
+        AP_SanityTick(&gt);
+        assert(!AP_SanityRecolourTag(&pool[0]) && AP_SanityRecolourTag(&pool[1024]));
+        gt.gameMode1 = ADVENTURE_MODE;
+        AP_SanityTick(&gt);
+        assert(AP_SanityRecolourTag(&pool[0]));
+        assert(!AP_SanityRecolourTag(&objects[1]) && !AP_SanityRecolourTag(NULL));
+        record.locations[0][1] = 0;
+        AP_SanityLevelInstances(defs, 4);
+        AP_SanityTick(&gt);
+        assert(!AP_SanityRecolourTag(&pool[0]) && AP_SanityRecolourTag(&pool[1024]));
+        context.seedEpoch = ++epoch;
+        assert(!AP_SanityRecolourTag(&pool[1024]));
     }
     puts("sanity runtime: ordinal pick, AI, local player, dedup, reload, race mode, route, feed and mismatch pass");
     return 0;

@@ -52,7 +52,12 @@ int main(void) {
     assert(Config_FromHub() && sdata->ptrDesiredMenu == &g_configMenu);
     assert(s_currentSection == -1 && s_configTop == 0 && g_configMenu.rowSelected == 0);
     assert(MM_ConfigOwnsPauseInput());
-    assert(Config_HubSectionLocked(7) && !Config_HubSectionLocked(1));
+    assert(!Config_HubSectionLocked(1));
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+    assert(!Config_HubSectionLocked(s_customContentSection));
+#else
+    assert(Config_HubSectionLocked(s_customContentSection));
+#endif
 
     g_configMenu.rowSelected = 2;
     Config_OpenChild(&data.menuRacingWheelConfig);
@@ -98,3 +103,6 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-DCTR_AP", "-DCTR_CUSTOM_TRACKS",
                     str(path / "menu.c"), "-o", str(path / "menu")], check=True)
     subprocess.run([str(path / "menu")], check=True)
+    subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-DCTR_AP", "-DCTR_CUSTOM_TRACKS",
+                    "-DMM_CUSTOM_TRACKS_SCREEN", str(path / "menu.c"), "-o", str(path / "player")], check=True)
+    subprocess.run([str(path / "player")], check=True)

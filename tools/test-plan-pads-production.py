@@ -82,7 +82,8 @@ assert "AP_HitEncounterPendingMask(" in weapons and "AP_ItemsanityPendingUseChec
 assert "apEntryRefusedDest = -1;\n\t\t\tdist = 0;" in tick
 
 # Item 5, the glow lists open races and the pad state every location.
-assert "return AP_ContentPadGlowBits(destLevelID, outBits, NULL, cap, 1);" in body(pads, "int AP_PadUncollectedDisplayBits(")
+assert "return AP_VisiblePadGlow(destLevelID, outBits, NULL, cap);" in body(pads, "int AP_PadUncollectedDisplayBits(")
+assert "AP_ContentPadGlowBits(physical, list->bits, list->codes, cap, 1)" in body(pads, "static int AP_VisiblePadGlow(")
 assert "return AP_ContentPadGlowBits(destLevelID, outBits, NULL, cap, 0);" in pads
 assert "if(openOnly && !AP_ContentModeOpen(pad,pad->modes[n]))continue;" in body(pads, "static int AP_ContentPadGlowBits(")
 

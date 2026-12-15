@@ -2509,7 +2509,11 @@ from worlds.ctr.test.test_object_rulings import options as object_ruling_options
 
 for count, picked in ((4, []), (6, [2, 3]), (15, [4, 6, 14])):
     seat_options = dict(object_ruling_options(), item_box_count=count)
-    wire = make_world(seat_options, seed=52, stop_before="pre_fill").fill_slot_data()
+    # These cases cover legacy fallback seats. Current rooms use the TV World
+    # spot file instead. Match the generator's legacy object-rulings fixture.
+    with mock.patch.dict(bspots.CUSTOM_FILES):
+        bspots.CUSTOM_FILES.pop("tv-world", None)
+        wire = make_world(seat_options, seed=52, stop_before="pre_fill").fill_slot_data()
     plan = wire["content_plan"]
     tv_boxes = [c for c in plan["checks"] if c["owner"] == "custom/tv-world/1.1.0" and c["kind"] == "box"]
     assert [c["spot"]["number"] for c in tv_boxes if "spot" in c] == picked

@@ -229,8 +229,11 @@ def verify_solo_runtime(release: Path, tag: str, expected_sources: dict[str, str
             fail(f"{archive.name}: solo runtime files differ from its RUNTIME.txt (tree sha256)")
         if _runtime_value(manifest, "ctr_solo.py sha256") != files.get("ctr_solo.py"):
             fail(f"{archive.name}: solo runtime ctr_solo.py differs from its RUNTIME.txt")
+        if "pad_preview.py" not in files and b"preview-pads" in (read_archive_member(archive, "solo-runtime/ctr_solo.py") or b""):
+            fail(f"{archive.name}: solo runtime lacks pad_preview.py")
         if expected_sources:
-            source_names = expected_sources.keys() | {name for name in files if name.startswith("presets/")}
+            source_names = expected_sources.keys() | {name for name in files
+                                                       if name.startswith("presets/") or name == "pad_preview.py"}
             for name in sorted(source_names):
                 if files.get(name) != expected_sources.get(name):
                     fail(f"{archive.name}: solo runtime {name} differs from the paired apworld checkout")

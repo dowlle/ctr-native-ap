@@ -1,4 +1,7 @@
 #include <common.h>
+#if defined(CTR_NATIVE) && defined(CTR_AP)
+#include <platform.h>
+#endif
 #include "../RenderLevel/RenderLevelLod.h"
 #ifdef CTR_CUSTOM_PACKAGES
 #include <text_box.h>
@@ -1359,9 +1362,15 @@ void RenderVSYNC(struct GameTracker *gGT)
 		}
 
 #ifdef CTR_NATIVE
-		// NOTE(aalhendi): Retail waits on GPU/vblank hardware here. Native
-		// owns that wait in VSync(), which also emits the VBlank callback.
-		VSync(0);
+		// A due VBlank already decrements vsyncTillFlip in MainDrawCb_Vsync.
+		// Poll DrawSync again after catch-up instead of unconditionally waiting
+		// another tick. Keep the explicit flag wait above and GPU-only waits.
+#ifdef CTR_AP
+		if (sdata->vsyncTillFlip > 0 && !gGT->bool_DrawOTag_InProgress)
+			Platform_WaitUntilVBlank(Platform_GetVBlankCount() + 1);
+		else
+#endif
+			VSync(0);
 #endif
 
 #ifndef CTR_NATIVE

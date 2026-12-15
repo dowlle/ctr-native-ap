@@ -54,8 +54,21 @@
 #include <stdio.h>
 #include <string.h>
 
+// Simulate failure after an accelerator partially writes the result. The
+// production EVP path itself is covered in test-custom-music-routes-production.py.
+#define CTR_PACKAGE_OPENSSL_SHA256
 #include <platform/native_sha256.h>
 #include <platform/native_custom_tracks_policy.h>
+
+static int tried_accelerator;
+int CustomPackage_TrySha256(const void *data, size_t size, unsigned char digest[NATIVE_SHA256_DIGEST_BYTES])
+{
+	(void)data;
+	(void)size;
+	tried_accelerator++;
+	memset(digest, 0x5a, NATIVE_SHA256_DIGEST_BYTES);
+	return 0;
+}
 
 static int g_failures = 0;
 
@@ -148,6 +161,12 @@ static void test_sha256_vectors(void)
 		NativeSha256_Final(&ctx, digest);
 		NativeSha256_ToHex(digest, hex2);
 		expect_str(hex2, hex, "sha256 is chunking-independent");
+		NativeSha256_Buffer(buf, 65535, digest);
+		expect_int(tried_accelerator, 0, "small buffers stay portable");
+		NativeSha256_Buffer(buf, sizeof buf, digest);
+		NativeSha256_ToHex(digest, hex2);
+		expect_int(tried_accelerator, 1, "large buffer tries the accelerator");
+		expect_str(hex2, hex, "accelerator failure falls back to the full portable digest");
 	}
 }
 

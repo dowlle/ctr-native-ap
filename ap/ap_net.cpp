@@ -117,7 +117,8 @@ static APClient            *g_ap = nullptr;
 // after ap_locs_invalidate(), and never per probe. Every change to the library's
 // sets goes through a point that invalidates: a new or deleted client, the
 // slot-connected handler (Connected packet replaces both sets), our own
-// LocationChecks send, and the location-checked handler (RoomUpdate). Nothing
+// solo sends, and the location-checked handler (RoomUpdate). A hosted send
+// updates our overlay directly until the server confirms the code. Nothing
 // else writes them (apclient.hpp _checkedLocations/_missingLocations).
 static std::set<int64_t>     g_locs_chk;
 static std::set<int64_t>     g_locs_miss;
@@ -133,6 +134,56 @@ static std::set<int64_t>     g_sent_unconfirmed;
 static bool                  g_locs_stale = true;
 
 static unsigned              g_locs_revision = 0;
+static unsigned              g_send_attempts = 0;
+static void (*g_journal_timer)(int) = nullptr;
+
+// Bound outstanding timings even when a server never echoes a check.
+// Hosted rooms report RoomUpdate. Solo can mark locations locally and
+// instead provides ReceivedItems for checks returning to this player.
+static void (*g_response_timer)(double) = nullptr;
+static struct CheckTiming
+{
+	int64_t code;
+	std::chrono::steady_clock::time_point start;
+} g_check_started[256];
+static unsigned g_check_next;
+
+static void ap_reset_timings()
+{
+	for (auto &entry : g_check_started) entry.code = 0;
+	g_check_next = 0;
+}
+
+static void ap_measure_send(int64_t code)
+{
+	if (!g_response_timer || code <= 0) return;
+	for (const auto &entry : g_check_started)
+		if (entry.code == code) return;
+	g_check_started[g_check_next] = {code, std::chrono::steady_clock::now()};
+	g_check_next = (g_check_next + 1) % 256;
+}
+
+extern "C" void ap_net_set_response_timer(void (*timer)(double))
+{
+	g_response_timer = timer;
+	ap_reset_timings();
+}
+
+static void ap_measure_response(int64_t code)
+{
+	if (!g_response_timer || code <= 0) return;
+	for (auto &entry : g_check_started)
+	{
+		if (entry.code != code) continue;
+		entry.code = 0;
+		g_response_timer(std::chrono::duration<double, std::milli>(
+		    std::chrono::steady_clock::now() - entry.start).count());
+		return;
+	}
+}
+
+extern "C" unsigned ap_net_send_attempts(void) { return g_send_attempts; }
+extern "C" void ap_net_set_journal_timer(void (*timer)(int)) { g_journal_timer = timer; }
 
 static void ap_locs_invalidate(void)
 {
@@ -990,6 +1041,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		// leaves schema_version at 0 with the rejection flag set.
 		g_connected = false;
 		ap_locs_invalidate(); // the Connected packet just replaced both sets
+		ap_reset_timings();
 		g_sent_unconfirmed.clear();
 		g_hosted_journal.clearBinding();
 		ap_seedcfg_parse_json(slotData);
@@ -1192,10 +1244,12 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			g_ap->SetNotify({g_pad_hints.key});
 			g_ap->Get({g_pad_hints.key});
 		}
+		// Held IDs are unique. Each is tested once against the Connected
+		// snapshot. Sending another ID cannot settle this one.
+		ap_locs_refresh();
 		APHeldCheckFlush heldFlush = g_held_checks.onConnected(
 		    connectedSeed, g_slot,
 		    [](int64_t code) {
-			    ap_locs_refresh(); // an earlier flush in this pass may have sent checks
 			    return g_locs_chk.count(code) != 0;
 		    },
 		    [](int64_t code) { return ap_net_try_send_location(code); });
@@ -1205,16 +1259,18 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			std::vector<int64_t> outstanding;
 			if (!g_hosted_journal.outstanding(outstanding))
 				AP_LogLine("[AP NET] could not read all pending hosted checks\n");
-			const auto checked = g_ap->get_checked_locations();
-			const auto missing = g_ap->get_missing_locations();
+			// A held resend is optimistically checked in our snapshot, but
+			// never evidence for deleting a marker. Only the server can ACK.
 			for (int64_t code : outstanding)
 			{
-				if (checked.count(code))
+				if (g_sent_unconfirmed.count(code))
+					continue;
+				if (g_locs_chk.count(code))
 				{
 					if (!g_hosted_journal.acknowledge(code))
 						AP_LogLine("[AP NET] could not clear an acknowledged check\n");
 				}
-				else if (missing.count(code) && !g_sent_unconfirmed.count(code))
+				else if (g_locs_miss.count(code))
 					ap_net_try_send_location(code);
 			}
 		}
@@ -1268,6 +1324,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		for (int64_t code : codes)
 		{
 			g_sent_unconfirmed.erase(code);
+			if (g_connected && !g_rejected) ap_measure_response(code);
 			if (g_connected && !g_rejected)
 				g_held_checks.acknowledge(code);
 			if (g_connected && !g_rejected && !g_hosted_journal.acknowledge(code))
@@ -1504,6 +1561,9 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			return; // a refused seed's items must never enter the queue
 		AP_ReceivedBatchAppend(items, g_items, g_items_player, g_items_index,
 		                       g_items_location, g_items_flags, g_pending_checks);
+		if (g_response_timer && g_connected && !g_hosted_journal.active())
+			for (const auto &item : items)
+				if (item.player == g_ap->get_player_number()) ap_measure_response(item.location);
 		// #147: a reconnect catch-up can contain hundreds or thousands of items.
 		// This handler runs inline inside apclientpp poll() on the game thread, so
 		// the former fprintf per item amplified one packet into an unbounded run of
@@ -1844,9 +1904,20 @@ static bool ap_net_try_send_location(int64_t code)
 	bool sent = false;
 	AP_NET_GUARD("send_location", {
 		g_ap->LocationChecks({code});
+		ap_measure_send(code);
 		if (g_hosted_journal.active())
 			g_sent_unconfirmed.insert(code);
-		ap_locs_invalidate(); // the library marks the code checked locally
+		// The hosted overlay moves this one code immediately. Preserve a
+		// pending full refresh (e.g. after RoomUpdate) and the solo library's
+		// authority over its own set. Readers still see every revision.
+		if (g_hosted_journal.active() && !g_locs_stale)
+		{
+			g_locs_chk.insert(code);
+			g_locs_miss.erase(code);
+			++g_locs_revision;
+		}
+		else
+			ap_locs_invalidate();
 		g_pending_checks.insert(code); // #85: in flight until its receipt drains
 		sent = true;
 	});
@@ -1868,6 +1939,7 @@ extern "C" void ap_net_hold_checks(int hold)
 
 extern "C" void ap_net_send_location(long long location_code)
 {
+	++g_send_attempts;
 	if (g_hold_checks)
 		return;
 	const int64_t code = (int64_t)location_code;
@@ -1878,9 +1950,11 @@ extern "C" void ap_net_send_location(long long location_code)
 	// reconnect.
 	if (g_rejected)
 		return;
+	if (g_journal_timer) g_journal_timer(1);
 	ap_solo_journal_append(code);
 	if (!g_hosted_journal.record(code))
 		AP_LogLine("[AP NET] could not persist hosted check before sending\n");
+	if (g_journal_timer) g_journal_timer(0);
 	if (ap_net_try_send_location(code))
 		return;
 	if (g_ap && g_connected)

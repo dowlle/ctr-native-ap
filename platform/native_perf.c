@@ -390,6 +390,9 @@ int NativePerf_ConfigureFromArgs(int argc, char **argv)
 
 	if (!perfEnabled)
 	{
+#if defined(CTR_AP) && defined(CTR_AP_FRAME_CAPTURE)
+		AP_PerfCaptureStart();
+#endif
 		return 0;
 	}
 
@@ -431,6 +434,9 @@ int NativePerf_ConfigureFromArgs(int argc, char **argv)
 	fprintf(s_gpuCsvFile, "renderer_frame_index,gpu_ms\n");
 	fflush(s_gpuCsvFile);
 	s_enabled = 1;
+#ifdef CTR_AP
+	AP_PerfCaptureStart();
+#endif
 
 	Platform_Log("[CTR Perf] capturing frame times: %s\n", s_csvPath);
 	Platform_Log("[CTR Perf] capturing GPU frame times: %s\n", s_gpuCsvPath);
@@ -445,6 +451,13 @@ int NativePerf_IsEnabled(void)
 void NativePerf_Shutdown(void)
 {
 	FILE *summaryFile;
+#ifdef CTR_AP
+	char path[NATIVE_PERF_PATH_MAX];
+	if (!s_enabled)
+		AP_PerfCaptureSave("ctr-frame-times.csv");
+	else if (NativePath_Join(path, sizeof path, NativeStr8_FromCString(s_outputDir), NATIVE_STR8_LIT("ctr-frame-times.csv")))
+		AP_PerfCaptureSave(path);
+#endif
 
 	if (!s_enabled)
 	{
@@ -522,6 +535,9 @@ void NativePerf_BeginFrame(const struct NativePerfFrameInfo *info)
 	memset(s_scopeStartCounter, 0, sizeof(s_scopeStartCounter));
 
 	s_frameBeginInfo = *info;
+#ifdef CTR_AP
+	AP_PerfCpuIndex(s_frameIndex);
+#endif
 	NativeAudio_GetOutputStats(&s_beginUnderrunFrames, &s_beginOverflowFrames, &s_beginQueuedFrames);
 	s_frameStartCounter = SDL_GetPerformanceCounter();
 	s_frameOpen = 1;

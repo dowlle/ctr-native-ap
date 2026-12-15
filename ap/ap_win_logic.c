@@ -31,7 +31,13 @@
 
 static AP_ItemIdTally g_wl_tally;
 static AP_ItemIdTally g_location_tally;
+static unsigned g_location_tally_revision;
 static AP_WinStakesLatch g_wl_latch;
+
+unsigned AP_LocationTallyRevision(void)
+{
+	return g_location_tally_revision;
+}
 
 void AP_WinLogicTallyReset(void)
 {
@@ -39,6 +45,7 @@ void AP_WinLogicTallyReset(void)
 	int known;
 	AP_ItemIdTallyReset(&g_wl_tally);
 	AP_ItemIdTallyReset(&g_location_tally);
+	++g_location_tally_revision;
 	// Review minor 1: a decision made under another seed or slot never applies
 	// to a loss after this connect. A same-seed, same-slot reconnect keeps it.
 	// The hash covers the full names; the 96-byte copies elsewhere truncate.
@@ -52,6 +59,7 @@ void AP_WinLogicTallyItem(long long itemId, long long location, unsigned flags)
 {
 	AP_ItemIdTallyReceive(&g_wl_tally, itemId, location, flags);
 	AP_ItemIdTallyAdd(&g_location_tally, itemId);
+	++g_location_tally_revision;
 }
 
 // ── Leaf inputs ──

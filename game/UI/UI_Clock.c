@@ -71,7 +71,13 @@ void UI_DrawRaceClock(u16 paramX, u16 paramY, u32 flags, struct Driver *driver)
 	// milliseconds elapsed in race
 	msElapsed = driver->timeElapsedInRace;
 
-	if (gGT->numLaps == 7)
+	int longClock = gGT->numLaps == 7;
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+	// Penalties alone can push a three-lap relic race past ten minutes.
+	if (msElapsed >= 10 * MINUTE && AP_RelicRuntimeActive())
+		longClock = 1;
+#endif
+	if (longClock)
 	{
 		// less than 99:59:99
 		if (msElapsed / 0x8ca00 < 10)
@@ -82,7 +88,6 @@ void UI_DrawRaceClock(u16 paramX, u16 paramY, u32 flags, struct Driver *driver)
 		}
 	}
 
-	// if numLaps is not 7
 	else
 	{
 		// less than 9:59:99
@@ -166,7 +171,7 @@ void UI_DrawRaceClock(u16 paramX, u16 paramY, u32 flags, struct Driver *driver)
 		strFlags_but_its_also_posY = (u16)((gGT->timer & 2) == 0) << 2;
 	}
 
-	if (gGT->numLaps == 7)
+	if (longClock)
 	{
 		// String for amount of time in total race
 		totalTimeString = rdata.s_timeString_empty;
@@ -177,7 +182,6 @@ void UI_DrawRaceClock(u16 paramX, u16 paramY, u32 flags, struct Driver *driver)
 		strOffset = 1;
 	}
 
-	// if number of laps is not 7
 	else
 	{
 		// String for amount of time in lap

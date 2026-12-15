@@ -49,7 +49,7 @@ static int ap_recv_count_foreign[AP_ITEM_INDEX_COUNT] = {0};
 // silently loses foreign receipts from the verifier's view.
 // Includes the additive trial letters at indexes 194..199, not only traps.
 // Character looks (JL2) follow the traps: Joe Mama is index 215.
-#define AP_VERIFY_ITEM_INDEX_COUNT (AP_LOOK_KOMODO_MOE_ITEM_INDEX + 1) // includes #248 (207) and the looks
+#define AP_VERIFY_ITEM_INDEX_COUNT 217 // includes Progressive Time Crates
 CTR_STATIC_ASSERT(AP_VERIFY_ITEM_INDEX_COUNT > AP_LOOK_KOMODO_MOE_ITEM_INDEX);
 CTR_STATIC_ASSERT(AP_VERIFY_ITEM_INDEX_COUNT > AP_TRAP_ITEM_INDEX_MAX);
 CTR_STATIC_ASSERT(AP_VERIFY_ITEM_INDEX_COUNT > AP_TURBOGRANT_ITEM_INDEX);

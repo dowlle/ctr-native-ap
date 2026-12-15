@@ -39,6 +39,11 @@ int NativeGpu_HasPendingSplits(void);
 #define AP_TPAGE_TRIAL_LETTER_BIT 0x4000
 #define AP_TPAGE_SIDELOAD_MASK (AP_TPAGE_SIDELOAD_BIT | AP_TPAGE_TRIAL_LETTER_BIT)
 #define AP_TPAGE_TIME_CRATE_BITS AP_TPAGE_SIDELOAD_MASK
+// The low page bits are unused by sideloaded RGBA samplers. Time-crate
+// page zero remains the ordinary track-fill atlas.
+#define AP_RELIC_TEXTURE_PAGES 2
+#define AP_RELIC_TEXTURE_SIZE 256
+void NativeGpu_SetRelicTexture(unsigned page, unsigned int texture);
 
 void NativeGpu_SetSideloadTexture(unsigned int texture, int width, int height);
 void NativeGpu_SetTrialLetterTexture(unsigned int texture, int width, int height);

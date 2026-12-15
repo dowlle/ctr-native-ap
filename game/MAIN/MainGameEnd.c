@@ -27,7 +27,9 @@ void MainGameEnd_SoloRaceGetReward(int subtractTimeCrateBonus)
 	// entry, whatever the time. The all-crates bonus can push raceTime below
 	// zero, so its zeroed scratch table alone would still offer a record. The
 	// Time Trial part below would touch the engine host's save flags.
-	if (CustomTrack_KeepsNoScores(gGT->levelID)
+	// A weighted race can freeze far more time than a normal relic attempt.
+	// Keep its result out of the player's original retail records too.
+	if (CustomTrack_KeepsNoScores(gGT->levelID) || AP_RelicRuntimeActive()
 #ifdef CTR_CUSTOM_PACKAGES
 	    || AP_TrackFillOfflineTarget(0) > 0
 #endif

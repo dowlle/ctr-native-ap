@@ -149,8 +149,10 @@ static void capture_panel(const char *prefix, const char *name, void (*draw)(voi
     char path[1024];
     snprintf(path,sizeof path,"%s-%s.rgba",prefix,name);
     FILE *f=fopen(path,"wb"); assert(f);
+    ap_tracker_draw.count = 0;
     AP_TrackerRect(0,0,TRACKER_W,TRACKER_H,AP_TrackerRGBA(20,27,35,255));
     draw();
+    AP_TrackerRepaint();
     assert(fwrite(ap_tracker.canvas,4,TRACKER_W*TRACKER_H,f)==TRACKER_W*TRACKER_H);
     fclose(f);
 }
@@ -159,6 +161,7 @@ static void capture(const char *prefix, const char *name) {
 }
 
 static int panel_has_colour(int x, int y, uint32_t colour) {
+    AP_TrackerRepaint();
     for (int dy = 0; dy < 18; ++dy)
         for (int dx = 0; dx < 20; ++dx)
             if (ap_tracker.canvas[(y + dy) * TRACKER_W + x + dx] == colour) return 1;
@@ -166,6 +169,7 @@ static int panel_has_colour(int x, int y, uint32_t colour) {
 }
 
 static void marker_tests(void) {
+    ap_tracker_draw.count = 0;
     ap_tracker.canvas = calloc(TRACKER_W * TRACKER_H, 4);
     assert(ap_tracker.canvas);
     for (int state = 0; state < 3; ++state) {
@@ -182,16 +186,19 @@ static void marker_tests(void) {
 }
 
 static void wumpa_mark_test(void) {
+    ap_tracker_draw.count = 0;
     ap_tracker.canvas = calloc(TRACKER_W * TRACKER_H, 4);
     assert(ap_tracker.canvas);
     /* Drawing with no room location must leave even the tick area untouched. */
     absent_code = 100;
     AP_TrackerDrawWumpaMark(0,0,100,0);
     AP_TrackerDrawWumpaMark(0,0,0,1);
+    AP_TrackerRepaint();
     for (int i=0;i<TRACKER_W*TRACKER_H;i++) assert(!ap_tracker.canvas[i]);
     absent_code = 0;
     checked_code = 100;
     AP_TrackerDrawWumpaMark(0,0,100,1);
+    AP_TrackerRepaint();
     int pixels=0;
     for (int i=0;i<TRACKER_W*TRACKER_H;i++) pixels += ap_tracker.canvas[i] != 0;
     assert(pixels);
@@ -209,8 +216,10 @@ static void cup_card_test(void) {
     for (int mask=0;mask<4;mask++) {
         shared_pending = mask & 1;
         cup_pickups_pending = (mask >> 1) & 1;
+        ap_tracker_draw.count = 0;
         AP_TrackerRect(0,0,376,126,0);
         AP_TrackerDrawContentNode(&node,0,0);
+        AP_TrackerRepaint();
         int green=0, white=0;
         for (int y=62;y<83;y++) for (int x=312;x<338;x++) {
             uint32_t pixel = ap_tracker.canvas[y*TRACKER_W+x];

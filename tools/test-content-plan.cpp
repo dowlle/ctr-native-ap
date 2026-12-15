@@ -132,6 +132,34 @@ int main(int argc, char **argv) {
     {
         std::ifstream input("tools/fixtures/content-plan/track-fill.json");
         const J fill = J::parse(input);
+        J weighted = fill;
+        auto &plan = weighted["content_plan"];
+        plan["required_features"].push_back("relic_boxes_v1");
+        plan["relic_boxes"] = {{"mode","cycling"}, {"behavior","simultaneous_shared"},
+            {"interval_ms",2000}, {"min_ms",500}, {"max_ms",10000}, {"seed",UINT32_MAX},
+            {"track_balanced",true}, {"weights",std::vector<int>(21,-1)}};
+        expect(parse(weighted) && bind_room(weighted) && ctr_cfg.relic_boxes.seed == UINT32_MAX &&
+               ctr_cfg.relic_boxes.mode == CTR_RELIC_CYCLING &&
+               ctr_cfg.relic_boxes.behavior == CTR_RELIC_SIMULTANEOUS_SHARED, "weighted fill room");
+        ap_seedcfg_parse_json(J::object());
+        expect(!ctr_cfg.relic_boxes.mode, "legacy room clears weighted settings");
+        expect(parse(weighted) && bind_room(weighted), "weighted room reconnects");
+        for (auto bad : std::vector<J>{-1, 0.1, true, UINT64_C(4294967296)}) {
+            J room = weighted;
+            room["content_plan"]["relic_boxes"]["seed"] = bad;
+            refuse(room, "reject malformed relic box seed");
+            expect(!ctr_cfg.relic_boxes.mode, "refused room clears weighted settings");
+        }
+        for (const auto &bad : std::vector<J>{{{"behavior","global"}}, {{"min_ms",499}},
+                {{"max_ms",10001}}, {{"track_balanced",false}}, {{"weights",std::vector<int>(21,0)}},
+                {{"weights",std::vector<int>(22,1)}}, {{"extra",1}}}) {
+            J room = weighted;
+            room["content_plan"]["relic_boxes"].update(bad);
+            refuse(room, "reject malformed relic box configuration");
+        }
+        plan["required_features"].erase(plan["required_features"].end()-1);
+        refuse(weighted, "require relic box capability");
+        expect(parse(fill) && !ctr_cfg.relic_boxes.mode, "regular room clears relic box configuration");
         auto set_fill_switch = [](bool enabled) {
 #ifdef _WIN32
             _putenv_s("CTR_TRACK_FILL", enabled ? "1" : "");
@@ -634,10 +662,13 @@ int main(int argc, char **argv) {
     const uint64_t room_identity = ap_content_plan_room_identity();
     expect(room_identity != 0, "a bound plan supplies a room identity from admission");
     expect(original_epoch != 0, "nonzero admitted epoch");
+    expect(!ap_content_plan_pad(-1) && !ap_content_plan_pad(111) && !ap_content_plan_pad(999),
+           "sparse pad index rejects out-of-range IDs");
     int occupied = 0, custom = 0, empty = 0;
     for (int id = 0; id <= 110; ++id) {
         const auto *p = ap_content_plan_pad(id);
         if (!p) continue;
+        expect(p->physical == id, "pad index returns the physical owner");
         if (!p->occupied) { ++empty; continue; }
         ++occupied;
         expect(p->hub >= 25 && p->hub <= 29 && p->trophy_location > 0 && p->entry_id[0], "owned pad route");

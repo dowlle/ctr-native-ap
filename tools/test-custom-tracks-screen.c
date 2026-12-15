@@ -8,7 +8,7 @@
    installs), every action of the old Custom Content and Track Library pages
    reachable (the proposal's migration table), Library union and filters,
    versions, search cancel, export and relic times only inside a track's
-   details, This Seed rows and Install missing overview, the hosted importer
+   details, This Seed rows and download review, the hosted importer
    and its follow-up, a dropped patch, and that every frame's text stays in
    its panel, inside the menu, without overlaps, also with 640-character
    names and long errors.
@@ -158,6 +158,15 @@ static int seedActive, seedConnected, seedSelected, seedBusy, seedStarts, seedRe
 static int planResult = AP_SEED_PLAN_OK, legacyState = AP_CT_DOWNLOAD_IDLE;
 static struct AP_SeedContentRow room[AP_SEED_ROWS_MAX];
 static int roomCount;
+static int seedRowsBuilt;
+static uint32_t consentGen, registryGen;
+static uint64_t roomEpoch = 1;
+/* Changing the number of tracks means a different room in these fixtures. */
+uint64_t ap_content_plan_epoch(void) { return (roomEpoch << 16) | roomCount; }
+unsigned AP_StateGen(void) { return seedRescans; }
+uint32_t ap_track_consent_generation(void) { return consentGen; }
+uint32_t ap_track_registry_generation(void) { return registryGen; }
+int ap_track_registry_status(int *source, char *d, int n) { (void)source; (void)d; (void)n; return 0; }
 static char seedName[64] = "";
 int AP_SeedContentActive(void) { return seedActive; }
 const ctr_content_package *ap_content_plan_package(int i) { (void)i; return NULL; }
@@ -165,13 +174,26 @@ const ctr_content_package *ap_content_plan_package(int i) { (void)i; return NULL
 int ap_content_track_fill_available(const char *levSha, const char *vrmSha, unsigned int laps) { (void)levSha; (void)vrmSha; (void)laps; return 0; }
 enum CustomTrackAdmission CustomTrackLibrary_Admission(const struct CustomTrackLibraryEntry *entry, int timeTrial) { (void)entry; (void)timeTrial; return CTR_ADMISSION_DISCOVERED; }
 int ap_net_is_connected(void) { return seedConnected; }
-int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max) { int i; for (i = 0; i < roomCount && i < max; i++) rows[i] = room[i]; return i; }
+int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max) { int i; seedRowsBuilt++; for (i = 0; i < roomCount && i < max; i++) rows[i] = room[i]; return i; }
+int AP_SeedContentPreviewRows(const struct AP_SeedContentRow *rows, int n,
+                              int *plan, int *count, uint64_t *bytes, char *reason, size_t reasonSize)
+{
+    return ap_seed_install_plan(rows, n, seedBusy, plan, count, bytes, reason, reasonSize);
+}
 int AP_SeedContentInstallPreview(int *plan, int *count, uint64_t *bytes, char *reason, size_t reasonSize)
 {
-    return ap_seed_install_plan(room, roomCount, seedBusy, plan, count, bytes, reason, reasonSize) == AP_SEED_PLAN_OK && planResult == AP_SEED_PLAN_OK
-           ? AP_SEED_PLAN_OK : (snprintf(reason, reasonSize, "%s", planResult != AP_SEED_PLAN_OK ? "The room changed." : reason), AP_SEED_PLAN_ALL_READY);
+    return ap_seed_install_plan(room, roomCount, seedBusy || planResult == AP_SEED_PLAN_BUSY,
+                                plan, count, bytes, reason, reasonSize);
 }
 int AP_SeedContentInstallStart(char *m, size_t n) { seedStarts++; snprintf(m, n, "Installing 1 track..."); return 1; }
+int AP_SeedContentInstallReviewed(const struct AP_SeedReview *review, char *m, size_t n)
+{
+    int plan[AP_SEED_ROWS_MAX], count = 0;
+    uint64_t bytes;
+    if (AP_SeedContentInstallPreview(plan, &count, &bytes, m, n) != AP_SEED_PLAN_OK ||
+        !ap_seed_review_matches(review, ap_content_plan_epoch(), room, plan, count)) return 0;
+    return AP_SeedContentInstallStart(m, n);
+}
 int AP_SeedContentInstallTick(char *m, size_t n) { (void)m; (void)n; return seedBusy; }
 int AP_SeedContentInstallBusy(void) { return seedBusy; }
 void AP_SeedContentRegistryRetry(void) { registryRetries++; }
@@ -328,6 +350,62 @@ void UI_DrawTrackCredit(const char *credit, int x, int y, int width, int mode)
 }
 #include "../game/230/MM_CustomImport.c"
 #include "../game/230/MM_CustomManager.c"
+static int fromHub;
+static int Config_FromHub(void) { return fromHub; }
+#include "../ap/ap_track_collections.h"
+static int savedGroup, savedPicks, groupSolo;
+static struct AP_CollectionRow fixtureTrack = {"Coco Park 2025", "1.0", "track", 0, 0, 0};
+int AP_CollectionOpen(void) { return savedGroup; }
+const char *AP_CollectionError(void) { return "Check collections."; }
+const char *AP_CollectionName(int index) { (void)index; return "Favorites"; }
+int AP_CollectionSize(int index) { return index < 0 ? 0 : savedPicks; }
+int AP_CollectionEdit(int index, const char *name, const struct CustomTrackLibrary *library)
+{
+    (void)name; (void)library;
+    fixtureTrack.picked = AP_CollectionSize(index);
+    return 1;
+}
+const struct AP_CollectionRow *AP_CollectionTrack(int row) { (void)row; return &fixtureTrack; }
+int AP_CollectionToggle(int row) { (void)row; return fixtureTrack.picked = !fixtureTrack.picked; }
+int AP_CollectionSave(void) { savedGroup = 1; savedPicks = fixtureTrack.picked; return 0; }
+static int fileCount, fileExports, fileReads, fileAccepts, fileCancels, fileRefused;
+int AP_CollectionFiles(void) { return fileCount; }
+const char *AP_CollectionFileName(int file) { return file ? "Other.json" : "Friends.json"; }
+int AP_CollectionReviewFile(int file, const struct CustomTrackLibrary *library)
+{
+    CHECK(file == 0 && library == &s_contentLibrary);
+    ++fileReads;
+    return fileRefused ? -1 : 9;
+}
+int AP_CollectionShareFile(int index, char *out, size_t capacity)
+{
+    CHECK(index == 0);
+    ++fileExports;
+    snprintf(out, capacity, "solo/collections/list-001.json");
+    return 1;
+}
+const char *AP_CollectionReviewName(void) { return "Weekend racing"; }
+const struct AP_CollectionRow *AP_CollectionReviewTrack(int row)
+{
+    static const struct AP_CollectionRow missing = {"Country Speedway", "1.3.0", "", 1, 0, 1};
+    static const struct AP_CollectionRow absent = {"Glazed Desert", "1.0.2", "", 1, 1, 0};
+    return !row ? &missing : row == 8 ? &absent : &fixtureTrack;
+}
+const char *AP_CollectionReviewFiles(int row)
+{
+    static char files[260];
+    memset(files, 'a', 259); files[row ? 129 : 259] = 0;
+    return files;
+}
+void AP_CollectionCancel(void) { ++fileCancels; }
+int AP_CollectionAccept(void) { ++fileAccepts; return fileRefused ? -1 : savedGroup++; }
+int AP_CollectionExport(int index, int solo)
+{
+    (void)index;
+    groupSolo = solo;
+    readyYamlState = AP_SOLO_JOB_RUNNING;
+    return 1;
+}
 #include "../game/230/MM_CustomTracks.c"
 
 static void layout_checks(void)
@@ -337,7 +415,8 @@ static void layout_checks(void)
     {
         const struct Box *a = &boxes[i];
         /* Text in a panel's band stays inside that panel. */
-        for (j = 0; j < npanels && !MM_CustomImport_Active() && s_importStage != IMPORT_RESULT; j++)
+        for (j = 0; j < npanels && ((!MM_CustomImport_Active() && s_importStage != IMPORT_RESULT) ||
+                                     s_importStage == IMPORT_CONFIRM); j++)
         {
             const RECT *p = &panels[j];
             if (a->y >= p->y && a->y < p->y + p->h && a->x >= p->x && a->x < p->x + p->w)
@@ -572,7 +651,7 @@ int main(void)
     s_contentStoreWanted = 0;
     frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL); CHECK(s_contentStoreWanted == 1 && refreshStarts == 2);
     s_contentStoreWanted = 0; s_ctMessage[0] = 0;
-    frame(BTN_DOWN, "library-bulk-export"); CHECK(s_ctControlSel[0] == 4 && has("Export Ready YAML"));
+    frame(BTN_DOWN, "library-bulk-export"); CHECK(s_ctControlSel[0] == 4 && has("Export tracks"));
     frame(BTN_CROSS | BTN_SQUARE, NULL);
     CHECK(readyYamlStarts == 1 && s_ctExporting && s_ctFocus == CT_FOCUS_CONTROLS);
     revisit();
@@ -594,11 +673,64 @@ int main(void)
     s_saphiQuery[0] = 0;
     frame(BTN_SQUARE, NULL); CHECK(s_ctFocus == CT_FOCUS_LIST);
 
+    /* Combine mode and source filters. Collection edits commit only on Save. */
+    frame(BTN_SQUARE, NULL); s_ctControlSel[0] = 5;
+    frame(BTN_RIGHT, NULL); frame(0, "library-mode");
+    CHECK(s_ctMode == CT_MODE_ARCADE && has("Mode: Arcade"));
+    for (int i = 0; i < s_ctItemCount; ++i)
+    {
+        struct CT_LibView item;
+        CT_View(&s_ctItems[i], &item);
+        CHECK(item.installed ? item.installed->local.arcade : (item.source && (item.source->modeTags & 1)));
+    }
+    frame(BTN_LEFT, NULL); frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL);
+    frame(0, "collections-new"); CHECK(s_ctSub == CT_COLLECTION_LIST && has("New collection"));
+    frame(BTN_CROSS, NULL); CHECK(s_contentSearchEditing);
+    strcpy(s_ctCollectionName, "Favorites"); textResult = 1; frame(0, NULL);
+    frame(BTN_CROSS, "collections-edit"); CHECK(s_ctDraftPicks == 1 && !savedGroup);
+    CHECK(has("v1.0") && has("Installed"));
+    fixtureTrack.missingRelic = 1;
+    frame(0, "collections-missing-relic"); CHECK(has("Relic files missing"));
+    fixtureTrack.missingRelic = 0;
+    frame(BTN_SQUARE, NULL); CHECK(savedGroup && savedPicks && has("Versions saved"));
+    frame(BTN_SQUARE, NULL); frame(BTN_CROSS, NULL); CHECK(!s_ctDraftPicks);
+    frame(BTN_TRIANGLE, NULL); CHECK(savedPicks && s_ctSub == CT_COLLECTION_LIST);
+    frame(BTN_CROSS, "collections-actions"); CHECK(has("Save for Play Solo"));
+    CHECK(has("Export collection"));
+    frame(BTN_UP, NULL); frame(BTN_CROSS, "collections-exported");
+    CHECK(fileExports == 1 && has("solo/collections") && has("list-001"));
+    frame(BTN_TRIANGLE, NULL); frame(BTN_UP, NULL); CHECK(has("Import collection"));
+    frame(BTN_CROSS, "collections-empty"); CHECK(has("No JSON files") && !fileReads);
+    fileCount = 2; frame(BTN_SQUARE, "collections-files"); CHECK(has("Friends.json") && !fileReads);
+    fileRefused = 1; frame(BTN_CROSS, NULL); CHECK(has("Check collections") && !fileAccepts);
+    fileRefused = 0; frame(BTN_CROSS, "collections-review");
+    CHECK(s_ctSub == CT_COLLECTION_REVIEW && has("No Relic") && has("2 missing") && !fileAccepts);
+    frame(BTN_UP, "collections-review-end"); CHECK(has("Glazed Desert") && has("Missing"));
+    frame(BTN_CROSS, NULL); CHECK(!fileAccepts && s_ctSub == CT_COLLECTION_REVIEW);
+    frame(BTN_TRIANGLE, NULL); CHECK(fileCancels == 1 && !fileAccepts && savedGroup == 1);
+    frame(BTN_CROSS, NULL); fileRefused = 1; frame(BTN_SQUARE, NULL);
+    CHECK(fileAccepts == 1 && savedGroup == 1 && s_ctSub == CT_COLLECTION_REVIEW);
+    fileRefused = 0; frame(BTN_SQUARE, NULL);
+    CHECK(fileAccepts == 2 && savedGroup == 2 && s_ctSub == CT_COLLECTION_LIST && s_ctGroup == 1);
+    frame(BTN_UP, NULL); frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_COLLECTION_ACTIONS);
+    frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL); CHECK(groupSolo && s_ctExporting == 2);
+    readyYamlState = AP_SOLO_JOB_DONE;
+    frame(0, NULL); frame(BTN_TRIANGLE, NULL); frame(BTN_SQUARE, NULL);
+    CHECK(s_ctFocus == CT_FOCUS_LIST);
+
+    strcpy(s_saphiQuery, "no match");
+    frame(0, "library-no-match"); CHECK(!s_ctItemCount && has("Clear filters") && has("0/0"));
+    frame(BTN_CROSS, NULL); CHECK(!s_saphiQuery[0] && s_ctItemCount && s_ctFocus == CT_FOCUS_LIST);
+
     /* 4. Actions on an installed Saphi track with an update. */
     select_track("Coco Park 2025");
     frame(0, "library-detail-update"); CHECK(has("Update available") || has("update"));
     frame(BTN_CROSS, "library-actions"); CHECK(s_ctFocus == CT_FOCUS_ACTIONS);
-    CHECK(has("Update to v1.1.0") && has("Versions") && has("Open source page") && has("Export YAML") && has("Relic times"));
+    CHECK(has("Update to v1.1.0") && has("Versions") && has("Track website") && has("Export YAML") && has("Relic times"));
+    CHECK(select_action("Race modes")); frame(BTN_CROSS, NULL); frame(0, "library-race-modes");
+    CHECK(has("Race modes") && has("Author 4") && has("Arcade, Time Trial"));
+    frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_ACTIONS);
+    CHECK(select_action("Update to v1.1.0"));
     frame(BTN_CROSS, NULL); CHECK(installStarts == 1 && s_saphiDownloading);
     frame(0, NULL); CHECK(has("Downloading..."));
     installResult = 1; frame(0, NULL); CHECK(!s_saphiDownloading && s_contentStoreWanted);
@@ -606,10 +738,11 @@ int main(void)
     /* Versions keeps the place: Back returns to the actions. */
     CHECK(select_action("Versions")); frame(BTN_CROSS, "library-versions");
     CHECK(s_ctSub == CT_SUB_VERSIONS && has("v1.1.0") && has("v1.0.0") && has("Installed"));
+    CHECK(has("Available") && has("v1.1.0 Arcade") && has("Keep v1.0.0"));
     frame(BTN_DOWN, NULL); CHECK(s_ctSubSel == 1);
     frame(BTN_CROSS, NULL); CHECK(installStarts == 1); /* 1.0.0 is installed: recheck */
     frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_ACTIONS && s_ctSub == CT_SUB_NONE && s_ctListSel[0] >= 0);
-    CHECK(select_action("Open source page")); frame(BTN_CROSS, NULL);
+    CHECK(select_action("Track website")); frame(BTN_CROSS, NULL);
     CHECK(urlOpens == 1 && !strcmp(lastURL, "https://www.projectsaphi.com/tracks/130"));
     /* A Ready installed revision has both export actions. */
     CHECK(select_action("Export YAML")); frame(BTN_CROSS, "library-export-store");
@@ -629,7 +762,7 @@ int main(void)
     select_track("Nightmare Fueled Slot 7");
     frame(0, NULL); CHECK(has("Imported"));
     frame(BTN_CROSS, NULL); CHECK(has("Recheck files"));
-    CHECK(select_action("Open source page")); frame(BTN_CROSS, NULL); CHECK(urlOpens == 1 && has("Imported from a patch"));
+    CHECK(select_action("Track website")); frame(BTN_CROSS, NULL); CHECK(urlOpens == 1 && has("Imported from a patch"));
     CHECK(select_action("Why YAML is unavailable"));
     frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_NONE && has("no known public source"));
     frame(BTN_TRIANGLE, NULL);
@@ -674,7 +807,7 @@ int main(void)
     frame(BTN_CROSS, NULL); CHECK(legacyStarts == 1 && s_ctLegacyDownload);
     legacyState = AP_CT_DOWNLOAD_SUCCEEDED; frame(0, NULL); CHECK(!s_ctLegacyDownload && verifies == 2);
     legacyState = AP_CT_DOWNLOAD_IDLE;
-    CHECK(select_action("Open source page")); frame(BTN_CROSS, NULL); CHECK(!strcmp(lastURL, pkg.sourceUrl));
+    CHECK(select_action("Track website")); frame(BTN_CROSS, NULL); CHECK(!strcmp(lastURL, pkg.sourceUrl));
     frame(BTN_TRIANGLE, NULL); frame(BTN_TRIANGLE, NULL); frame(BTN_TRIANGLE, NULL);
     pkgStatus.state = CTR_CT_MANAGER_NOT_INSTALLED; s_ctFilter = CT_FILTER_INSTALLED;
     frame(0, "library-empty"); CHECK(s_ctItemCount == 0 && has("No installed tracks"));
@@ -707,6 +840,7 @@ int main(void)
     seedConnected = 1;
     s_ctTab = CT_TAB_SEED; s_ctFocus = CT_FOCUS_TABS;
     frame(0, "seed-retail-only");
+    CHECK(!has("Ready 0/0"));
     CHECK(!has("No seed loaded") && has("no custom tracks") && has("AP_RetailOnly") && has("seed."));
     soloActive = 1; seedName[0] = 0; seedConnected = 0;
     frame(0, "seed-solo-starting");
@@ -724,9 +858,9 @@ int main(void)
     /* Refresh failure stays visible with local/package rows present. */
     s_ctTab = CT_TAB_LIBRARY; s_ctFocus = CT_FOCUS_TABS;
     s_saphiRefreshFailed = 1;
-    frame(0, "library-offline"); CHECK(has("Saphi refresh failed. Retry Refresh.") && has("refresh."));
+    frame(0, "library-offline"); CHECK(has("Could not refresh catalogue.") && has("refresh."));
     s_ctFocus = CT_FOCUS_LIST;
-    frame(0, NULL); CHECK(has("Saphi refresh failed"));
+    frame(0, NULL); CHECK(has("Could not refresh catalogue."));
     s_saphiRefreshFailed = 0;
     s_ctFocus = CT_FOCUS_TABS; s_saphiDownloading = 1;
     strcpy(s_saphiMessage, "Downloading 40%");
@@ -757,11 +891,21 @@ int main(void)
     roomCount = 5;
     revisit(); frame(0, "seed-tabs"); CHECK(s_ctTab == CT_TAB_SEED && s_ctFocus == CT_FOCUS_CONTROLS && s_ctControlSel[CT_TAB_SEED] == 0);
     /* A6-25: a seed with missing tracks lands on the page controls with
-       Install missing under the cursor; one press opens its overview, which
-       names the off-screen pause. */
-    CHECK(has("Install missing") && has("Ready 2/5"));
+       Review download under the cursor. One press opens the overview. */
+    CHECK(has("Review download") && has("Ready 2/5"));
     frame(BTN_CROSS, NULL);
-    CHECK(s_ctSub == CT_SUB_INSTALL && seedStarts == 0 && has("Leaving pauses the install queue."));
+    CHECK(s_ctSub == CT_SUB_INSTALL && seedStarts == 0 && has("2 more need attention"));
+    {
+        int built = seedRowsBuilt;
+        frame(0, NULL); frame(0, NULL);
+        CHECK(seedRowsBuilt == built && s_ctSub == CT_SUB_INSTALL);
+        consentGen++; frame(0, NULL); CHECK(seedRowsBuilt == ++built);
+        registryGen++; frame(0, NULL); CHECK(seedRowsBuilt == ++built);
+        roomEpoch++; frame(0, NULL); CHECK(seedRowsBuilt == ++built);
+        CHECK(s_ctSub == CT_SUB_NONE && seedStarts == 0);
+        seedRescans++; frame(0, NULL); CHECK(seedRowsBuilt == ++built);
+        frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INSTALL && seedStarts == 0);
+    }
     frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_CONTROLS && has("Nothing was installed"));
     frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_TABS);
     frame(BTN_DOWN, NULL); CHECK(s_ctFocus == CT_FOCUS_LIST);
@@ -771,7 +915,7 @@ int main(void)
     frame(BTN_DOWN, "seed-bundled"); CHECK(has("Comes with the client"));
     /* Track actions. */
     frame(BTN_UP, NULL); frame(BTN_CROSS, "seed-actions");
-    CHECK(has("Resolve track") && has("Verify / Setup") && has("Open source page") && has("Required files") && has("Installed copies"));
+    CHECK(has("Find local files") && has("Verify files") && has("Track website") && has("Required files") && has("Installed copies"));
     CHECK(select_action("Required files")); frame(BTN_CROSS, NULL); frame(0, "seed-required-files");
     CHECK(s_ctSub == CT_SUB_INFO && has("nightmarefueled") && has("slot 57"));
     frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_ACTIONS);
@@ -779,18 +923,18 @@ int main(void)
     CHECK(has("imported") && has("seed's version"));
     frame(BTN_TRIANGLE, NULL);
     /* Resolve a manual track: a rescan, then the instructions. */
-    CHECK(select_action("Resolve track")); { int before = seedRescans; frame(BTN_CROSS, NULL); CHECK(seedRescans == before + 1 && s_ctSub == CT_SUB_INFO); }
+    CHECK(select_action("Find local files")); { int before = seedRescans; frame(BTN_CROSS, NULL); CHECK(seedRescans == before + 1 && s_ctSub == CT_SUB_INFO); }
     frame(BTN_TRIANGLE, NULL);
     frame(BTN_TRIANGLE, NULL); CHECK(s_ctFocus == CT_FOCUS_LIST);
-    /* Resolve a downloadable track: the Install missing overview. */
+    /* A downloadable track opens the review. */
     s_ctListSel[1] = 1; frame(BTN_CROSS, NULL);
-    CHECK(select_action("Resolve track")); frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INSTALL);
+    CHECK(select_action("Review download")); frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INSTALL);
     frame(BTN_TRIANGLE, NULL); frame(0, NULL); CHECK(seedStarts == 0 && s_ctFocus == CT_FOCUS_CONTROLS && has("Nothing was installed"));
-    /* Page controls: Install missing shows the overview; Confirm installs once. */
+    /* The page controls also open the review. Confirm installs once. */
     s_ctControlSel[1] = 0;
     frame(BTN_CROSS, "seed-install-overview");
-    CHECK(s_ctSub == CT_SUB_INSTALL && has("Android") && has("Install missing: 1 track") &&
-          has("Leaving pauses the install queue."));
+    CHECK(s_ctSub == CT_SUB_INSTALL && has("Android") && has("1 track") &&
+          has("2 more need attention"));
     frame(BTN_CROSS, NULL); CHECK(seedStarts == 1 && s_ctSub == CT_SUB_NONE);
     seedBusy = 1; frame(0, "seed-installing"); CHECK(has("Installing..."));
     { int before = registryRetries; frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL); frame(0, NULL); CHECK(registryRetries == before && has("Wait for the install")); }
@@ -805,6 +949,53 @@ int main(void)
     for (int k = 0; k < roomCount; k++) room[k].scan = AP_SEED_SCAN_READY;
     revisit(); frame(0, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY);
     room[1].scan = AP_SEED_SCAN_NOT_INSTALLED; room[2].scan = AP_SEED_SCAN_MISMATCH;
+    /* A long permission note must not hide the rest of the manual repair path. */
+    {
+        struct AP_SeedContentRow manual = room[3];
+        manual.scan = AP_SEED_SCAN_NOT_INSTALLED;
+        manual.source = AP_SEED_SOURCE_NOT_ALLOWED;
+        manual.saphi_track_id = 123;
+        memset(manual.permission, 'p', sizeof manual.permission - 1);
+        manual.permission[sizeof manual.permission - 1] = 0;
+        memset(manual.folder, 'a', sizeof manual.folder - 1);
+        manual.folder[sizeof manual.folder - 1] = 0;
+        memset(manual.relic_revision, '1', sizeof manual.relic_revision - 1);
+        manual.relic_revision[sizeof manual.relic_revision - 1] = 0;
+        manual.main_present = 1;
+        manual.relic_present = 0;
+        CT_RequiredFiles(&manual);
+        CHECK(strstr(s_ctInfo, "projectsaphi.com/tracks/123"));
+        CHECK(strstr(s_ctInfo, "/original, then Rescan."));
+        frame(BTN_TRIANGLE, NULL);
+    }
+    /* A hub visit keeps the active save without exposing the library or importer. */
+    {
+        int starts = seedStarts;
+        fromHub = 1;
+        char hint[256];
+        struct AP_SeedContentRow manual = room[3];
+        manual.scan = AP_SEED_SCAN_NOT_INSTALLED;
+        ap_seed_instruction_for_menu(&manual, hint, sizeof hint, fromHub);
+        CHECK(strstr(hint, "main menu") && !strstr(hint, "Select:"));
+        CT_EnterPage(); frame(0, NULL);
+        CHECK(s_ctTab == CT_TAB_SEED && s_ctFocus == CT_FOCUS_CONTROLS && has("Review download"));
+        frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INSTALL);
+        roomEpoch++; frame(BTN_CROSS, NULL);
+        CHECK(seedStarts == starts && s_ctSub == CT_SUB_NONE);
+        frame(BTN_CROSS, NULL); frame(BTN_CROSS, NULL);
+        CHECK(seedStarts == starts + 1);
+        frame(BTN_TRIANGLE, NULL);
+        frame(BTN_R1, NULL); frame(BTN_LEFT, NULL); frame(BTN_SELECT, NULL);
+        CHECK(s_ctTab == CT_TAB_SEED && !MM_CustomImport_Active() && !has("Library"));
+        room[1].scan = room[2].scan = AP_SEED_SCAN_READY;
+        CT_EnterPage(); frame(0, NULL);
+        CHECK(s_ctTab == CT_TAB_SEED && has("Ready 5/5") && !consumed);
+        frame(BTN_CROSS, NULL); CHECK(s_ctFocus == CT_FOCUS_LIST);
+        frame(BTN_TRIANGLE, NULL); frame(BTN_TRIANGLE, NULL);
+        fromHub = 0; CT_EnterPage(); frame(0, NULL);
+        CHECK(s_ctTab == CT_TAB_LIBRARY);
+        room[1].scan = AP_SEED_SCAN_NOT_INSTALLED; room[2].scan = AP_SEED_SCAN_MISMATCH;
+    }
 
     /* 11b. A4-36: a list longer than seven rows draws the scroll bar, a shorter one does not. */
     {
@@ -822,15 +1013,77 @@ int main(void)
         roomCount = 5;
     }
 
+    /* A split package only asks for the missing Relic pair. If a pair changes
+       before approval, the new transfer requires its own review. */
+    {
+        struct AP_SeedContentRow backup[5];
+        int starts = seedStarts;
+        memcpy(backup, room, sizeof backup);
+        roomCount = 12;
+        for (int k = 1; k < roomCount; ++k)
+            row(k, "Installed track", "1.0", AP_SEED_SCAN_READY, AP_SEED_SOURCE_SAPHI);
+        row(0, "Country Speedway", "1.3.0", AP_SEED_SCAN_MISSING_FILE, AP_SEED_SOURCE_SAPHI);
+        room[0].main_present = 1;
+        room[0].relic_lev_bytes = 814372; room[0].relic_vrm_bytes = 458808;
+        strcpy(room[0].relic_revision, "1.3.1");
+        s_ctListSel[1] = 0;
+        revisit(); frame(0, "seed-split");
+        CHECK(has("Ready 11/12") && has("Relic files needed") && has("Country Speedway"));
+        frame(BTN_CROSS, "seed-split-review");
+        CHECK(s_ctSub == CT_SUB_INSTALL && has("Relic v1.3.1") && has("1.3 MB"));
+        room[0].main_present = 0;
+        frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_NONE && seedStarts == starts);
+        frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INSTALL);
+        planResult = AP_SEED_PLAN_BUSY;
+        frame(BTN_CROSS, NULL);
+        planResult = AP_SEED_PLAN_OK;
+        frame(0, "seed-retry");
+        CHECK(has("Retry download") && has("Main, Relic needed") && s_ctSub == CT_SUB_NONE && seedStarts == starts);
+        frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INSTALL && seedStarts == starts);
+        frame(BTN_TRIANGLE, NULL); CHECK(seedStarts == starts);
+        roomEpoch++;
+
+        /* Seven, eight and nine entries cross a page boundary. Exercise the
+           largest possible batch as well as a permission change on approval. */
+        const int counts[] = {7, 8, 9, 132};
+        const char *titles[] = {"Country Speedway", "Toasty Terrace", "Skater's Retreat",
+            "Nightmare Fueled", "DK Pass", "Android Alley", "Autumn Hills", "Snow Valley", "Beach Run"};
+        for (int j = 0; j < 4; ++j)
+        {
+            roomCount = counts[j];
+            for (int k = 0; k < roomCount; ++k)
+                row(k, k < 9 ? titles[k] : "More tracks", "1.0", AP_SEED_SCAN_NOT_INSTALLED, AP_SEED_SOURCE_SAPHI);
+            revisit(); frame(0, NULL);
+            frame(BTN_UP, NULL); frame(BTN_CROSS, NULL); CHECK(s_ctListSel[1] == 1);
+            frame(BTN_DOWN, NULL);
+            frame(BTN_CROSS, j == 2 ? "seed-batch" : NULL);
+            CHECK(s_ctSub == CT_SUB_INSTALL && has("Country Speedway"));
+            for (int k = 6; k < roomCount; k += 6)
+            {
+                frame(BTN_CROSS, NULL);
+                CHECK(s_ctSub == CT_SUB_INSTALL && s_ctSubSel == k && seedStarts == starts);
+            }
+            if (j == 2) { frame(0, "seed-batch-last"); CHECK(has("Page 2/2") && has("Beach Run")); }
+            if (j == 1) room[0].source = AP_SEED_SOURCE_NOT_ALLOWED;
+            frame(j == 0 ? BTN_TRIANGLE : BTN_CROSS, NULL);
+            if (j >= 2) ++starts;
+            CHECK(s_ctSub == CT_SUB_NONE && seedStarts == starts);
+            s_ctListSel[1] = 0;
+        }
+        memcpy(room, backup, sizeof backup);
+        roomCount = 5;
+    }
+
     /* 12. A room without a content plan that names the release profile. */
     seedActive = 0; seedSelected = 1; pkgStatus.state = CTR_CT_MANAGER_NOT_INSTALLED;
-    revisit(); frame(0, "seed-legacy"); CHECK(s_ctTab == CT_TAB_SEED && s_ctSeedCount == 1 && has("Install missing"));
-    /* A6-25: landing puts Install missing under the cursor, one press starts. */
+    revisit(); frame(0, "seed-legacy"); CHECK(s_ctTab == CT_TAB_SEED && s_ctSeedCount == 1 && has("Review download"));
+    /* Legacy rooms also review first. */
+    frame(BTN_CROSS, NULL); CHECK(!s_ctLegacyDownload && s_ctSub == CT_SUB_INSTALL);
     frame(BTN_CROSS, NULL); CHECK(legacyStarts == 2 && s_ctLegacyDownload);
     legacyState = AP_CT_DOWNLOAD_FAILED; frame(0, NULL); CHECK(!s_ctLegacyDownload);
     legacyState = AP_CT_DOWNLOAD_IDLE;
     frame(BTN_SQUARE, NULL); frame(BTN_CROSS, NULL); CHECK(s_ctFocus == CT_FOCUS_ACTIONS);
-    CHECK(select_action("Open source page")); frame(BTN_CROSS, NULL); CHECK(!strcmp(lastURL, pkg.sourceUrl));
+    CHECK(select_action("Track website")); frame(BTN_CROSS, NULL); CHECK(!strcmp(lastURL, pkg.sourceUrl));
     seedSelected = 0; seedActive = 1; pkgStatus.state = CTR_CT_MANAGER_READY;
     frame(BTN_TRIANGLE, NULL); frame(BTN_TRIANGLE, NULL); frame(BTN_TRIANGLE, NULL);
 
@@ -856,16 +1109,20 @@ int main(void)
     fakeSummary.items[0].offered = 1; strcpy(fakeSummary.items[0].title, "Lego Adventure track 3"); strcpy(fakeSummary.items[0].tags, "Race TT Arcade");
     fakeSummary.items[1].offered = 0; strcpy(fakeSummary.items[1].title, "Code changes"); strcpy(fakeSummary.items[1].reason, "Not a track");
     scanState = 1; frame(0, NULL); frame(0, "import-review");
-    frame(BTN_CROSS, NULL); CHECK(xdInstallStarts == 1);
+    frame(BTN_CROSS, "import-confirm"); CHECK(xdInstallStarts == 0 && has("Install 1 track"));
+    frame(BTN_TRIANGLE, NULL); CHECK(xdInstallStarts == 0 && s_importStage == IMPORT_REVIEW);
+    frame(BTN_CROSS, NULL); frame(BTN_CROSS, NULL); CHECK(xdInstallStarts == 1);
     installState = 1; frame(0, "import-result"); CHECK(has("Installed 1 track") || has("Installed 2 tracks"));
-    frame(BTN_CROSS, NULL); frame(0, "import-done"); CHECK(s_ctSub == CT_SUB_IMPORT_DONE && has("Show in Library") && has("Go to This Seed"));
+    frame(BTN_CROSS, NULL); frame(0, "import-done"); CHECK(s_ctSub == CT_SUB_IMPORT_DONE && has("View in Library") && has("Check This Seed"));
     CHECK(s_contentStoreWanted);
     frame(BTN_DOWN, NULL); { int before = seedRescans; frame(BTN_CROSS, NULL); CHECK(s_ctTab == CT_TAB_SEED && seedRescans == before + 1); }
     /* A failed scan reports the error and still offers the next steps. */
     s_ctTab = CT_TAB_IMPORT; s_ctFocus = CT_FOCUS_TABS;
     frame(BTN_CROSS, NULL); frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL); scanState = -2; frame(0, "import-failed");
     CHECK(has("does not match"));
-    frame(BTN_CROSS, NULL); frame(BTN_CROSS, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctFilter == CT_FILTER_INSTALLED);
+    frame(BTN_CROSS, NULL); frame(0, NULL); CHECK(has("Import failed"));
+    strcpy(s_saphiQuery, "Old filter");
+    frame(BTN_CROSS, NULL); CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctFilter == CT_FILTER_INSTALLED && !s_saphiQuery[0]);
 
     /* 14. A patch dropped on the window opens Import with it; Select is a shortcut. */
     s_ctFilter = CT_FILTER_ALL; s_ctTab = CT_TAB_LIBRARY; s_ctFocus = CT_FOCUS_LIST; scanState = -1;
@@ -892,7 +1149,11 @@ int main(void)
         fakeSummary.count = 2;
         scanState = 1; frame(0, NULL);
         CHECK(xdInstallStarts == before && s_importStage == IMPORT_REVIEW);
+        frame(BTN_SQUARE, NULL); CHECK(!s_importSelected[0]);
         s_importRow = fakeSummary.count; frame(BTN_CIRCLE, NULL);
+        CHECK(xdInstallStarts == before && s_importStage == IMPORT_CONFIRM && s_importSelected[0]);
+        frame(BTN_START, NULL); CHECK(s_importStage == IMPORT_REVIEW && !s_importSelected[0]);
+        frame(BTN_CIRCLE, NULL); frame(BTN_CIRCLE, NULL);
         CHECK(xdInstallStarts == before + 1);
         installState = 1; frame(0, "import-all-result");
         CHECK(has("Installed 2 tracks") && has("Not imported: 1"));
@@ -917,13 +1178,13 @@ int main(void)
     s_ctTab = CT_TAB_IMPORT; s_ctFocus = CT_FOCUS_TABS; scanState = -1;
     frame(BTN_CROSS, NULL); frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL);
     scanState = 1; frame(0, NULL); frame(0, "import-review-names");
-    CHECK(has("Placeholder name") || has("Name from") || has("Name of"));
+    CHECK(has("Temporary") && has("Rename"));
     {
         const int begins = textBegins, calls = setTitleCalls, before = xdInstallStarts;
         frame(BTN_L1, NULL); CHECK(textBegins == begins);
         frame(BTN_SELECT, NULL); CHECK(textBegins == begins + 1);
         strcpy(s_importEditText, "Sunset Raceway"); textResult = 1; frame(0, "import-name-commit");
-        CHECK(setTitleCalls == calls + 1 && !strcmp(lastTitle, "Sunset Raceway") && has("Sunset Raceway") && has("typed by you"));
+        CHECK(setTitleCalls == calls + 1 && !strcmp(lastTitle, "Sunset Raceway") && has("Sunset Raceway") && has("Custom name"));
         setTitleOk = 0; frame(BTN_SELECT, NULL); strcpy(s_importEditText, "Bad"); textResult = 1; frame(0, "import-name-refused");
         CHECK(has("Name refused")); setTitleOk = 1;
         frame(BTN_SELECT, NULL); frame(0, "import-name-editing"); CHECK(has("Name: ") && has("Keep") && has("Cursor"));
@@ -972,10 +1233,61 @@ int main(void)
             textResult = 2; frame(0, NULL);
         }
         frame(BTN_R1, NULL); CHECK(xdInstallStarts == before);
-        s_importRow = fakeSummary.count; frame(BTN_CROSS, NULL); CHECK(xdInstallStarts == before + 1);
+        s_importRow = fakeSummary.count; frame(BTN_CROSS, "import-confirm-rename");
+        CHECK(xdInstallStarts == before && s_importCancel && has("Renaming may replace a copy."));
+        frame(BTN_CROSS, NULL); CHECK(s_importStage == IMPORT_REVIEW && xdInstallStarts == before);
+        frame(BTN_CROSS, NULL); frame(BTN_UP, NULL); frame(BTN_CROSS, NULL); CHECK(xdInstallStarts == before + 1);
         installState = 1; frame(0, NULL); frame(BTN_CROSS, NULL); frame(BTN_TRIANGLE, NULL);
     }
     scanState = -1; installState = -1;
+
+    /* Existing manifest, different version with same title and a replaceable
+       old copy. The pending selections never touch the worker on Back. */
+    {
+        int before = xdInstallStarts;
+        struct CustomTrackLibraryEntry old = lib[0];
+        size_t oldCount = s_contentLibrary.count;
+        s_contentLibrary.count = 1;
+        lib[0].installed = 1;
+        lib[0].scanFailed = 0;
+        memset(lib[0].manifestSha256, 'd', 64);
+        lib[0].manifestSha256[64] = 0;
+        memset(&fakeSummary, 0, sizeof fakeSummary);
+        fakeSummary.count = 3;
+        for (int i = 0; i < 3; i++)
+        {
+            fakeSummary.items[i].offered = 1;
+            strcpy(fakeSummary.items[i].title, "Glacier");
+            memset(fakeSummary.items[i].pin, 'd' + i, 64);
+        }
+        fakeSummary.items[2].oldCopy = XDELTA_OLD_REPLACE;
+        s_ctTab = CT_TAB_IMPORT; s_ctFocus = CT_FOCUS_TABS;
+        frame(BTN_CROSS, NULL); frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL);
+        scanState = 1; frame(0, NULL); frame(0, "import-duplicates");
+        CHECK(!s_importSelected[0] && s_importSelected[1] && !s_importSelected[2]);
+        CHECK(has("Keep Glacier") && has("Add Glacier") && has("Skip Glacier"));
+        frame(BTN_CROSS, "import-confirm-selected"); CHECK(has("Install 1 track") && has("Skip 2"));
+        frame(BTN_TRIANGLE, NULL); frame(BTN_UP, NULL);
+        frame(BTN_CROSS, "import-confirm-replace");
+        CHECK(s_importCancel && has("Replace 1 old") && has("Recheck 1"));
+        frame(BTN_CROSS, NULL);
+        CHECK(xdInstallStarts == before && s_importStage == IMPORT_REVIEW);
+        CHECK(!s_importSelected[0] && s_importSelected[1] && !s_importSelected[2]);
+        frame(BTN_DOWN, NULL); frame(BTN_CROSS, NULL); frame(BTN_CROSS, NULL);
+        CHECK(xdInstallStarts == before + 1);
+        installState = 1; frame(0, NULL); frame(BTN_CROSS, NULL);
+        struct CustomTrackLibraryEntry second = lib[1];
+        entry(1, "Glacier", "1.0", 999, 1, 0);
+        strcpy(lib[1].manifestSha256, fakeSummary.items[1].pin);
+        s_contentLibrary.count = 2;
+        libraryBusy = 1; frame(BTN_CROSS, NULL); frame(0, NULL);
+        CHECK(s_ctTab == CT_TAB_LIBRARY && s_ctImportFocusPin && s_ctListSel[CT_TAB_LIBRARY] == 0);
+        libraryBusy = 0; frame(0, "import-library");
+        CHECK(!s_ctImportFocusPin && s_ctListSel[CT_TAB_LIBRARY] == 1 && has("Glacier"));
+        lib[1] = second;
+        scanState = -1; installState = -1;
+        lib[0] = old; s_contentLibrary.count = oldCount;
+    }
 
     /* 12. A4-74: only tracks whose author said yes are offered for download. */
     seedActive = 0; seedSelected = 0; roomCount = 0; seedBusy = 0; seedConnected = 0; seedName[0] = 0;
@@ -1024,7 +1336,7 @@ int main(void)
         /* The Versions list path, called directly: refused, nothing started. */
         CT_StartSaphiInstall(&cat[2], NULL);
         CHECK(installStarts == before && strstr(s_ctMessage, "has not allowed"));
-        CHECK(select_action("Open source page")); frame(BTN_CROSS, NULL);
+        CHECK(select_action("Track website")); frame(BTN_CROSS, NULL);
         CHECK(!strcmp(lastURL, "https://www.projectsaphi.com/tracks/130"));
     }
     frame(BTN_TRIANGLE, NULL);
@@ -1036,7 +1348,7 @@ int main(void)
     /* A Current Seed install (trackID zero, Saphi id recorded) keeps its source page. */
     lib[2].local.trackID = 0; lib[2].local.permissionTrackID = 120;
     select_track("Arabian Heights Night"); frame(BTN_CROSS, NULL);
-    CHECK(select_action("Open source page")); frame(BTN_CROSS, NULL);
+    CHECK(select_action("Track website")); frame(BTN_CROSS, NULL);
     CHECK(!strcmp(lastURL, "https://www.projectsaphi.com/tracks/120"));
     frame(BTN_TRIANGLE, NULL);
     lib[2].local.trackID = 120;
@@ -1087,28 +1399,36 @@ int main(void)
               strstr(s_ctInfo, "tracks/track-1/original"));
         s_ctSub = CT_SUB_NONE; s_ctFocus = CT_FOCUS_LIST; s_ctListSel[CT_TAB_SEED] = 1;
         CHECK(has_paged("(author has not allowed", "permission-seed-not-allowed"));
-        frame(BTN_CROSS, NULL); CHECK(select_action("Open source page")); frame(BTN_CROSS, NULL);
+        frame(BTN_CROSS, NULL); CHECK(select_action("Track website")); frame(BTN_CROSS, NULL);
         CHECK(!strcmp(lastURL, "https://www.projectsaphi.com/tracks/122"));
         frame(BTN_TRIANGLE, NULL);
-        /* Only the not-allowed track missing: Install missing explains, downloads nothing. */
+        /* Author has not allowed downloads. Show instructions instead. */
         room[0].scan = AP_SEED_SCAN_READY;
         CHECK(ap_seed_install_plan(room, roomCount, 0, plan, &queued, &bytes, reason, sizeof reason) == AP_SEED_PLAN_MANUAL_ONLY &&
               strstr(reason, "has not allowed"));
         const int before = seedStarts;
         s_ctListSel[CT_TAB_SEED] = 0;
         revisit(); frame(0, "seed-manual-landing");
-        CHECK(s_ctTab == CT_TAB_SEED && s_ctFocus == CT_FOCUS_TABS && s_ctListSel[CT_TAB_SEED] == 1 &&
-              has("DK Pass") && !has("Install missing") && seedStarts == before);
+        CHECK(s_ctTab == CT_TAB_SEED && s_ctFocus == CT_FOCUS_CONTROLS && s_ctListSel[CT_TAB_SEED] == 1 &&
+              has("DK Pass") && has("Required files") && !has("Review download") && seedStarts == before);
+        frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INFO && seedStarts == before);
+        frame(BTN_TRIANGLE, NULL);
+        room[1].scan = AP_SEED_SCAN_MISMATCH;
+        revisit(); frame(0, "seed-mismatch");
+        CHECK(has("File mismatch") && has("Required files") && !has("Review download"));
+        frame(BTN_CROSS, NULL); CHECK(s_ctSub == CT_SUB_INFO && seedStarts == before);
+        frame(BTN_TRIANGLE, NULL);
         room[1].scan = AP_SEED_SCAN_READY;
+        seedRescans++;
         s_ctFocus = CT_FOCUS_LIST;
         frame(0, "permission-seed-ready");
         CHECK(has("DK Pass") && ap_seed_row_state(&s_ctSeedRows[1]) == AP_SEED_STATE_READY);
-        CHECK(!has("Install missing") && CT_SeedReady() == 2 && seedStarts == before);
+        CHECK(!has("Review download") && CT_SeedReady() == 2 && seedStarts == before);
         CT_RequiredFiles(&s_ctSeedRows[1]);
         CHECK(strstr(s_ctInfo, "Files verified."));
         room[1].scan = AP_SEED_SCAN_LOAD_FAILED;
         revisit(); frame(0, "seed-load-failed");
-        CHECK(s_ctFocus == CT_FOCUS_TABS && has("Load failed") && seedStarts == before);
+        CHECK(s_ctFocus == CT_FOCUS_CONTROLS && has("Load failed") && seedStarts == before);
         CT_RequiredFiles(&s_ctSeedRows[1]);
         CHECK(strstr(s_ctInfo, "The race could not load these files."));
         for (int i = 0; i < 12 && !has("could not load"); i++) frame(BTN_DOWN, NULL);
@@ -1116,7 +1436,7 @@ int main(void)
 
         room[1].scan = AP_SEED_SCAN_PATH_TOO_LONG;
         revisit(); frame(0, "seed-path-too-long");
-        CHECK(s_ctFocus == CT_FOCUS_TABS && has("Path too long"));
+        CHECK(s_ctFocus == CT_FOCUS_CONTROLS && has("Path too long"));
         CT_RequiredFiles(&s_ctSeedRows[1]);
         CHECK(strstr(s_ctInfo, "Shorten the install path"));
         for (int i = 0; i < 12 && !has("Shorten the install"); i++) frame(BTN_DOWN, NULL);
@@ -1124,7 +1444,7 @@ int main(void)
 
         room[1].scan = AP_SEED_SCAN_RACE_GRID_UNSUPPORTED;
         revisit(); frame(0, "seed-grid-refused");
-        CHECK(s_ctFocus == CT_FOCUS_TABS && has("Grid refused"));
+        CHECK(s_ctFocus == CT_FOCUS_CONTROLS && has("No race grid"));
         CT_RequiredFiles(&s_ctSeedRows[1]);
         CHECK(strstr(s_ctInfo, "lacks AI paths") && !strstr(s_ctInfo, "install path"));
         for (int i = 0; i < 12 && !has("lacks AI paths"); i++) frame(BTN_DOWN, NULL);
@@ -1134,16 +1454,17 @@ int main(void)
         room[0].scan = AP_SEED_SCAN_NOT_INSTALLED;
         room[0].source = AP_SEED_SOURCE_NOT_ALLOWED;
         revisit(); frame(0, NULL);
-        CHECK(s_ctFocus == CT_FOCUS_TABS && !has("Install missing"));
+        CHECK(s_ctFocus == CT_FOCUS_TABS && !has("Review download"));
         room[0].source = AP_SEED_SOURCE_SAPHI;
+        consentGen++;
         frame(0, "seed-install-shortcut");
-        CHECK(s_ctFocus == CT_FOCUS_TABS && has("Install missing"));
+        CHECK(s_ctFocus == CT_FOCUS_TABS && has("Review download"));
         frame(BTN_SQUARE, NULL);
-        CHECK(s_ctSub == CT_SUB_INSTALL && seedStarts == before && has("Leaving pauses the install queue."));
+        CHECK(s_ctSub == CT_SUB_INSTALL && seedStarts == before && has("1 more needs attention"));
         frame(BTN_TRIANGLE, NULL);
         frame(BTN_TRIANGLE, NULL);
         frame(BTN_CROSS, "seed-install-list-shortcut");
-        CHECK(s_ctFocus == CT_FOCUS_LIST && has("Install missing"));
+        CHECK(s_ctFocus == CT_FOCUS_LIST && has("Review download"));
         frame(BTN_SQUARE, NULL);
         CHECK(s_ctSub == CT_SUB_INSTALL && seedStarts == before);
         frame(BTN_TRIANGLE, NULL);

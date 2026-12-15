@@ -28,6 +28,11 @@ int  ap_net_is_connected(void);
 
 // Game -> server.
 void ap_net_send_location(long long location_code); // LocationChecks([code])
+// Includes attempts suppressed by a temporary hold or transport failure.
+unsigned ap_net_send_attempts(void);
+void ap_net_set_journal_timer(void (*timer)(int begin));
+// Optional measurement only. A response never settles a check via this hook.
+void ap_net_set_response_timer(void (*timer)(double elapsed_ms));
 void ap_net_send_goal(void);                         // StatusUpdate(GOAL)
 // While held, ap_net_send_location and ap_net_send_goal do nothing: a custom
 // Arcade race has no room identity, so nothing it does may reach the room. The

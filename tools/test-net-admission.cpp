@@ -41,6 +41,8 @@
 #include <cstring>
 #include <string>
 #include <fstream>
+#include <filesystem>
+#include <random>
 #include <set>
 
 static std::string g_captured_log;
@@ -511,6 +513,7 @@ static void test_location_snapshot(void)
 	expect(ap_net_location_exists(B) == 1, "snap: own send still exists");
 	expect(ap_net_checked_count() == baseChecked + 1, "snap: checked_count after own send");
 	expect(ap_net_location_count() == baseTotal, "snap: location_count unchanged by a send");
+	expect(m->set_copy_count() == copies, "snap: a hosted check updates a warm snapshot without a full set copy");
 
 	// Server RoomUpdate (release or collect from another player).
 	m->emit_room_update_checked({C});
@@ -593,6 +596,12 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
+	// Use a fresh saved-check journal on every invocation, even after a crash.
+	const auto scratch = std::filesystem::temp_directory_path() /
+	    ("ctr-admission-" + std::to_string(std::random_device{}()));
+	if (!std::filesystem::create_directory(scratch))
+		return 2;
+	ap_net_set_save_card_directory(scratch.u8string().c_str());
 	test_rejected_zero_side_effects();
 	test_accepted_side_effects();
 	test_same_seed_held_flush();
@@ -604,6 +613,8 @@ int main(int argc, char **argv)
 	test_fallback_consistency();
 	test_rejected_held_guard();
 	test_location_snapshot();
+	ap_net_shutdown();
+	std::filesystem::remove_all(scratch);
 
 	std::printf("%s: %d checks, %d failures\n",
 	            g_failures ? "FAIL" : "PASS", g_checks, g_failures);

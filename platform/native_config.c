@@ -1,9 +1,13 @@
+#ifdef CTR_AP_LAP_UPLOAD
+#include "../ap/ap_lap_upload.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdbool.h>
 #include <platform/native_config.h>
+#include <platform/native_settings_io.h>
 #include <platform/native_render_scale.h>
 #include <platform/native_window_geometry.h>
 
@@ -232,6 +236,12 @@ const ConfigEntry g_configEntries[] = {
 	// "Save" is in the label deliberately. The one option in this build that
 	// writes to the player's disk should say so on the row itself, not only in a
 	// manual nobody reads.
+#ifdef CTR_AP_LAP_UPLOAD
+	{"Authoring", "share_ai", "Auto-share AI laps", CFG_BOOL, &apShareAI},
+#ifdef CTR_AP_RELIC_CALIBRATION
+	{"Authoring", "share_relics", "Share Relic attempts", CFG_BOOL, &apShareRelics},
+#endif
+#endif
 	{"Authoring",   "nav_record",               "Save AI Lap Recordings",       CFG_BOOL, &g_config.navRecord},
 	{"Authoring",   "nav_use_recorded",         "Use Recorded AI Laps",         CFG_BOOL, &g_config.navUseRecorded},
 	{"Authoring",   "nav_repeat_laps",          "Several Laps Per Driver",      CFG_BOOL, &g_config.navRepeatLaps},
@@ -422,32 +432,43 @@ void NativeConfig_Save(void)
 	FILE *rf = fopen("config.ini", "r");
 	if (rf)
 	{
-		fseek(rf, 0, SEEK_END);
-		long len = ftell(rf);
-		fseek(rf, 0, SEEK_SET);
-		if (len > 0)
+		long len = fseek(rf, 0, SEEK_END) == 0 ? ftell(rf) : -1;
+		bool readOK = len >= 0 && fseek(rf, 0, SEEK_SET) == 0;
+		if (readOK && len > 0)
 		{
 			existing = (char *)malloc((size_t)len + 1);
+			readOK = existing != NULL;
 			if (existing)
 			{
 				size_t got = fread(existing, 1, (size_t)len, rf);
+				readOK = !ferror(rf);
 				existing[got] = '\0';
 			}
 		}
 		fclose(rf);
+		if (!readOK)
+		{
+			free(existing);
+			NativeSettings_Result("config.ini", false);
+			return;
+		}
+	}
+	else if (errno != ENOENT)
+	{
+		NativeSettings_Result("config.ini", false);
+		return;
 	}
 
 	FILE *f = fopen("config.ini", "w");
 	if (!f)
 	{
 		free(existing);
+		NativeSettings_Result("config.ini", false);
 		return;
 	}
 
 	// Writing the file marks config.ini as authoritative from here on, so the AP
 	// layer's config.ini-over-ap-config.txt precedence takes effect immediately.
-	g_configIniPresent = true;
-
 	if (!existing)
 	{
 		// No prior file (or empty): write the entry table straight out.
@@ -464,7 +485,8 @@ void NativeConfig_Save(void)
 			}
 			WriteEntryLine(f, e);
 		}
-		fclose(f);
+		if (NativeSettings_Close(f, "config.ini"))
+			g_configIniPresent = true;
 		return;
 	}
 
@@ -555,5 +577,6 @@ void NativeConfig_Save(void)
 		WriteEntryLine(f, e);
 	}
 
-	fclose(f);
+	if (NativeSettings_Close(f, "config.ini"))
+		g_configIniPresent = true;
 }

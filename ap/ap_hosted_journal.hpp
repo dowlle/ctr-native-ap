@@ -6,6 +6,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,39 +37,62 @@ public:
 		dir_ = cardDirectory_ / "ap-pending-checks" / hex;
 	}
 
-	void clearBinding() { dir_.clear(); }
+	void clearBinding()
+	{
+		dir_.clear();
+		known_.clear();
+		scanned_ = false;
+	}
 	bool active() const { return !dir_.empty(); }
 
-	bool record(int64_t code) const
+	bool record(int64_t code)
 	{
 		if (!active())
 			return true;
-		std::error_code error;
-		std::filesystem::create_directories(dir_, error);
-		if (error)
-			return false;
-		std::ofstream marker(dir_ / std::to_string(code), std::ios::app | std::ios::binary);
+		// Track even a failed attempt. A failed close can still leave a marker.
+		if (scanned_) known_.insert(code);
+		// Keep the write-before-send contract. In the steady state the
+		// directory exists, so avoid a separate filesystem probe per check.
+		const auto path = dir_ / std::to_string(code);
+		const auto mode = std::ios::app | std::ios::binary;
+		std::ofstream marker(path, mode);
+		if (!marker.is_open())
+		{
+			std::error_code error;
+			std::filesystem::create_directories(dir_, error);
+			if (error)
+				return false;
+			marker.open(path, mode);
+		}
 		marker.close();
 		return marker.good();
 	}
 
-	bool acknowledge(int64_t code) const
+	bool acknowledge(int64_t code)
 	{
-		if (!active())
+		// A release or collect may acknowledge thousands of locations that
+		// this client never sent. Only skip lookups after a complete scan.
+		if (!active() || (scanned_ && !known_.count(code)))
 			return true;
 		std::error_code error;
 		std::filesystem::remove(dir_ / std::to_string(code), error);
+		if (!error) known_.erase(code);
 		return !error;
 	}
 
-	bool outstanding(std::vector<int64_t> &codes) const
+	bool outstanding(std::vector<int64_t> &codes)
 	{
 		if (!active())
 			return true;
+		known_.clear();
+		scanned_ = false;
 		std::error_code error;
 		std::filesystem::directory_iterator it(dir_, error), end;
 		if (error == std::errc::no_such_file_or_directory)
+		{
+			scanned_ = true;
 			return true;
+		}
 		while (!error && it != end)
 		{
 			const std::string name = it->path().filename().u8string();
@@ -76,13 +100,19 @@ public:
 			const char *last = name.data() + name.size();
 			const auto parsed = std::from_chars(name.data(), last, code);
 			if (parsed.ec == std::errc{} && parsed.ptr == last && code > 0)
+			{
 				codes.push_back(code);
+				known_.insert(code);
+			}
 			it.increment(error);
 		}
+		scanned_ = !error;
 		return !error;
 	}
 
 private:
+	std::set<int64_t> known_;
+	bool scanned_ = false;
 	std::filesystem::path cardDirectory_ = std::filesystem::path("memcards") / "slot0";
 	std::filesystem::path dir_;
 };

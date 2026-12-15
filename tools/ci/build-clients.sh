@@ -31,10 +31,12 @@ for variant in ap vanilla authoring authoring-client; do
   custom=OFF
   authoring=OFF
   client=OFF
+  contributions=OFF
   binary=ctr_native
   if [ "$variant" = ap ]; then
     ap=ON
     custom=ON
+    contributions=ON
     binary=ctr_native_ap
   elif [ "$variant" = authoring ]; then
     ap=ON
@@ -52,6 +54,7 @@ for variant in ap vanilla authoring authoring-client; do
     -DCMAKE_C_FLAGS='-m32 -msse' -DCMAKE_CXX_FLAGS=-m32 \
     -DCTR_AP="$ap" -DCTR_CUSTOM_TRACKS="$custom" -DCTR_AP_AUTHORING="$authoring" \
     -DCTR_AUTHORING_CLIENT="$client" \
+    -DCTR_AP_LAP_UPLOAD="$contributions" -DCTR_AP_RELIC_CALIBRATION="$contributions" \
     -DCTR_AP_VERIFY_VENDOR=ON -DCTR_RELEASE_BUILD=ON
   cmake --build "$build" --parallel "${CTR_BUILD_JOBS:-2}"
   exe="$build/$binary$suffix"

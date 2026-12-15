@@ -88,7 +88,8 @@ struct Loc {
     int64_t code = 0;
     Kind kind = PAD;
     int region = -1, lock = -1, boost = 0, arm = ARM_NONE, arm_families = 0, weapon = -1, target = -1;
-    bool stats = false, door = false, mask = false, boost_with_mask = false;
+    int stats = 0;
+    bool door = false, mask = false, boost_with_mask = false;
     std::vector<int> stages;          // PAD: one stage-2 gate per route, all set, else empty
     std::vector<int64_t> first;       // PAD: the first race's checks, one needed, for a check of a later race
     std::vector<Route> routes;        // SHARED, LEG, ITEMSANITY, HIT
@@ -616,6 +617,7 @@ static Model build() {
         L.boost = boost == state.boosts.end() ? 0 : boost->second;
         L.boost_with_mask = c.contains("boost_with_mask");
         L.stats = state.stat_checks.count(L.code) != 0;
+        if (state.relic_stat_profiles.count(L.code)) L.stats = state.relic_stat_profiles.at(L.code);
         L.lock = lock_of(*pads.at(first.at("own_pad_id").get<std::string>()));
         L.door = door.count(L.code) != 0;
         if (letters.count(L.code)) L.letters = letters.at(L.code);

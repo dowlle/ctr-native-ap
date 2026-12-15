@@ -89,9 +89,22 @@
 #include "platform/native_state.c"
 #include "platform/native_str.c"
 #include "platform/native_config.c"
+#ifdef CTR_AP_LAP_UPLOAD
+#include "platform/native_lap_upload_key.c"
+#endif
 #include "platform/native_menu.c"
 #include "platform/native_custom_track_manager.c"
 #include "platform/native_custom_tracks.c"
+
+static void NativeSettings_ShowWarning(const char *name)
+{
+	char message[384];
+	snprintf(message, sizeof(message),
+	         "CTR cannot save changes to %s next to the game. Your changes may be lost when you quit.\n\n"
+	         "Check that the folder allows writing. If the file is read-only, clear that setting to save changes.",
+	         name);
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "CTR settings", message, NULL);
+}
 
 #ifdef CTR_AP
 // Pure one-click-connect parser (issue #334, slice 1). AP-build-only, so the
@@ -489,6 +502,9 @@ int main(int argc, char *argv[])
 	// controls.ini sits beside config.ini and is read the same way. Devices are
 	// enumerated later, by Platform_InputInit, once the gamepad subsystem is up.
 	NativeControls_Init();
+	NativeSettings_Notify = NativeSettings_ShowWarning;
+	NativeSettings_Probe("config.ini");
+	NativeSettings_Probe(NATIVE_CONTROLS_FILE_NAME);
 
 #ifdef CTR_CUSTOM_TRACKS
 	// Parse [CustomTracks] and hash-verify the configured track once, before the

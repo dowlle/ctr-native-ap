@@ -97,6 +97,11 @@ struct AP_SeedContentRow
 	char revision[AP_SEED_ID_MAX];
 	char folder[AP_SEED_ID_MAX]; /* the track key: tracks/<folder>/original */
 	uint32_t lev_bytes, vrm_bytes;
+	/* Merged tracks can need either or both file sets. A zero Relic size
+	 * denotes a single-build track. Never inspect files while drawing. */
+	uint32_t relic_lev_bytes, relic_vrm_bytes;
+	char relic_revision[AP_SEED_ID_MAX];
+	int main_present, relic_present;
 	int scan;   /* AP_SEED_SCAN_* */
 	int source; /* AP_SEED_SOURCE_* */
 	int index;  /* package index, -1 for Cortex Vortex */
@@ -185,7 +190,54 @@ static inline int ap_seed_ready_count(const struct AP_SeedContentRow *rows, int 
 /* A row "Install missing content" downloads: missing, from a trusted source. */
 static inline int ap_seed_row_downloadable(const struct AP_SeedContentRow *row)
 {
-	return ap_seed_row_state(row) == AP_SEED_STATE_MISSING && row->source == AP_SEED_SOURCE_SAPHI;
+	return ap_seed_row_state(row) == AP_SEED_STATE_MISSING && row->source == AP_SEED_SOURCE_SAPHI &&
+	       !(row->main_present && row->relic_present);
+}
+
+static inline uint64_t ap_seed_missing_bytes(const struct AP_SeedContentRow *row)
+{
+	return (row->main_present ? 0 : (uint64_t)row->lev_bytes + row->vrm_bytes) +
+	       (row->relic_present ? 0 : (uint64_t)row->relic_lev_bytes + row->relic_vrm_bytes);
+}
+
+/* Package indices and file hashes are immutable for the life of a content
+ * plan. Also bind a confirmation to the exact sets absent at review time. */
+struct AP_SeedReview
+{
+	uint64_t epoch;
+	int count;
+	struct { int index, main_present, relic_present, track; } item[AP_SEED_ROWS_MAX];
+};
+
+static inline void ap_seed_review_capture(struct AP_SeedReview *review, uint64_t epoch,
+                                         const struct AP_SeedContentRow *rows, const int *plan, int count)
+{
+	int i;
+	review->epoch = epoch;
+	review->count = count;
+	for (i = 0; i < count; ++i)
+	{
+		const struct AP_SeedContentRow *r = rows + plan[i];
+		review->item[i].index = r->index;
+		review->item[i].main_present = r->main_present;
+		review->item[i].relic_present = r->relic_present;
+		review->item[i].track = r->saphi_track_id;
+	}
+}
+
+static inline int ap_seed_review_matches(const struct AP_SeedReview *review, uint64_t epoch,
+                                        const struct AP_SeedContentRow *rows, const int *plan, int count)
+{
+	int i;
+	if (epoch != review->epoch || count != review->count) return 0;
+	for (i = 0; i < count; ++i)
+	{
+		const struct AP_SeedContentRow *r = rows + plan[i];
+		if (review->item[i].index != r->index || review->item[i].main_present != r->main_present ||
+		    review->item[i].relic_present != r->relic_present || review->item[i].track != r->saphi_track_id)
+			return 0;
+	}
+	return 1;
 }
 
 /* Whether a listed or downloaded size agrees with the room's pin. A pin of 0
@@ -241,14 +293,16 @@ static inline int ap_seed_install_plan(const struct AP_SeedContentRow *rows, int
 			return AP_SEED_PLAN_BAD_FOLDER;
 		}
 		if (row->lev_bytes == 0 || row->vrm_bytes == 0 ||
-		    row->lev_bytes > AP_SEED_DOWNLOAD_FILE_MAX || row->vrm_bytes > AP_SEED_DOWNLOAD_FILE_MAX)
+		    row->lev_bytes > AP_SEED_DOWNLOAD_FILE_MAX || row->vrm_bytes > AP_SEED_DOWNLOAD_FILE_MAX ||
+		    row->relic_lev_bytes > AP_SEED_DOWNLOAD_FILE_MAX || row->relic_vrm_bytes > AP_SEED_DOWNLOAD_FILE_MAX ||
+		    ((row->relic_lev_bytes == 0) != (row->relic_vrm_bytes == 0)))
 		{
 			if (reason) snprintf(reason, reason_size, "%s is larger than the download allows. Nothing was installed.", name);
 			return AP_SEED_PLAN_BAD_SIZE;
 		}
 		if (plan_out) plan_out[queued] = i;
 		queued++;
-		bytes += (uint64_t)row->lev_bytes + row->vrm_bytes;
+		bytes += ap_seed_missing_bytes(row);
 	}
 	if (!queued)
 	{
@@ -304,12 +358,13 @@ static inline const char *ap_seed_source_text(const struct AP_SeedContentRow *ro
 }
 
 /* The per-track instruction under the list. */
-static inline void ap_seed_instruction(const struct AP_SeedContentRow *row, char *out, size_t size)
+static inline void ap_seed_instruction_for_menu(const struct AP_SeedContentRow *row, char *out, size_t size, int hub)
 {
 	char folder[AP_SEED_ID_MAX], rev[AP_SEED_ID_MAX];
 	if (!out || size == 0) return;
 	ap_seed_plain_text(row->folder, folder, sizeof folder);
-	ap_seed_plain_text(row->revision, rev, sizeof rev);
+	ap_seed_plain_text(row->main_present && !row->relic_present && row->relic_revision[0] ?
+	                   row->relic_revision : row->revision, rev, sizeof rev);
 	if (row->scan == AP_SEED_SCAN_LOAD_FAILED)
 	{
 		snprintf(out, size, "The race could not load these files. Check the client log for the reason.");
@@ -339,7 +394,7 @@ static inline void ap_seed_instruction(const struct AP_SeedContentRow *row, char
 	case AP_SEED_SCAN_NOT_INSTALLED:
 	case AP_SEED_SCAN_MISSING_FILE:
 		if (row->source == AP_SEED_SOURCE_SAPHI)
-			snprintf(out, size, "Downloads from Project Saphi with Install missing content.");
+			snprintf(out, size, "Select Review download to check the Project Saphi files.");
 		else if (row->source == AP_SEED_SOURCE_NOT_ALLOWED)
 		{
 			char why[96];
@@ -353,9 +408,11 @@ static inline void ap_seed_instruction(const struct AP_SeedContentRow *row, char
 		}
 		else if (row->registry == AP_SEED_REGISTRY_CHECKING)
 			snprintf(out, size, "Checking the track registry for a download...");
-		else if (row->locator.patch_sha256[0])
-			snprintf(out, size, "No download. Select: import the patch below, or drop it on the window.");
-		else if (row->source_hint[0])
+		else if (!row->main_present && row->locator.patch_sha256[0])
+			snprintf(out, size, "%s", hub ?
+			         "Use Import in the main menu's Custom Tracks page, then reload this save." :
+			         "No download. Use Import or drop the patch on this window.");
+		else if (!row->main_present && row->source_hint[0])
 		{
 			char hint[AP_SEED_HINT_MAX];
 			ap_seed_plain_text(row->source_hint, hint, sizeof hint);
@@ -366,7 +423,7 @@ static inline void ap_seed_instruction(const struct AP_SeedContentRow *row, char
 		return;
 	case AP_SEED_SCAN_MISMATCH:
 		if (row->source == AP_SEED_SOURCE_SAPHI)
-			snprintf(out, size, "The files in its folder are not v%s. Move them out, then Install missing content.", rev);
+			snprintf(out, size, "Files do not match v%s. Move them out, choose Rescan files, then Review download.", rev);
 		else
 			snprintf(out, size, "tracks/%s/original has other files. Add the v%s LEV and VRM, then Rescan.", folder, rev);
 		return;
@@ -383,6 +440,11 @@ static inline void ap_seed_instruction(const struct AP_SeedContentRow *row, char
 		snprintf(out, size, "Not checked yet. Press Rescan.");
 		return;
 	}
+}
+
+static inline void ap_seed_instruction(const struct AP_SeedContentRow *row, char *out, size_t size)
+{
+	ap_seed_instruction_for_menu(row, out, size, 0);
 }
 
 /* The patch locator field: which xdelta patch carries this track. */

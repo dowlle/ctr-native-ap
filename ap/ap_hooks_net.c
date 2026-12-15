@@ -49,6 +49,7 @@ static void AP_NetResetSaveState(void)
 	AP_ReserveTopUpReset();
 	AP_LooksConnectReset(); // JL2: owned looks come back with the replay
 	AP_SpoilerItemsReset(); // #459: both reveal receipts come back with the replay
+	ctr_cfg.relic_boxes.received = 0;
 	AP_WumpaConnectReset();
 	AP_UsefulConnectReset();
 	AP_HitEncounterConnectReset(); // ticket 06: re-arm the Hit-check session mask
@@ -82,9 +83,47 @@ void AP_Net_LeaveSave(void)
 	AP_Solo_BeforeReconnect();
 	AP_Net_Shutdown();
 	ap_net_leave_save();
+#ifdef CTR_CUSTOM_TRACKS
+	// The departed room cannot keep content warnings on an offline save.
+	ap_custom_content_required = ap_custom_content_seed_selected = ap_custom_content_scanned = 0;
+	ap_cortex_track_content_required = ap_oxide_final_content_required = 0;
+	ap_custom_content_gate_cached = 0;
+#endif
 	AP_NetResetSaveState();
 	AP_CharSwap_ConnectReset();
 	AP_CapabilitySelectConnectReset();
+}
+
+static void AP_TimeCheckJournal(int begin)
+{
+	if (begin) AP_PerfSectionBegin(AP_PERF_SEC_JOURNAL);
+	else AP_PerfSectionEnd(AP_PERF_SEC_JOURNAL);
+}
+
+// The backstop depends only on the accepted plan, checked locations and
+// permission to send. Remember a pass only when it attempted no sends:
+// held, offline or failed attempts must be retried on the next eligible tick.
+static void AP_ReconcilePodiumFromTrophiesIfChanged(void)
+{
+	static unsigned previousRevision;
+	static uint64_t previousEpoch;
+	static int settled;
+	const uint64_t epoch = ap_content_plan_epoch();
+	const unsigned revision = ap_net_locations_revision();
+	if (!AP_LocationChecksAllowed() || AP_RaceAttempt_ProducerBlocked(AP_RESULT_PRODUCER_PODIUM))
+	{
+		settled = 0;
+		return;
+	}
+	if (settled && epoch == previousEpoch && revision == previousRevision)
+		return;
+	const unsigned attempts = ap_net_send_attempts();
+	AP_PerfSectionBegin(AP_PERF_SEC_RECOVERY);
+	AP_ReconcilePodiumFromTrophies();
+	AP_PerfSectionEnd(AP_PERF_SEC_RECOVERY);
+	settled = epoch != 0 && attempts == ap_net_send_attempts();
+	previousRevision = revision;
+	previousEpoch = epoch;
 }
 
 static void AP_NetTick(struct GameTracker *gGT)
@@ -93,6 +132,7 @@ static void AP_NetTick(struct GameTracker *gGT)
 
 	if (!ap_net_started)
 	{
+		ap_net_set_journal_timer(AP_TimeCheckJournal);
 		char uri[128] = "";
 		char slot[64] = "";
 		char pass[64] = "";
@@ -165,9 +205,10 @@ static void AP_NetTick(struct GameTracker *gGT)
 		// slot_data was parsed by the callback inside ap_net_poll above. Refuse
 		// gameplay immediately if this seed selects content that is not Ready;
 		// the Options Rescan action can satisfy and unlock this same seed later.
-		AP_CustomContentPreflightSeed(1);
-		AP_CustomContentLogStatus("seed preflight");
+		AP_PerfSectionBegin(AP_PERF_SEC_PREFLIGHT);
+		AP_ContentConnectPreflight();
 		AP_OxideFinalContentPreflight();
+		AP_PerfSectionEnd(AP_PERF_SEC_PREFLIGHT);
 #endif
 
 		// AI-difficulty option sync: subscribe to (and fetch) the per-slot override,
@@ -219,6 +260,14 @@ static void AP_NetTick(struct GameTracker *gGT)
 		// ctr_cfg.death_link is authoritative here.
 		AP_DeathLinkConnectReset();
 	}
+#if defined(CTR_CUSTOM_TRACKS) && defined(CTR_CUSTOM_PACKAGES)
+	else if (ap_content_job)
+	{
+		AP_PerfSectionBegin(AP_PERF_SEC_PREFLIGHT);
+		AP_ContentPollPreflight();
+		AP_PerfSectionEnd(AP_PERF_SEC_PREFLIGHT);
+	}
+#endif
 
 	// One-shot connect pull: as soon as a difficulty value is known from the server
 	// (the slot_data default seed, or the Get reply that overrides it), mirror it
@@ -238,9 +287,8 @@ static void AP_NetTick(struct GameTracker *gGT)
 	// Podium backstop (connect-time): reconcile rungs for any trophy race whose
 	// win was already recorded (a prior session, or a crash that lost the live
 	// capture). Winning == 1st == all rungs, so the durable trophy-checked signal
-	// is sufficient. Deduped + cheap (16 tracks) so it is safe to run every tick;
-	// this is what unblocks an existing stuck save on reconnect WITHOUT re-racing.
-	AP_ReconcilePodiumFromTrophies();
+	// is sufficient. The live finish listener stays independent of this sweep.
+	AP_ReconcilePodiumFromTrophiesIfChanged();
 
 	// [AP PERF] ITEM_APPLY section: the received-item drain runs AFTER the POLL
 	// section closes, so before this bracket existed an item burst (or the
@@ -265,7 +313,7 @@ static void AP_NetTick(struct GameTracker *gGT)
 	int liveItemBatch = ap_feed_primed;
 	int i;
 	char st[64];
-	AP_FmtState(gGT, st, sizeof st); // game-state breadcrumb for this drain (crash diag)
+	if (n > 0) AP_FmtState(gGT, st, sizeof st); // game-state breadcrumb for this drain
 	for (i = 0; i < n; i++)
 	{
 		long long idx = items[i] - AP_ITEM_BASE;
@@ -474,8 +522,12 @@ static void AP_NetTick(struct GameTracker *gGT)
 			AP_LooksReceiveOwned(idx);
 			AP_FxOffer(items[i], ap_net_recv_batch_index(i));
 		}
-		// Spoiler Items (#459, idx 204 and 205). Booleans rebuilt by the replay,
-		// so like Turbo Grant they are not filtered through the effect marker.
+		else if (idx == 216)
+		{
+			if (ctr_cfg.relic_boxes.received < ctr_cfg.relic_boxes.levels)
+				ctr_cfg.relic_boxes.received++;
+		}
+		// Spoiler Items (#459, idx 204 and 205). Booleans rebuilt by the replay.
 		else if (idx == AP_WARP_PAD_PREVIEW_ITEM_INDEX || idx == AP_BOX_COLOURS_ITEM_INDEX)
 		{
 			AP_SpoilerItemsReceive((int)idx);
@@ -580,6 +632,11 @@ static void AP_NetTick(struct GameTracker *gGT)
 			snprintf(msg, sizeof msg,
 			         "[AP ITEM] received Turbo Grant item (id %lld) | %s\n", items[i], st);
 		}
+		else if (idx == 216)
+		{
+			snprintf(msg, sizeof msg, "[AP ITEM] Progressive Time Crates %d/%d | %s\n",
+			         ctr_cfg.relic_boxes.received, ctr_cfg.relic_boxes.levels, st);
+		}
 		else if (AP_TrapItemIndexIsTrap(idx))
 		{
 			int trapEffect = AP_TrapEffectForItemIndex(idx);
@@ -592,11 +649,13 @@ static void AP_NetTick(struct GameTracker *gGT)
 			snprintf(msg, sizeof msg,
 			         "[AP ITEM] received item id %lld (filler/unmapped) | %s\n", items[i], st);
 		}
-		AP_AppendLog(msg);
+		AP_WriteLogLine(msg, liveItemBatch || i + 1 == n);
 
 		// A3-17: with this receipt fully applied, toast what it opened (pads,
 		// stage 2, doors, garages; shop shelves follow in the per-frame call).
-		AP_UnlockReasonsAfterItem();
+		// During initial inventory replay the feed silently adopts the final
+		// snapshot below. Only live receipts need per-item attribution.
+		if (liveItemBatch) AP_UnlockReasonsAfterItem();
 	}
 	// Replay dedup high-water: after the batch, remember the highest server index
 	// drained (effects for anything at or below it must never run again) and
@@ -616,8 +675,12 @@ static void AP_NetTick(struct GameTracker *gGT)
 		AP_FxBatchEnd(batchMax);
 	}
 
+	const int pendingResume = ap_feed_resume_pending;
 	AP_FeedEndDrain(n); // hub feed: prime once the initial inventory dump goes quiet
-	AP_UnlockReasonsEndDrain(n); // A3-17: batch-end watch (deferred Wumpa credit)
+	// A quiet drain has no new gate inputs after the pre-drain snapshot.
+	// Resolving a room or priming the feed can still release held notices.
+	if (n || pendingResume != ap_feed_resume_pending || liveItemBatch != ap_feed_primed)
+		AP_UnlockReasonsEndDrain(n);
 	if (ap_feed_primed)
 		AP_FeedLetterReadyUpdates();
 
@@ -637,7 +700,11 @@ void AP_Net_Reconnect(const char *uri, const char *slot, const char *password)
 
 	AP_Solo_BeforeReconnect(); // #89: any other connection ends a solo session
 	AP_LooksConnectReset(); // JL2: no look of the old room while the new one dials
+#if defined(CTR_CUSTOM_TRACKS) && defined(CTR_CUSTOM_PACKAGES)
+	AP_ContentCancelPreflight();
+#endif
 	ap_net_shutdown();
+	ap_net_set_journal_timer(AP_TimeCheckJournal);
 	if (ap_net_init("ctr-native", "Crash Team Racing", uri) == 0)
 		ap_net_connect_slot(slot, password);
 	ap_net_started = 1; // suppress the boot-time auto-dial from re-running
@@ -650,6 +717,9 @@ void AP_Net_Reconnect(const char *uri, const char *slot, const char *password)
 void AP_Net_Shutdown(void)
 {
 	AP_LooksConnectReset(); // JL2: leaving a room (quit, Play Solo stop) drops its looks
+#if defined(CTR_CUSTOM_TRACKS) && defined(CTR_CUSTOM_PACKAGES)
+	AP_ContentCancelPreflight();
+#endif
 	ap_net_shutdown();
 }
 

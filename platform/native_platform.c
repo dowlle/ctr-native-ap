@@ -157,6 +157,9 @@ internal void Platform_ExitClean(void)
 	NativeConfig_Save();
 #ifdef CTR_AP
 	AP_Solo_Shutdown(); // #89: let a solo server save and exit
+#if defined(CTR_CUSTOM_TRACKS) && defined(CTR_CUSTOM_PACKAGES)
+	AP_ContentShutdownPreflight();
+#endif
 #endif
 	exit(0);
 }
@@ -397,7 +400,7 @@ int Platform_BeginScene(void)
 	// to the next frame's first clear instead of SDL_GL_SwapWindow.
 	//
 	// That is why the VSync option (g_config.vsync) defaults to Off, which
-	// requests interval 0 every frame as this call always did. On and Adaptive
+	// requests interval 0 on state changes and periodically. On and Adaptive
 	// are opt-in: the game clock never follows the display, so a display rate
 	// close to but not equal to the game's frame rate can show as a periodic
 	// hitch, and a display slower than the game clock would slow the game.
@@ -489,10 +492,15 @@ void Platform_EndScene(void)
 	{
 		NativeRenderer_PresentVRAMRect(activeDispEnv.disp.x, activeDispEnv.disp.y, activeDispEnv.disp.w, activeDispEnv.disp.h);
 	}
-	NativeRenderer_EndGpuFrame();
 #ifdef CTR_AP
-	AP_TrackerPresent();
+	if (AP_TrackerOpen())
+	{
+		AP_PerfSectionBegin(AP_PERF_SEC_OVERLAY);
+		AP_TrackerPresent();
+		AP_PerfSectionEnd(AP_PERF_SEC_OVERLAY);
+	}
 #endif
+	NativeRenderer_EndGpuFrame();
 	NativeRenderer_SwapWindow();
 	NativePerf_EndScope(NATIVE_PERF_BUCKET_PLATFORM_END_SCENE);
 }
@@ -806,10 +814,9 @@ void Platform_PollHostEvents(void)
 		case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
 			Platform_UpdateCursorVisibility();
 			break;
-		// Focus drives the "Mute When Unfocused" option only; the gain itself is
-		// applied from Platform_BeginScene, so the game never changes behaviour
-		// here and a build with the option off does exactly what it did before.
+		// Reapply the swap interval after switching back to this window.
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
+			NativeRenderer_InvalidateSwapInterval();
 			s_windowFocused = 1;
 			break;
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -1109,6 +1116,9 @@ internal int Native_CatchUpDueVBlanks(void)
 
 			if (dueApprox > NATIVE_VSYNC_CATCHUP_MAX)
 			{
+#ifdef CTR_AP
+				AP_PerfVBlank(0, 1);
+#endif
 				s_nextVBlankCounter = now;
 				s_vblankRemainder = 0;
 				Native_AdvanceVBlankTarget();
@@ -1123,9 +1133,15 @@ internal int Native_CatchUpDueVBlanks(void)
 
 		Native_EmitVBlank();
 		emittedVBlanks++;
+#ifdef CTR_AP
+		AP_PerfVBlank(1, 0);
+#endif
 
 		if (emittedVBlanks >= NATIVE_VSYNC_CATCHUP_MAX)
 		{
+#ifdef CTR_AP
+			AP_PerfVBlank(0, 1);
+#endif
 			// NOTE(aalhendi): Keep normal late frames faithful, but rebase if the
 			// due count grew past the cap while we were replaying.
 			s_nextVBlankCounter = now;
@@ -1145,6 +1161,9 @@ internal void Native_WaitAndEmitVBlank(void)
 	Native_EnsureVBlankTarget();
 	Native_WaitUntilVBlankTarget();
 	Native_EmitVBlank();
+#ifdef CTR_AP
+	AP_PerfVBlank(0, 0);
+#endif
 	Native_AdvanceVBlankTarget();
 }
 

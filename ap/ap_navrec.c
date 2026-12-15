@@ -89,10 +89,10 @@ CTR_STATIC_ASSERT(OFFSETOF(struct NavFrame, specialBits) == OFFSETOF(struct AP_N
 #define AP_NAVREC_SAMPLE_ROWS (AP_NAVREC_BANK_LAPS + 1)
 #define AP_NAVREC_LIVE_ROW    AP_NAVREC_BANK_LAPS
 
-// Raw samples per lap, one per race frame. 4000 frames is over two minutes at
-// 30 Hz, comfortably past any retail lap. A lap that overruns it is marked
+// Private long-track trial. 9000 samples cover five minutes at
+// 30 Hz. A lap that overruns it is marked
 // dirty rather than truncated silently.
-#define AP_NAVREC_MAX_SAMPLES 4000
+#define AP_NAVREC_MAX_SAMPLES 9000
 
 // Recording-only working set, allocated when nav_record is switched ON and
 // released when it is switched off. It is the large half of this module and a
@@ -157,6 +157,9 @@ static struct AP_NavRecScratch *s_navrecScratch;
 // whose owner never touches the option does no work here at all: the first tick
 // sees want == armed and returns before it can allocate, log or drop anything.
 static int s_navrecArmed;
+#ifdef CTR_AP_LAP_UPLOAD
+static int s_navrecMayShare;
+#endif
 static int s_navrecLevelID = -1;
 static int s_navrecLastLapIndex = -1;
 static int s_navrecWrittenThisRace;
@@ -541,6 +544,9 @@ static void AP_NavRec_DropBank(void)
 
 void AP_NavRec_ResetCapture(void)
 {
+#ifdef CTR_AP_LAP_UPLOAD
+	s_navrecMayShare = apShareAI;
+#endif
 	AP_NavRec_DropBank();
 	s_navrecFrameKartEffect = 0;
 	s_navrecPhysicsEffect = 0;
@@ -564,9 +570,18 @@ void AP_NavRec_ResetCapture(void)
 // the player restarted, which is exactly the surprise the option exists to
 // prevent. An option about writing to someone's disk has to take effect when
 // they turn it OFF, not only when they turn it on.
+static int AP_NavRecWanted(void)
+{
+#ifdef CTR_AP_LAP_UPLOAD
+	return g_config.navRecord || apShareAI;
+#else
+	return g_config.navRecord;
+#endif
+}
+
 static void AP_NavRec_SyncArmed(void)
 {
-	int       want = g_config.navRecord ? 1 : 0;
+	int       want = AP_NavRecWanted() ? 1 : 0;
 	char      msg[224];
 
 #ifdef CTR_CUSTOM_PACKAGES
@@ -845,7 +860,7 @@ static void AP_NavRec_Write(int levelID)
 	// Belt and braces. The caller is already gated on the option, but this is the
 	// only function in the build that creates files on a player's disk, so it
 	// re-checks rather than trusting its caller.
-	if (!g_config.navRecord || (s_navrecScratch == NULL))
+	if (!AP_NavRecWanted() || (s_navrecScratch == NULL))
 		return;
 
 	// A served custom load without a navigation identity cannot stamp a lap
@@ -866,7 +881,8 @@ static void AP_NavRec_Write(int levelID)
 		unsigned int lap = order[i];
 		unsigned int nodes;
 
-		nodes = AP_NavRecFormat_Decimate(s_navrecScratch->samples[lap], s_navrecBankSamples[lap], AP_NAVREC_TARGET_NODES,
+		nodes = AP_NavRecFormat_SampleLane(1, s_navrecScratch->samples[lap], s_navrecBankSamples[lap],
+                                         AP_NavRecAdaptiveTarget(s_navrecScratch->samples[lap], s_navrecBankSamples[lap]),
 		                                 s_navrecScratch->nodes[written], s_navrecScratch->stamps[written]);
 		if (nodes == 0)
 		{
@@ -945,6 +961,10 @@ static void AP_NavRec_Write(int levelID)
 		return;
 	}
 
+#ifdef CTR_AP_LAP_UPLOAD
+	if (apShareAI && s_navrecMayShare) AP_ContributeLap(buf, size);
+	if (!g_config.navRecord) { free(buf); return; }
+#endif
 	if (!AP_NavRec_MakeDir(AP_NAVREC_DIR))
 	{
 		snprintf(msg, sizeof msg, "[AP NAVREC] cannot create the directory \"%s\"; nothing saved\n", AP_NAVREC_DIR);
@@ -2106,7 +2126,7 @@ static int AP_NavRec_KartImpaired(const struct Driver *d)
 
 void AP_NavRec_ObservePhysics(const struct GameTracker *gGT)
 {
-	if (!g_config.navRecord || gGT == NULL || sdata == NULL || sdata->Loading.stage != LOAD_IDLE)
+	if (!AP_NavRecWanted() || gGT == NULL || sdata == NULL || sdata->Loading.stage != LOAD_IDLE)
 	{
 		s_navrecPhysicsImpaired = -1;
 		return;
@@ -2137,6 +2157,9 @@ void AP_NavRec_Tick(struct GameTracker *gGT)
 	s_navrecFreshBoost = 0;
 	s_navrecFreshWumpa = 0;
 	AP_NavRec_SyncArmed();
+#ifdef CTR_AP_LAP_UPLOAD
+	if (!apShareAI) s_navrecMayShare = 0;
+#endif
 
 	if (!s_navrecArmed || (gGT == NULL) || (s_navrecScratch == NULL))
 		return;

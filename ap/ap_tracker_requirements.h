@@ -90,7 +90,7 @@ static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinL
 	else if (stats && AP_WinLogicCap(wl, env, boost, racer))
 	{
 		unsigned missing = 7u;
-		if (racer >= 0 || stats == 1)
+		if (racer >= 0 || (stats & 3) == 1)
 			missing ^= AP_WinLogicStatUpgrades(wl, env, racer >= 0 ? racer : 0, stats);
 		else
 		{

@@ -53,6 +53,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include <fstream>
 #include <unistd.h>
 
 namespace
@@ -812,6 +813,7 @@ static void TestInstallSet()
 		m.push_back(File(kRoot + "assets/tracks/cortex-vortex/deeper/x.lev", "no"));
 		m.push_back(File(kRoot + "assets/ctr-u.bin", "disc"));
 		m.push_back(File(kRoot + "config.ini", "cfg"));
+		m.push_back(File(kRoot + "controls.ini", "bindings"));
 		m.push_back(File(kRoot + "ap-config.txt", "cfg"));
 		m.push_back(File(kRoot + "memcards/card.mcd", "card"));
 		std::vector<InstallFile> set;
@@ -828,7 +830,7 @@ static void TestInstallSet()
 		}
 		CHECK(IsInstallPath(ExecutableName(p), p));
 		CHECK(!IsInstallPath(ExecutableName(p == PLATFORM_WINDOWS ? PLATFORM_LINUX : PLATFORM_WINDOWS), p));
-		CHECK(!IsInstallPath("config.ini", p) && !IsInstallPath("ap-config.txt", p) &&
+		CHECK(!IsInstallPath("config.ini", p) && !IsInstallPath("controls.ini", p) && !IsInstallPath("ap-config.txt", p) &&
 		      !IsInstallPath("assets/ctr-u.bin", p) && !IsInstallPath("assets/tracks/cortex-vortex/", p) &&
 		      !IsInstallPath("assets/tracks/cortex-vortex/a/b", p) && !IsInstallPath("LICENSE", p) &&
 		      !IsInstallPath("Assets/tracks/cortex-vortex/x", p));
@@ -947,7 +949,7 @@ static InstallFile IF(const std::string &rel, const std::string &data)
 
 struct Install
 {
-	std::string dir, exe, apworld, lev, vrm, config, apconfig, card, disc;
+	std::string dir, exe, apworld, lev, vrm, config, controls, apconfig, card, disc;
 };
 
 static const char kLev[] = "assets/tracks/cortex-vortex/CVortex Arcade All.lev";
@@ -964,6 +966,7 @@ static Install MakeInstall(const std::string &dir)
 	in.lev = dir + "/" + kLev;
 	in.vrm = dir + "/" + kVrm;
 	in.config = dir + "/config.ini";
+	in.controls = dir + "/controls.ini";
 	in.apconfig = dir + "/ap-config.txt";
 	in.card = dir + "/memcards/card.mcd";
 	in.disc = dir + "/assets/ctr-u.bin";
@@ -975,6 +978,7 @@ static Install MakeInstall(const std::string &dir)
 	WriteText(in.apworld, "OLD WORLD");
 	WriteText(in.lev, "OLD LEV");
 	WriteText(in.config, "CONFIG");
+	WriteText(in.controls, "PLAYER BINDINGS");
 	WriteText(in.apconfig, "APCONFIG");
 	WriteText(in.card, "CARD");
 	WriteText(in.disc, "DISC");
@@ -988,7 +992,15 @@ static std::vector<InstallFile> NewSet()
 
 static bool Untouched(const Install &in)
 {
-	return ReadText(in.config) == "CONFIG" && ReadText(in.apconfig) == "APCONFIG" && ReadText(in.card) == "CARD" &&
+	// A byte-identical read-only config also loses every later preference.
+	for (const std::string &path : {in.config, in.controls})
+	{
+		struct stat st;
+		if (stat(path.c_str(), &st) != 0 || !(st.st_mode & S_IWUSR))
+			return false;
+	}
+	return ReadText(in.config) == "CONFIG" && ReadText(in.controls) == "PLAYER BINDINGS" &&
+	       ReadText(in.apconfig) == "APCONFIG" && ReadText(in.card) == "CARD" &&
 	       ReadText(in.disc) == "DISC";
 }
 
@@ -1018,7 +1030,7 @@ static void Clean(const Install &in)
 	for (const std::string &f : {in.exe, in.apworld, in.lev, in.vrm})
 		for (const std::string &g : {f, StagedPath(f), PartPath(f), OldPath(f)})
 			fs.removeFile(nullptr, g);
-	for (const std::string &f : {in.config, in.apconfig, in.card, in.disc, MarkerPath(in.exe), JournalPath(in.exe),
+	for (const std::string &f : {in.config, in.controls, in.apconfig, in.card, in.disc, MarkerPath(in.exe), JournalPath(in.exe),
 	                             SwapJournalPath(in.exe)})
 		fs.removeFile(nullptr, f);
 }
@@ -1056,6 +1068,14 @@ static void TestInstall()
 	ConfirmStarted(real, in.exe);
 	CHECK(NoLeftovers(in, false) && !real.exists(nullptr, MarkerPath(in.exe)));
 	CHECK_EQ(StartupCheck(real, in.exe, "v0.3.1"), STARTUP_CLEAN);
+	CHECK(Untouched(in));
+	for (const std::string &path : {in.config, in.controls})
+	{
+		std::ofstream change(path, std::ios::app);
+		change << "\nplayer change";
+		change.close();
+		CHECK(change.good() && ReadText(path).find("\nplayer change") != std::string::npos);
+	}
 	Clean(in);
 
 	// The executable maps to the running file whatever its name.
@@ -1880,6 +1900,16 @@ static void TestPrereleaseUpgrade()
 {
 	const std::string stable = "v0.3.0";
 	const std::string alpha = "v0.3.0-alpha7";
+	// Shipped alphas passed the numeric compatibility version to the
+	// updater. Betas pass their build tag. No beta is an install target.
+	CHECK(!ShouldOffer(stable, "v0.3.0", ""));
+	for (const char *running : {"v0.3.0-beta1", "v0.3.0-beta2", "v0.3.0-beta3"})
+	{
+		CHECK(!ShouldOffer("v0.3.0-beta3", running, ""));
+		CHECK(!ShouldOffer("v0.2.4", running, ""));
+		CHECK(ShouldOffer(stable, running, ""));
+		CHECK(!ShouldOffer(stable, running, stable));
+	}
 	for (const char *running : {"v0.3.0-alpha7", "v0.3.0-beta.1", "v0.3.0-rc-1",
 	                            "0.3.0-rc-prep1", "v0.3.0-alpha.1-Preview", "v0.2.9-rc1",
 	                            "v0.0000000003.0-alpha8", "v0.2.9999999999-alpha1"})
