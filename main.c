@@ -28,6 +28,7 @@
 #include "platform/native_steam_route.h"
 #endif
 #include "platform/native_assets.h"
+#include "platform/native_audio.h"
 #include "platform/native_clip_scratch.h"
 #include "platform/native_disc_resolution.h"
 #include "platform/native_startup.h"
@@ -516,9 +517,11 @@ int main(int argc, char *argv[])
 
 #ifdef USE_16BY9
 	printf("[CTR Native] Widescreen\n");
+	NativeAudio_BeginOpenDevice();
 	Platform_Init(CTR_WINDOW_TITLE, 1280, 720);
 #else
 	printf("[CTR Native] 4:3\n");
+	NativeAudio_BeginOpenDevice();
 	Platform_Init(CTR_WINDOW_TITLE, 800, 600);
 #endif
 
