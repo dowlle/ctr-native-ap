@@ -293,8 +293,52 @@ static void test_ring(void)
 	fclose(f);
 }
 
+static void test_probes(void)
+{
+	AP_ProbeWindow window = {0};
+	char lines[AP_PROBE_LINE * AP_PROBE_ROWS];
+	for (int i = 0; i < 5; i++)
+	{
+		AP_ProbeNext(&window);
+		expect(!AP_ProbeFinish(&window, 30 + i, 0, lines, sizeof lines), "no normal trace");
+	}
+	AP_ProbeFrame *frame = AP_ProbeNext(&window);
+	AP_ProbeMark flip = AP_ProbeBegin(frame, 0);
+	AP_ProbeMark events = AP_ProbeBegin(frame, 2);
+	AP_ProbeMark refresh = AP_ProbeBegin(frame, 4);
+	AP_ProbeEnd(frame, AP_PROBE_REFRESH, refresh, 504);
+	AP_ProbeEnd(frame, AP_PROBE_EVENTS, events, 505);
+	events = AP_ProbeBegin(frame, 506);
+	AP_ProbeEnd(frame, AP_PROBE_EVENTS, events, 507);
+	AP_ProbeEnd(frame, AP_PROBE_FLIP, flip, 510);
+	expect(near(frame->accounted, 510) && near(frame->ms[AP_PROBE_FLIP], 6),
+	       "exclusive nested probes");
+	expect(AP_ProbeFinish(&window, 512, 1, lines, sizeof lines)
+	       && strstr(lines, "#1 frame=-2 total=33.00") && strstr(lines, "#1 frame=-1 total=34.00")
+	       && strstr(lines, "#1 frame=+0 total=512.00")
+	       && strstr(lines, "events=4.00/3.00/2") && strstr(lines, "refresh=500.00/500.00/1"),
+	       "wrapped preceding window, repeated event calls and slow refresh");
+	AP_ProbeNext(&window);
+	expect(!AP_ProbeFinish(&window, 35, 0, lines, sizeof lines), "buffer following frame");
+	AP_ProbeNext(&window);
+	expect(AP_ProbeFinish(&window, 36, 0, lines, sizeof lines)
+	       && strstr(lines, "#1 frame=+1 total=35.00") && strstr(lines, "#1 frame=+2 total=36.00")
+	       && !strstr(lines, "refresh="), "both following frames with cleared counters");
+	AP_ProbeNext(&window);
+	expect(!AP_ProbeFinish(&window, 37, 0, lines, sizeof lines), "return to quiet");
+	memset(&window, 0, sizeof window);
+	AP_ProbeNext(&window);
+	expect(AP_ProbeFinish(&window, 300, 1, lines, sizeof lines)
+	       && !strstr(lines, "frame=-"), "first frame stall");
+	AP_ProbeNext(&window);
+	expect(AP_ProbeFinish(&window, 1200, 1, lines, sizeof lines)
+	       && strstr(lines, "#2 frame=-1 total=300.00") && !strstr(lines, "#1"),
+	       "adjacent stall replaces follow-up");
+}
+
 int main(void)
 {
+	test_probes();
 	test_ring();
 	test_exclusive_accounting();
 	test_unbalanced();

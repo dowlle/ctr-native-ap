@@ -1,7 +1,7 @@
 // Host checks for the enlarged Adventure tracker's tab cycle, its RACERS rows
 // and the hub pause menu rows that open it.
 //
-//   - Tabs: the five hub maps, then RACERS and ITEMS, on one L1/R1 cycle. A tab
+//   - Tabs: hub maps, RACERS, ITEMS, WUMPA and HINTS, on one L1/R1 cycle. A tab
 //     with nothing to show for the seed is skipped, for every option mix.
 //   - Racer rows: one per engine character id; each pad's racer lock lands on
 //     exactly the racer it names, cup pads included, malformed locks nowhere.
@@ -31,34 +31,33 @@ static void tabs(void)
 		EXPECT(AP_TrackerRacersTabPure(phase, unlocks, locks, hit) == want, "RACERS shows only with something to show");
 	}
 
-	for (int racers = 0; racers < 2; racers++) for (int items = 0; items < 2; items++) {
-		int shown = AP_TRACKER_TAB_HUBS + racers + items, tab = 0, seen[AP_TRACKER_TAB_COUNT] = {0}, i;
+	for (int racers = 0; racers < 2; racers++) for (int wumpa = 0; wumpa < 2; wumpa++) {
+		int shown = AP_TRACKER_TAB_HUBS + racers + wumpa + 2, tab = 0, seen[AP_TRACKER_TAB_COUNT] = {0}, i;
 		/* Right from the first hub visits every shown tab once, then wraps. */
 		for (i = 0; i < shown; i++) {
-			EXPECT(AP_TrackerTabShownPure(tab, racers, items), "the cycle only lands on shown tabs");
+			EXPECT(AP_TrackerTabShownPure(tab, racers, wumpa), "the cycle only lands on shown tabs");
 			EXPECT(!seen[tab], "no tab is visited twice in one lap");
 			seen[tab] = 1;
-			tab = AP_TrackerTabStepPure(tab, 1, racers, items);
+			tab = AP_TrackerTabStepPure(tab, 1, racers, wumpa);
 		}
 		EXPECT(tab == 0, "one lap to the right comes back to the first hub");
-		EXPECT(seen[AP_TRACKER_TAB_RACERS] == racers && seen[AP_TRACKER_TAB_ITEMS] == items,
-			"RACERS and ITEMS are in the cycle exactly when shown");
+		EXPECT(seen[AP_TRACKER_TAB_RACERS] == racers && seen[AP_TRACKER_TAB_WUMPA] == wumpa &&
+		       seen[AP_TRACKER_TAB_ITEMS] && seen[AP_TRACKER_TAB_HINTS], "all applicable tabs are shown");
 		/* Left is the exact reverse of right. */
-		for (i = 0; i < AP_TRACKER_TAB_COUNT; i++) if (AP_TrackerTabShownPure(i, racers, items)) {
-			EXPECT(AP_TrackerTabStepPure(AP_TrackerTabStepPure(i, 1, racers, items), -1, racers, items) == i, "left undoes right");
+		for (i = 0; i < AP_TRACKER_TAB_COUNT; i++) if (AP_TrackerTabShownPure(i, racers, wumpa)) {
+			EXPECT(AP_TrackerTabStepPure(AP_TrackerTabStepPure(i, 1, racers, wumpa), -1, racers, wumpa) == i, "left undoes right");
 		}
 		/* Hub order is untouched: from a hub, right is the next hub. */
 		for (i = 0; i < AP_TRACKER_TAB_HUBS - 1; i++)
-			EXPECT(AP_TrackerTabStepPure(i, 1, racers, items) == i + 1, "the hubs keep their order");
-		EXPECT(AP_TrackerTabStepPure(AP_TRACKER_TAB_HUBS - 1, 1, racers, items) ==
-			(racers ? AP_TRACKER_TAB_RACERS : items ? AP_TRACKER_TAB_ITEMS : 0), "the extra tabs follow the last hub");
-		EXPECT(AP_TrackerTabStepPure(0, -1, racers, items) ==
-			(items ? AP_TRACKER_TAB_ITEMS : racers ? AP_TRACKER_TAB_RACERS : AP_TRACKER_TAB_HUBS - 1), "left from the first hub wraps to the last tab");
+			EXPECT(AP_TrackerTabStepPure(i, 1, racers, wumpa) == i + 1, "the hubs keep their order");
+		EXPECT(AP_TrackerTabStepPure(AP_TRACKER_TAB_HUBS - 1, 1, racers, wumpa) ==
+			(racers ? AP_TRACKER_TAB_RACERS : AP_TRACKER_TAB_ITEMS), "the extra tabs follow the last hub");
+		EXPECT(AP_TrackerTabStepPure(0, -1, racers, wumpa) == AP_TRACKER_TAB_HINTS, "left from the first hub wraps to hints");
 	}
 	/* A tab that disappears while open lands on the last hub map. */
 	EXPECT(AP_TrackerTabSettlePure(AP_TRACKER_TAB_RACERS, 3, 0, 1) == 3, "a vanished RACERS tab falls back to the hub");
 	EXPECT(AP_TrackerTabSettlePure(AP_TRACKER_TAB_RACERS, 3, 1, 1) == AP_TRACKER_TAB_RACERS, "a shown tab stays");
-	EXPECT(AP_TrackerTabSettlePure(AP_TRACKER_TAB_ITEMS, 9, 1, 0) == 0, "a bad hub falls back to the first hub");
+	EXPECT(AP_TrackerTabSettlePure(AP_TRACKER_TAB_WUMPA, 9, 1, 0) == 0, "a bad hub falls back to the first hub");
 	EXPECT(AP_TrackerTabStepPure(42, 1, 1, 1) == 1, "an out-of-range tab restarts from the first hub");
 }
 

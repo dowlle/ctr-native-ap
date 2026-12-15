@@ -14,6 +14,7 @@ int AP_RelicRuntimeFailed(void);
 void AP_RelicRuntimeTick(struct GameTracker *g);
 int AP_RelicRuntimeHit(struct GameTracker *g, struct Driver *driver, struct Instance *inst);
 int AP_RelicPickupLabel(char *text, int capacity, int value);
+int AP_RelicFreezeLabel(char *text, int capacity, int ticks);
 
 #ifdef CTR_INTERNAL
 unsigned AP_RelicQuickSaveId(void);

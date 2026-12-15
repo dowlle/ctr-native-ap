@@ -72,6 +72,35 @@ static int run(const Json &slot, const Json &states)
         }
     }
     assert(ap_content_plan_bind("tracker-room", 0, 1, locations.data(), locations.size()));
+    Codes per_track;
+    for (const auto &check : plan.at("checks")) {
+        int64_t code = check.at("location");
+        assert(check.at("display_name") == ap_content_plan_check_title(code));
+        if (check.at("kind") == "wumpa" && check.at("owner") != "global") per_track.insert(code);
+        int count;
+        const auto *routes = ap_content_plan_routes(code, &count);
+        for (const auto &path : check.at("routes")) {
+            std::string id = path.at("own_pad_id");
+            int physical = std::stoi(id.substr(id.find(':') + 1));
+            if (id.rfind("garage:", 0) == 0) physical += AP_CONTENT_GARAGE_CUP_PAD;
+            bool matched = false;
+            for (int i = 0; i < count; ++i) {
+                if (routes[i].node != physical) continue;
+                int leg = routes[i].leg;
+                if (!leg) matched |= path.at("leg_id").is_null();
+                else {
+                    const auto *cup = ap_content_plan_pad(physical);
+                    assert(cup && cup->cup && leg >= 1 && leg <= AP_CONTENT_CUP_LEGS);
+                    matched |= path.at("leg_id") == cup->legs[leg - 1].leg_id;
+                }
+            }
+            assert(matched);
+        }
+    }
+    int total;
+    const auto *codes = ap_content_plan_wumpa_checks(&total);
+    assert(total == (int)per_track.size());
+    for (int i = 0; i < total; ++i) assert(per_track.erase(codes[i]) == 1);
     int errors = 0;
     for (const auto &entry : by_node) {
         const auto &name = entry.first;
@@ -128,5 +157,6 @@ int main(int argc, char **argv)
     }
     assert(run(read("tools/fixtures/content-plan/boss-cups-gauntlet.json"), Json::array()) == 0);
     assert(run(read("tools/fixtures/content-plan/global-checks.json"), Json::array()) == 0);
+    assert(run(read("tools/fixtures/content-plan/markerless-finish.json"), Json::array()) == 0);
     std::cout << "Tracker nodes contain each unique accepted route, including shared and garage routes.\n";
 }

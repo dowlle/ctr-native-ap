@@ -780,6 +780,9 @@ void ParseList(const nlohmann::json &r)
 			const std::string wv = AP_SoloJsonString(room, "world_version");
 			CopyText(info.worldVersion, sizeof info.worldVersion, rv.empty() ? wv : rv);
 			info.versionMatches = rv.empty() || rv == wv;
+			CopyText(info.regenerationProblem, sizeof info.regenerationProblem,
+			         room.contains("regeneration_problem") ? AP_SoloJsonString(room, "regeneration_problem")
+			                                               : std::string("Update the solo runtime to reuse settings."));
 			g_lists.rooms.push_back(info);
 		}
 	auto addStarts = [](const nlohmann::json &arr, bool preset) {
@@ -1245,6 +1248,13 @@ static int StartSoloSetupJob(JobKind kind, const char *command, const char *yaml
 		args.push_back("--stamp-requires");
 	}
 	return StartSetupJob(kind, std::move(args), useOptions, false);
+}
+
+extern "C" int AP_Solo_RegenerateStart(const char *roomId)
+{
+	// Bypass StartSetupJob so unfinished option edits and track picks cannot leak into this roll.
+	if (!roomId || !AP_SoloRoomIdValid(roomId) || StorePublicationBusy()) return 0;
+	return JobStart(JOB_GENERATE, {"regenerate", "--room", roomId, "--assets", AssetsDir()}, kGenerateLimitMs) ? 1 : 0;
 }
 
 extern "C" int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char *presetId, int useOptions)

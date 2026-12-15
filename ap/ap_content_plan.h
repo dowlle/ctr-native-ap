@@ -538,6 +538,12 @@ const ctr_content_pad *ap_content_plan_pad(int physical);
 /* Unique check codes for the accepted routes on a physical pad or garage
  * (AP_CONTENT_GARAGE_CUP_PAD + index, where index 4 denotes N. Oxide). */
 const int64_t *ap_content_plan_tracker_locations(int node, int *count);
+/* Physical routes, independent of the current inventory. A zero leg is a
+ * standalone pad or whole cup. Leg numbers on the tracker start at one. */
+typedef struct { int node, leg; } ctr_tracker_route;
+const char *ap_content_plan_check_title(int64_t code);
+const ctr_tracker_route *ap_content_plan_routes(int64_t code, int *count);
+const int64_t *ap_content_plan_wumpa_checks(int *count);
 const ctr_content_package *ap_content_plan_package(int index);
 /* The package's descriptor JSON as the room sent it, "" without one (#89). */
 const char *ap_content_plan_package_json(int index, int baked_wumpa);

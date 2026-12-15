@@ -43,12 +43,16 @@ int main(void)
         if (mode == CTR_RELIC_STAGGERED) assert(a.deadline != b.deadline);
         if (mode == CTR_RELIC_SIMULTANEOUS_INDIVIDUAL) assert(a.deadline == b.deadline && a.values != b.values);
         unsigned tens = 0;
+        uint32_t start = 0;
         for (int i = 0; i < 20000; i++) {
             uint32_t t = a.deadline;
             int next = a.next, change = a.value != next;
-            ctr_relic_cycle_update(&a, &c, t-289);
+            uint32_t lead = (t-start)/2;
+            if (lead > 576) lead = 576;
+            start = t;
+            ctr_relic_cycle_update(&a, &c, t-lead-1);
             assert(!a.warning);
-            ctr_relic_cycle_update(&a, &c, t-288);
+            ctr_relic_cycle_update(&a, &c, t-lead);
             assert(a.warning == change);
             assert(ctr_relic_cycle_update(&a, &c, t) == change);
             assert(!a.warning && a.value == next);

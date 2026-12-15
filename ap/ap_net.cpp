@@ -37,6 +37,9 @@
 #include "ap_solo_logic.hpp" // #89 solo check journal parse and resend set
 
 #include <chrono>
+#include <algorithm>
+#include <limits>
+#include <tuple>
 #include <random>
 
 static APDoorHistory g_doors;
@@ -50,6 +53,44 @@ static APBossWonFlags g_boss_won;
 static void ap_boss_won_flush();
 static APWumpaLedger g_wumpa;
 static APPadHintLatch g_pad_hints; // #124: codes already hinted by pad approach
+// This read-only snapshot is independent of the pad hint latch. Both Get
+// and SetReply deliver the complete server set, in no guaranteed order.
+struct APStoredHint {
+	int finder, recipient;
+	int64_t location, item;
+	bool found;
+};
+static std::string g_hint_key;
+static std::vector<APStoredHint> g_hints;
+static int g_hint_state = AP_HINTS_UNAVAILABLE;
+
+static void ap_replace_hints(const nlohmann::json &value)
+{
+	g_hints.clear();
+	g_hint_state = AP_HINTS_UNAVAILABLE;
+	if (!value.is_array() || value.size() > 65536) return;
+	std::vector<APStoredHint> rows;
+	rows.reserve(value.size());
+	auto integer = [](const nlohmann::json &v) {
+		return v.is_number_integer() && (!v.is_number_unsigned() ||
+		       v.get<uint64_t>() <= (uint64_t)std::numeric_limits<int64_t>::max());
+	};
+	for (const auto &h : value) {
+		for (const char *name : {"finding_player", "receiving_player", "location", "item"})
+			if (!h.contains(name) || !integer(h[name])) return;
+		if (!h.contains("found") || !h["found"].is_boolean()) return;
+		int64_t finder = h["finding_player"], recipient = h["receiving_player"];
+		if (finder < 0 || recipient < 0 || finder > INT32_MAX || recipient > INT32_MAX) return;
+		rows.push_back({(int)finder, (int)recipient, h["location"].get<int64_t>(),
+		                h["item"].get<int64_t>(), h["found"].get<bool>()});
+	}
+	std::sort(rows.begin(), rows.end(), [](const APStoredHint &a, const APStoredHint &b) {
+		return std::tie(a.found, a.finder, a.location, a.recipient, a.item) <
+		       std::tie(b.found, b.finder, b.location, b.recipient, b.item);
+	});
+	g_hints.swap(rows);
+	g_hint_state = (int)g_hints.size();
+}
 static void ap_wumpa_flush();
 static void ap_wumpa_resend_paid();
 static unsigned ap_boss_won_migration_bits();
@@ -932,6 +973,8 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		if (g_rejected)
 			return; // a refused seed's incompatibility reason/status must survive
 		g_connected = false;
+		g_hints.clear();
+		g_hint_key.clear();
 		// Not an error unless the slot was refused; apclientpp will auto-retry.
 		if (g_status != AP_NET_STATUS_ERROR)
 			g_status = AP_NET_STATUS_CONNECTING;
@@ -1130,6 +1173,10 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			}
 		}
 		g_rejected = false;
+		g_hints.clear();
+		g_hint_state = AP_HINTS_WAITING;
+		g_hint_key = "_read_hints_" + std::to_string(g_ap->get_team_number()) + "_" +
+		             std::to_string(g_ap->get_player_number());
 		g_connected = true;
 		g_status = AP_NET_STATUS_CONNECTED;
 		g_last_error.clear();
@@ -1237,6 +1284,8 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			g_ap->SetNotify({g_wumpa.bankKey, g_wumpa.shopKey});
 			g_ap->Get({g_wumpa.bankKey, g_wumpa.shopKey});
 		}
+		g_ap->SetNotify({g_hint_key});
+		g_ap->Get({g_hint_key});
 		// #124: the codes this slot hinted by pad approach. No hint is sent
 		// before this read arrives. Only when the seed has the option on.
 		g_pad_hints.connect(connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
@@ -1352,6 +1401,9 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 	g_ap->set_retrieved_handler([](const std::map<std::string, nlohmann::json> &keys) {
 		if (g_rejected)
 			return; // no rejected-seed state may activate
+		auto hints = keys.find(g_hint_key);
+		if (g_connected && !g_hint_key.empty() && hints != keys.end())
+			ap_replace_hints(hints->second);
 		auto doors = keys.find(g_doors.key);
 		if (g_connected && doors != keys.end()) {
 			g_doors.retrieved(doors->second);
@@ -1465,6 +1517,8 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 	                               const nlohmann::json &original) {
 		if (g_rejected)
 			return; // no rejected-seed state may activate
+		if (g_connected && !g_hint_key.empty() && key == g_hint_key)
+			ap_replace_hints(value);
 		if (g_connected && !g_feed_room_key.empty() && key == g_feed_room_key)
 		{
 			g_feed_room_instance = value.is_number_unsigned() ? value.get<uint64_t>() : 0;
@@ -2025,6 +2079,34 @@ extern "C" int ap_net_scout_text(long long location_code, char *item_buf,
 		return 0;
 	}
 	return 1;
+}
+
+extern "C" int ap_net_hint_count(void)
+{
+	return g_ap && g_connected && !g_rejected ? g_hint_state : AP_HINTS_UNAVAILABLE;
+}
+
+extern "C" int ap_net_hint(int index, APNetHint *out)
+{
+	if (!out || index < 0 || index >= ap_net_hint_count()) return 0;
+	const auto &h = g_hints[index];
+	try {
+		*out = {};
+		out->found = h.found;
+		out->local_check = h.finder == g_ap->get_player_number();
+		out->local_item = h.recipient == g_ap->get_player_number();
+		out->location = h.location;
+		const auto item = g_ap->get_item_name(h.item, g_ap->get_player_game(h.recipient));
+		const char *local = out->local_check ? ap_content_plan_check_title(h.location) : nullptr;
+		const std::string check = local ? local : g_ap->get_location_name(h.location, g_ap->get_player_game(h.finder));
+		std::snprintf(out->item, sizeof out->item, "%s", item.c_str());
+		std::snprintf(out->check, sizeof out->check, "%s", check.c_str());
+		std::snprintf(out->finder, sizeof out->finder, "%s", g_ap->get_player_alias(h.finder).c_str());
+		std::snprintf(out->recipient, sizeof out->recipient, "%s", g_ap->get_player_alias(h.recipient).c_str());
+		return 1;
+	} catch (...) {
+		return 0;
+	}
 }
 
 extern "C" int ap_net_location_checked(long long location_code)
@@ -3050,6 +3132,9 @@ extern "C" void ap_net_shutdown(void)
 	g_uri_secure = false;
 	g_room_endpoint.clear();
 	g_feed_room_key.clear();
+	g_hint_key.clear();
+	g_hints.clear();
+	g_hint_state = AP_HINTS_UNAVAILABLE;
 	g_feed_room_known = false;
 	// Closing marker for field logs. The Steam Deck report of 2026-08-05 turned on
 	// "a reconnect line, then a fresh client run start with no shutdown lines",

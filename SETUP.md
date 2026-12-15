@@ -356,6 +356,20 @@ clear Read-only if you want to save changes. Keep your existing files when
 upgrading manually. Change one option, exit normally and reopen the same copy
 to confirm it stuck.
 
+## Finding checks and reading the Relic clock
+
+On the enlarged Adventure map, use L1/R1 to reach **Received Hints**.
+The server supplies the list, so reopening it costs no hint points. Pending
+hints appear first. For local checks, follow the hub and physical pad shown
+under the check. A cup route also gives the leg number. A route can still
+be locked. Rooms with per-track Wumpa checks have a **Reach 10 Wumpa** tab.
+Use Up/Down to turn pages and Left/Right to see alternate routes.
+
+In a Relic race, **Freeze** shows how many seconds of stopped clock time
+remain. A penalty adds to your race time even while the clock is frozen.
+Cycling crates brighten before a visible change for up to 0.6 seconds,
+limited to half the current interval.
+
 ## Playing solo, without a server
 
 Play Solo can host one to four CTR players on your computer. Choose
@@ -382,6 +396,11 @@ for a save in **Options → Connection**.
   when its files are in `assets/tracks/<track>/original` and the client knows
   its descriptor: from a room that used the track, or a descriptor file in the
   `solo/tracks` folder.
+- In the details of a single-player room you generated, choose **New seed
+  with same settings** to reuse its saved YAML. Random options roll again.
+  The new room opens on its own details page. The old room and its save
+  stay intact. Keep the original custom tracks installed. For imported
+  rooms, use the original YAML instead.
 - **Import YAML file** takes a YAML you made with the YAML Builder.
 - **Import room file** accepts a generated `.archipelago` or `AP_*.zip`
   with one to four players, all playing Crash Team Racing.

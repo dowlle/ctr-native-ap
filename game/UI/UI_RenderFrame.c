@@ -573,6 +573,13 @@ void UI_RenderFrame_Racing()
 		playerStruct = gGT->drivers[0];
 
 		UI_DrawRaceClock(0x14, 8, 0, playerStruct);
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+		if ((gameMode1 & RELIC_RACE) && playerStruct &&
+		    !(playerStruct->actionsFlagSet & ACTION_RACE_FINISHED) &&
+		    ctr_cfg_active() && !gGT->boolDemoMode &&
+		    AP_RelicFreezeLabel(string, sizeof string, gGT->frozenTimeRemaining))
+			DecalFont_DrawLine(string, 124, 16, FONT_SMALL, PERIWINKLE);
+#endif
 
 		turboThread = 0;
 		turboThreadObject = 0;

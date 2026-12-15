@@ -798,10 +798,10 @@ void Platform_PollHostEvents(void)
 		switch (event.type)
 		{
 		case SDL_EVENT_GAMEPAD_ADDED:
-			Platform_InputControllerAdded(event.gdevice.which);
+			AP_PROBE_CALL(AP_PROBE_REFRESH, Platform_InputControllerAdded(event.gdevice.which));
 			break;
 		case SDL_EVENT_GAMEPAD_REMOVED:
-			Platform_InputControllerRemoved(event.gdevice.which);
+			AP_PROBE_CALL(AP_PROBE_REFRESH, Platform_InputControllerRemoved(event.gdevice.which));
 			break;
 		case SDL_EVENT_QUIT:
 			Platform_ExitClean();
@@ -943,8 +943,8 @@ void Platform_PollHostEvents(void)
 
 int Platform_PollInput(void)
 {
-	Platform_PollHostEvents();
-	Platform_InputUpdate();
+	AP_PROBE_CALL(AP_PROBE_EVENTS, Platform_PollHostEvents());
+	AP_PROBE_CALL(AP_PROBE_INPUT, Platform_InputUpdate());
 	return 1;
 }
 
@@ -1091,7 +1091,7 @@ internal void Native_EmitVBlank(void)
 		vsync_callback();
 	}
 
-	NativeAudio_StepVBlank();
+	AP_PROBE_CALL(AP_PROBE_AUDIO, NativeAudio_StepVBlank());
 	s_nativeVBlankCount++;
 }
 
@@ -1159,7 +1159,7 @@ internal int Native_CatchUpDueVBlanks(void)
 internal void Native_WaitAndEmitVBlank(void)
 {
 	Native_EnsureVBlankTarget();
-	Native_WaitUntilVBlankTarget();
+	AP_PROBE_CALL(AP_PROBE_WAIT, Native_WaitUntilVBlankTarget());
 	Native_EmitVBlank();
 #ifdef CTR_AP
 	AP_PerfVBlank(0, 0);

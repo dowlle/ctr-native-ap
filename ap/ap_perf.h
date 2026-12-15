@@ -33,7 +33,7 @@
 //   "slow AP frame"     -- the AP slice alone ran over AP_PERF_SLICE_WARN_MS but
 //                          the frame as a whole stayed under the stall threshold.
 //                          When the frame is a stall, the frame stall line carries
-//                          the AP breakdown instead, so one freeze is one line.
+//                          the AP breakdown instead.
 //                          The dominant section names the suspect:
 //                            poll   = network handlers (item batches + the
 //                                     connect-time datapackage sync)
@@ -47,6 +47,17 @@
 //                                     the frame wrote
 //                            rest   = everything else in AP_OnFrame (traps,
 //                                     DeathLink, the adventure poll, ...)
+
+// Stall detail lines report exclusive milliseconds, peak call milliseconds
+// and call count per scope. Frame 0 is the stall, +/-1 and +/-2 its neighbours.
+#include "ap_frame_probe.h"
+AP_ProbeMark AP_PerfProbeStart(void);
+void AP_PerfProbeStop(int id, AP_ProbeMark mark);
+#define AP_PROBE_CALL(id, call) do { \
+	AP_ProbeMark apProbeMark = AP_PerfProbeStart(); \
+	call; \
+	AP_PerfProbeStop(id, apProbeMark); \
+} while (0)
 
 // Per-frame AP-slice sections. Room to grow: add new IDs before
 // AP_PERF_SEC__COUNT (and account for them in ap_perf.c's "rest" arithmetic).

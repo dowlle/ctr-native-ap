@@ -55,6 +55,29 @@ AP_WinLogicEnv AP_LocationLogicEnv(void) {
 }
 int ap_net_location_exists(long long code) { return code>0 && code!=absent_code; }
 int ap_net_location_checked(long long code) { return code == checked_code; }
+int ap_net_is_connected(void) { return 1; }
+int ap_net_hint_count(void) { return 2; }
+int ap_net_hint(int i, APNetHint *out) {
+    *out = (APNetHint){.found=i, .local_check=1, .local_item=1, .location=35016118,
+                       .check="TURBO TRACK: REACH 10 WUMPA", .item="BOOST"};
+    return 1;
+}
+const char *ap_content_plan_check_title(int64_t code) {
+    assert(code==35016118);
+    return "TURBO TRACK: REACH 10 WUMPA";
+}
+const int64_t *ap_content_plan_wumpa_checks(int *count) {
+    static int64_t codes[] = {35016118};
+    *count = 1;
+    return codes;
+}
+const ctr_tracker_route *ap_content_plan_routes(int64_t code, int *count) {
+    static const ctr_tracker_route path[] = {{5, 2}};
+    assert(code==35016118);
+    *count = 1;
+    return path;
+}
+static ctr_content_pad yellow = {.physical=5, .cup=1, .hub=THE_LOST_RUINS, .display_name="YELLOW GEM CUP"};
 static int shared_pending, cup_pickups_pending;
 int AP_ContentPadSharedChecks(const ctr_content_pad *pad, unsigned modes, ap_pad_shared_check *out) {
     if (pad == &pads[1]) {
@@ -80,6 +103,7 @@ int AP_ContentCupLegSharedChecks(const ctr_content_pad *pad, int leg, ap_pad_sha
 
 int ap_content_plan_active(void) { return active; }
 const ctr_content_pad *ap_content_plan_pad(int physical) {
+    if (physical==5) return &yellow;
     if (physical==7) return &pads[0];
     if (physical==100 || physical==1000) return &pads[1];
     return NULL;
@@ -365,6 +389,10 @@ static void pictures(const char *font, const char *prefix) {
     absent_code = 35025005;
     ap_tracker.tab = AP_TRACKER_TAB_RACERS;
     capture_panel(prefix, "tw1-racers", AP_TrackerDrawListTab);
+    ap_tracker.tab = AP_TRACKER_TAB_HINTS;
+    capture_panel(prefix, "hints", AP_TrackerDrawListTab);
+    ap_tracker.tab = AP_TRACKER_TAB_WUMPA;
+    capture_panel(prefix, "wumpa-routes", AP_TrackerDrawListTab);
     ctr_wumpa_shop.state = AP_WUMPA_SHOP_VALID;
     ctr_wumpa_shop.slots = 4;
     strings[0] = "GLACIER PARK";
@@ -733,6 +761,13 @@ static void reward_tests(void) {
 int main(int argc,char **argv) {
     AP_TrackerNode node={0}; AP_TrackerCheckCount rows[AP_TRACKER_PICKUP_ROWS + AP_TRACKER_SHARED_ROWS];
     char title[160],route[256];
+    char *strings[] = {"PAPU'S PYRAMID", "LOST RUINS"};
+    sdata->lngStrings = strings;
+    data.metaDataLEV[THE_LOST_RUINS].name_LNG = 1;
+    AP_TrackerRouteText(5, 2, route, sizeof route);
+    assert(!strcmp(route, "LOST RUINS  /  PAPU'S PYRAMID PAD  /  YELLOW GEM CUP  /  LEG 2 OF 4"));
+    data.metaDataLEV[THE_LOST_RUINS].name_LNG = 0;
+    assert(AP_TrackerListPages(-1)==1 && AP_TrackerListPages(6)==1 && AP_TrackerListPages(7)==2);
     wumpa_mark_test();
     cup_card_test();
     node.physical=7; strcpy(node.title,"ROO'S TUBES");

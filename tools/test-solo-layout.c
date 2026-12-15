@@ -153,6 +153,13 @@ int AP_Solo_ImportRoomStart(const char *p) { (void)p; return 0; }
 int AP_Solo_ImportYamlStart(const char *p) { (void)p; return 0; }
 int AP_Solo_TracksStart(const char *y) { (void)y; return 0; }
 static int yamlStarts;
+static int regenerations;
+int AP_Solo_RegenerateStart(const char *id)
+{
+	CHECK(id && id[0]);
+	regenerations++;
+	return 1;
+}
 int AP_Solo_SaveRoomYamlStart(const char *path, const char *name, const char *preset, int useOptions)
 {
 	(void)path; (void)name; (void)preset; (void)useOptions;
@@ -474,6 +481,28 @@ int main(void)
 	s_soloSettingsTarget = -1;
 	MM_Solo_Go(SOLO_DETAILS);
 	frame(0, "details");
+	frame(BTN_DOWN, "new seed with same settings");
+	CHECK(s_soloSel == 1 && strstr(drawn, "New seed with same settings"));
+	strcpy(s_soloRoom.regenerationProblem, "Imported rooms have no saved settings. Start from the original YAML.");
+	frame(0, "unavailable regeneration");
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_DETAILS && !regenerations);
+	s_soloRoom.regenerationProblem[0] = 0;
+	tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_BUSY && s_soloBusyJob == SOLO_JOB_REGENERATE && regenerations == 1);
+	jobState = AP_SOLO_JOB_RUNNING;
+	tap(BTN_TRIANGLE);
+	CHECK(s_soloPage == SOLO_DETAILS && cancels == 1);
+	cancels = 0;
+	frame(BTN_DOWN, "retry new seed"); tap(BTN_CROSS);
+	jobState = AP_SOLO_JOB_FAILED;
+	tap(0); tap(BTN_CROSS);
+	CHECK(s_soloPage == SOLO_DETAILS);
+	frame(BTN_DOWN, "successful new seed"); tap(BTN_CROSS);
+	listStarts = 1; jobRoom = "room0"; jobState = AP_SOLO_JOB_DONE;
+	tap(0); tap(0);
+	CHECK(s_soloPage == SOLO_DETAILS && !strcmp(s_soloRoom.roomId, "room0") && boundRow == 2 && playRow == -1);
+	listStarts = 0; jobRoom = ""; jobState = AP_SOLO_JOB_IDLE;
 	tap(BTN_SQUARE);
 	CHECK(s_soloPage == SOLO_PREVIEW);
 	frame(0, "checking track files");

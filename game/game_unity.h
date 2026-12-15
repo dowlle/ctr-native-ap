@@ -7,6 +7,9 @@
 #endif
 
 // Archipelago hook declarations (CTR_AP build only; see ap/ap_hooks.h)
+#ifndef CTR_AP
+#define AP_PROBE_CALL(id, call) call
+#endif
 #ifdef CTR_AP
 #include "../ap/ap_hooks.h"
 #include "../ap/ap_save_room.h"

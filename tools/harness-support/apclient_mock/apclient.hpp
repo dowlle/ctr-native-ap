@@ -195,6 +195,7 @@ public:
 	std::string get_player_game(int) const { return "Crash Team Racing"; }
 	std::string get_player_alias(int) const { return "Harness"; }
 	std::string get_item_name(long long, const std::string &) const { return "Item"; }
+	std::string get_location_name(long long, const std::string &) const { return "Remote location"; }
 
 	// ── test drivers (mock-only; never called by production) ──
 	void emit_socket_connected()

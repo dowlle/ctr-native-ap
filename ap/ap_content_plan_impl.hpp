@@ -83,6 +83,9 @@ struct State {
     std::map<int64_t, int> boosts, starts;
     std::set<int64_t> checks;
     std::map<int, std::vector<int64_t>> tracker_locations;
+    std::map<int64_t, std::string> tracker_titles;
+    std::map<int64_t, std::vector<ctr_tracker_route>> tracker_routes;
+    std::vector<int64_t> tracker_wumpa;
     std::map<std::string, ctr_content_sanity> sanity;
     std::map<int, std::array<std::set<int64_t>, 3>> sanity_pads;
     std::array<std::string, 6> sanity_boss_tracks;
@@ -3285,6 +3288,14 @@ static void validate(const J &p, State &out) {
     // checks its range and that the plan has Progressive Boost on, and reads
     // it; it does not re-derive which ranks a race needs (the win_logic rule).
     const int boost_ceiling = out.capability.boost_mode ? (out.capability.boost_blue_fire ? 3 : 2) : 0;
+    // Resolve only the validated legs. Route lookups never infer a leg from a track name.
+    std::map<std::string, int> leg_numbers;
+    auto index_legs = [&](const ctr_content_pad &cup) {
+        if (cup.cup) for (int i = 0; i < AP_CONTENT_CUP_LEGS; ++i)
+            leg_numbers.emplace(cup.legs[i].leg_id, i + 1);
+    };
+    for (const auto &cup : out.pads) index_legs(cup);
+    for (const auto &cup : out.garage_cups) index_legs(cup);
     // The shop slots close the check list, in hub order then slot order.
     need(p["checks"].size() >= shop_codes.size(), "check registry size mismatch");
     for (size_t i = 0; i < shop_codes.size(); ++i)
@@ -3370,12 +3381,24 @@ static void validate(const J &p, State &out) {
             bare.erase("stats");
         }
         need(out.checks.insert(id).second && expected_checks.count(id) && bare == expected_checks.at(id), "check identity or route ownership mismatch");
+        out.tracker_titles.emplace(id, bare.at("display_name").get<std::string>());
+        if (bare.at("kind") == "wumpa" && fam.wumpa != 1) out.tracker_wumpa.push_back(id);
         std::set<int> nodes;
-        for (const auto &route : bare.at("routes"))
-            nodes.insert(tracker_nodes.at(route.at("own_pad_id").get<std::string>()));
+        std::set<std::pair<int, int>> seen_routes;
+        for (const auto &route : bare.at("routes")) {
+            int node = tracker_nodes.at(route.at("own_pad_id").get<std::string>());
+            nodes.insert(node);
+            auto leg = route.at("leg_id").is_string() ? leg_numbers.find(route.at("leg_id").get<std::string>()) : leg_numbers.end();
+            int number = leg == leg_numbers.end() ? 0 : leg->second;
+            if (seen_routes.emplace(node, number).second)
+                out.tracker_routes[id].push_back({node, number});
+        }
         for (int node : nodes)
             out.tracker_locations[node].push_back(id);
     }
+    std::sort(out.tracker_wumpa.begin(), out.tracker_wumpa.end(), [&](int64_t a, int64_t b) {
+        return fold(out.tracker_titles.at(a)) < fold(out.tracker_titles.at(b));
+    });
     // Cup pages also show the boxes their legs can award. The plan keeps the
     // box's logic on its standalone pad because the leg uses the same check.
     auto tracker_cup_boxes = [&](const ctr_content_pad &cup) {
@@ -3387,8 +3410,12 @@ static void validate(const J &p, State &out) {
                 return pad.physical == leg.track_pad;
             });
             if (track == out.pads.end()) continue;
-            for (int i = 0; i < track->box_count; ++i)
-                if (track->box_locations[i] > 0) node.push_back(track->box_locations[i]);
+            for (int i = 0; i < track->box_count; ++i) {
+                int64_t code = track->box_locations[i];
+                if (code <= 0) continue;
+                node.push_back(code);
+                out.tracker_routes[code].push_back({cup.physical, leg_numbers.at(leg.leg_id)});
+            }
         }
         std::sort(node.begin(), node.end());
         node.erase(std::unique(node.begin(), node.end()), node.end());
@@ -4246,6 +4273,26 @@ extern "C" const ctr_content_pad *ap_content_plan_pad(int physical) {
     return nullptr;
 }
 extern "C" int ap_content_plan_cortex(void) { return ap_content_plan_active() && content_plan::state.cortex; }
+extern "C" const char *ap_content_plan_check_title(int64_t code) {
+    if (!ap_content_plan_active()) return nullptr;
+    const auto &titles = content_plan::state.tracker_titles;
+    const auto it = titles.find(code);
+    return it == titles.end() ? nullptr : it->second.c_str();
+}
+extern "C" const ctr_tracker_route *ap_content_plan_routes(int64_t code, int *count) {
+    *count = 0;
+    if (!ap_content_plan_active()) return nullptr;
+    const auto &routes = content_plan::state.tracker_routes;
+    const auto it = routes.find(code);
+    if (it == routes.end()) return nullptr;
+    *count = (int)it->second.size();
+    return it->second.data();
+}
+extern "C" const int64_t *ap_content_plan_wumpa_checks(int *count) {
+    const auto &checks = content_plan::state.tracker_wumpa;
+    *count = ap_content_plan_active() ? (int)checks.size() : 0;
+    return *count ? checks.data() : nullptr;
+}
 extern "C" const int64_t *ap_content_plan_tracker_locations(int node, int *count) {
     *count = 0;
     if (!ap_content_plan_active()) return nullptr;

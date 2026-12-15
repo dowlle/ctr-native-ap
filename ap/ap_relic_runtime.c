@@ -100,7 +100,10 @@ static int AP_RelicOriginalValue(int model)
 static void AP_RelicShow(struct AP_RelicLiveBox *box)
 {
 	int value = ctr_relic_reward(box->cycle.value, box->quarter, apRelicRun.rank);
-	box->inst->model = AP_RelicArtModel(value, box->cycle.warning);
+	// Progressive upgrades can cap two different rolls at the same value.
+	int warn = box->cycle.warning &&
+	           value != ctr_relic_reward(box->cycle.next, box->quarter, apRelicRun.rank);
+	box->inst->model = AP_RelicArtModel(value, warn);
 }
 
 static const struct CustomTrackRaceContext *AP_RelicRace(struct GameTracker *g)
@@ -250,6 +253,15 @@ int AP_RelicRuntimeHit(struct GameTracker *g, struct Driver *driver, struct Inst
 		return 1;
 	}
 	return 0;
+}
+
+int AP_RelicFreezeLabel(char *text, int capacity, int ticks)
+{
+	if (ticks <= 0) return 0;
+	// Round up to the next tenth while the race clock is still frozen.
+	unsigned tenths = ((unsigned)ticks + 95u) / 96u;
+	int length = snprintf(text, capacity, "FREEZE %u.%u", tenths / 10, tenths % 10);
+	return length > 0 && length < capacity;
 }
 
 int AP_RelicPickupLabel(char *text, int capacity, int value)

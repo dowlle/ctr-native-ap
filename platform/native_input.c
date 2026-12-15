@@ -561,7 +561,7 @@ void Platform_InputUpdate(void)
 		return;
 	}
 
-	SDL_PumpEvents();
+	AP_PROBE_CALL(AP_PROBE_PUMP, SDL_PumpEvents());
 
 	// Hotplug hooks already re-resolved the assignment, so this only picks up the
 	// result. It is one comparison when nothing changed.

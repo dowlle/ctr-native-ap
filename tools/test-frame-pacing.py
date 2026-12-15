@@ -46,6 +46,10 @@ static void NativeReplayScheduler_RecordVSyncPacket(int n) {recorded+=n;}
 static void AP_PerfVBlank(int c,int r) {caught+=c; rebased+=r;}
 #define NativePerf_BeginScope(x) ((void)0)
 #define NativePerf_EndScope(x) ((void)0)
+#include "ap_perf.h"
+static AP_ProbeFrame probes;
+AP_ProbeMark AP_PerfProbeStart(void) {return AP_ProbeBegin(&probes, now / 1000.0);}
+void AP_PerfProbeStop(int id, AP_ProbeMark mark) {AP_ProbeEnd(&probes, id, mark, now / 1000.0);}
 #define Timer_GetTime_Total() 0
 #define DrawSync(x) ((void)0)
 """
@@ -55,6 +59,7 @@ code += section("game/MAIN/MainFrame_RenderFrame.c", "CTR_GCC_OPTIMIZE_O0 int Re
 code += r"""
 static void reset(int due, int toFlip) {
     now=1000000;
+    memset(&probes,0,sizeof probes);
     s_nextVBlankCounter=now+1000-due*16718;
     s_vblankRemainder=0;
     ticks=audio=caught=rebased=recorded=playback=s_nativeVBlankCount=0;
@@ -74,6 +79,8 @@ int main(void) {
         RenderVSYNC(&game);
         assert(caught==due && !rebased && data.vsyncTillFlip<=0);
         assert(ticks==(due>2?due:2) && ticks==recorded && ticks==audio);
+        assert(probes.calls[AP_PROBE_AUDIO]==(unsigned)audio);
+        assert(probes.calls[AP_PROBE_WAIT]==(unsigned)(ticks-due));
         if (due>=2) assert(now<1000500);
     }
     reset(10,2);
@@ -99,6 +106,7 @@ int main(void) {
 """
 with tempfile.TemporaryDirectory() as d:
     exe = Path(d) / "pacing"
-    subprocess.run(["cc", "-std=c99", "-I", str(root / "include"), "-x", "c", "-", "-o", str(exe)],
+    subprocess.run(["cc", "-std=c99", "-I", str(root / "include"), "-I", str(root / "ap"),
+                    "-x", "c", "-", "-o", str(exe)],
                    input=code, text=True, check=True)
     subprocess.run([exe], check=True)

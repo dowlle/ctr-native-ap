@@ -7,7 +7,7 @@
 /* State belongs to a placed box, never to a frame, player or pickup order.
  * The runner supplies unpaused simulation time since green, at 960 Hz. */
 typedef struct {
-    uint32_t values, delays, deadline;
+    uint32_t values, delays, deadline, interval;
     int value, next, warning;
     uint64_t cumulative[21];
 } ctr_relic_cycle;
@@ -82,6 +82,7 @@ static inline int ctr_relic_cycle_init(ctr_relic_cycle *s, const ctr_relic_confi
         /* Give every first change a full warning window. */
         if (cfg->behavior == CTR_RELIC_STAGGERED)
             s->deadline += (uint32_t)ctr_relic_draw(&s->delays, s->deadline);
+        s->interval = s->deadline;
     }
     return 1;
 }
@@ -94,9 +95,12 @@ static inline int ctr_relic_cycle_update(ctr_relic_cycle *s, const ctr_relic_con
     while ((int32_t)(elapsed_ticks - s->deadline) >= 0) {
         s->value = s->next;
         s->next = ctr_relic_pick(s);
-        s->deadline += ctr_relic_delay(s, cfg);
+        s->interval = ctr_relic_delay(s, cfg);
+        s->deadline += s->interval;
     }
-    s->warning = s->next != s->value && s->deadline - elapsed_ticks <= 288;
+    /* Up to 0.6 seconds, leaving at least half of each roll unlit. */
+    uint32_t lead = s->interval < 1152 ? s->interval / 2 : 576;
+    s->warning = s->next != s->value && s->deadline - elapsed_ticks <= lead;
     return old != s->value || warning != s->warning;
 }
 

@@ -139,6 +139,11 @@ int main(void)
 		assert(atoi(text) == -v && text[0] == (v < 0 ? '+' : v > 0 ? '-' : '0'));
 	}
 	puts("PASS: 21 values on placed and generated crates, signed HUD, frozen penalties, perfect counters");
+	char balance[24];
+	assert(!AP_RelicFreezeLabel(balance, sizeof balance, 0));
+	assert(AP_RelicFreezeLabel(balance, sizeof balance, 1) && !strcmp(balance, "FREEZE 0.1"));
+	assert(AP_RelicFreezeLabel(balance, sizeof balance, 960) && !strcmp(balance, "FREEZE 1.0"));
+	assert(AP_RelicFreezeLabel(balance, sizeof balance, 96001) && !strcmp(balance, "FREEZE 100.1"));
 
 	// A custom layout can contain only PU_TIME aliases. The normal level
 	// initializer has neither counted nor enabled these instances.
@@ -189,6 +194,16 @@ int main(void)
 		assert(!tracker.elapsedEventTime);
 	}
 	assert(changed && warned);
+	struct AP_RelicLiveBox probe = apRelicRun.boxes[0];
+	probe.cycle.value = 9;
+	probe.cycle.next = 10;
+	probe.cycle.warning = 1;
+	int savedRank = apRelicRun.rank;
+	apRelicRun.rank = 3;
+	AP_RelicShow(&probe);
+	assert(probe.inst->model == AP_RelicArtModel(10, 0));
+	apRelicRun.rank = savedRank;
+	AP_RelicShow(&apRelicRun.boxes[0]);
 	unsigned id = AP_RelicQuickSaveId();
 	AP_RelicQuickSaved(id);
 	assert(id && AP_RelicQuickCanRestore(id));

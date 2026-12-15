@@ -184,6 +184,33 @@ static void test_accepted_side_effects(void)
 	expect(m->calls.data_get >= 1, "accept: door Get sent");
 	expect(m->calls.set_notify >= 1, "accept: door SetNotify sent");
 	expect(m->calls.location_scouts >= 1, "accept: scout sent");
+	const char *hintKey = "_read_hints_0_1";
+	expect(std::count(m->calls.get_keys.begin(), m->calls.get_keys.end(), hintKey) == 2,
+	       "hints: subscribe and fetch independently of pad approach");
+	expect(ap_net_hint_count() == AP_HINTS_WAITING, "hints: wait for server snapshot");
+	APNetHint row{};
+	const auto &check = g_fixture["content_plan"]["checks"][0];
+	nlohmann::json local = {{"finding_player",1},{"receiving_player",2},
+	                        {"item",123},{"location",check.at("location")},{"found",false}};
+	auto remote = local;
+	remote["finding_player"] = 2;
+	remote["receiving_player"] = 1;
+	m->emit_retrieved({{hintKey, nlohmann::json::array({remote, local})}});
+	expect(ap_net_hint_count() == 2 && ap_net_hint(0, &row) && row.local_check && !row.local_item &&
+	       check.at("display_name") == row.check, "hints: use the accepted local room title");
+	expect(ap_net_hint(1, &row) && !row.local_check && row.local_item &&
+	       std::strcmp(row.check, "Remote location") == 0, "hints: remote location never resolves a local pad");
+	local["found"] = true;
+	m->emit_set_reply(hintKey, {local, remote});
+	m->emit_set_reply(hintKey, {local, remote});
+	m->emit_set_reply("_read_hints_0_2", nullptr);
+	expect(ap_net_hint_count() == 2 && ap_net_hint(0, &row) && !row.found &&
+	       ap_net_hint(1, &row) && row.found && !ap_net_hint(2, &row), "hints: replace and show open first");
+	m->emit_set_reply(hintKey, nullptr);
+	expect(ap_net_hint_count() == AP_HINTS_UNAVAILABLE, "hints: unavailable server key");
+	m->emit_set_reply(hintKey, nlohmann::json::array());
+	expect(ap_net_hint_count() == 0, "hints: explicit empty snapshot");
+	m->emit_set_reply(hintKey, {local, remote});
 	expect(ap_net_location_checked(35025000) == 1, "accept: location_checked live");
 	uint64_t feedInstance = 0;
 	const char *feedKey = "ctr_feed_room_v1:0_1";
@@ -208,6 +235,9 @@ static void test_accepted_side_effects(void)
 		return;
 	m->emit_slot_connected(g_fixture);
 	expect(!ap_net_feed_room_instance(&feedInstance), "feed: reconnect requires a fresh reply");
+	expect(ap_net_hint_count() == AP_HINTS_WAITING && !ap_net_hint(0, &row), "hints: no stale rows on reconnect");
+	m->emit_retrieved({{hintKey, nlohmann::json::array({local})}});
+	expect(ap_net_hint_count() == 1 && ap_net_hint(0, &row) && row.found, "hints: found state after reconnect");
 	m->emit_set_reply(feedKey, uint64_t(31337));
 	expect(ap_net_feed_room_instance(&feedInstance) && feedInstance == 31337,
 	       "feed: the same saved room identifies a transport alias");

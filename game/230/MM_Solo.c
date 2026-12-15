@@ -102,6 +102,7 @@ enum SoloBusyJob
 	SOLO_JOB_TRACKS,
 	SOLO_JOB_SAVE_ROOM_YAML,
 	SOLO_JOB_PAD_PREVIEW,
+	SOLO_JOB_REGENERATE,
 };
 
 static int s_soloPage;
@@ -128,6 +129,7 @@ static int s_soloEditJustEnded;  /* the frame an edit resolved: no navigation */
 static int s_soloPadPrev;
 static struct APSoloRoomInfo s_soloRoom;
 static char s_soloOpenAfterList[sizeof s_soloRoom.roomId];
+static int s_soloShowNewDetails;
 static int s_soloConfirmRow = -1;
 static int s_soloSettingsTarget = -1;
 static int s_soloCount = 1, s_soloSources[4], s_soloFirstSource, s_soloEditingPlayer;
@@ -769,14 +771,23 @@ static void MM_Solo_PageDetails(uint32_t *ot, struct GamepadBuffer *pad)
 		MM_Solo_Go(SOLO_PREVIEW);
 		return;
 	}
-	if (!s_soloEditing && !s_soloEditJustEnded) MM_Solo_Navigate(pad, 3);
+	if (!s_soloEditing && !s_soloEditJustEnded) MM_Solo_Navigate(pad, 4);
 	if (!s_soloEditing && !s_soloEditJustEnded && (pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 	{
 		OtherFX_Play(1, 1);
 		if (s_soloSel == 0)
 			MM_Solo_StartSession(s_soloRoom.roomId);
+		else if (s_soloSel == 1)
+		{
+			if (s_soloRoom.regenerationProblem[0])
+				OtherFX_Play(5, 1);
+			else if (AP_Solo_RegenerateStart(s_soloRoom.roomId))
+				MM_Solo_Busy(SOLO_JOB_REGENERATE);
+			else
+				MM_Solo_Message("The solo runtime is busy. Please try again.");
+		}
 		else if (s_soloSel == 2)
-			MM_Solo_EditPassword(0xA0);
+			MM_Solo_EditPassword(0x94);
 		else if (!s_soloDeleteArmed)
 			s_soloDeleteArmed = 1; /* Delete asks twice */
 		else
@@ -806,14 +817,19 @@ static void MM_Solo_PageDetails(uint32_t *ot, struct GamepadBuffer *pad)
 	snprintf(line, sizeof line, "World version: %s%s", s_soloRoom.worldVersion,
 	         s_soloRoom.versionMatches ? "" : " (not this client's)");
 	MM_Solo_DrawWrapped(line, SOLO_ROW_X, 0x68, SOLO_ROW_W, 2, s_soloRoom.versionMatches ? WHITE : RED, ot);
-	DecalFont_DrawLineOT("Resume", SOLO_ROW_X, 0x84, FONT_SMALL, ORANGE, ot);
-	DecalFont_DrawLineOT(s_soloDeleteArmed ? NativeMenu_Labels("Press * again to delete") : "Delete", SOLO_ROW_X, 0x90, FONT_SMALL,
-	                     s_soloDeleteArmed ? RED : ORANGE, ot);
+	DecalFont_DrawLineOT("Resume", SOLO_ROW_X, 0x7C, FONT_SMALL, ORANGE, ot);
+	DecalFont_DrawLineOT("New seed with same settings", SOLO_ROW_X, 0x88, FONT_SMALL,
+	                     s_soloRoom.regenerationProblem[0] ? GRAY : ORANGE, ot);
 	snprintf(line, sizeof line, "Password: %s", s_soloEditing == 2 ? s_soloPassword :
 	         AP_Solo_Password()[0] ? AP_Solo_Password() : "None");
 	MM_Solo_Fit(line, fit, sizeof fit, SOLO_ROW_W);
-	DecalFont_DrawLineOT(fit, SOLO_ROW_X, 0xA0, FONT_SMALL, WHITE, ot);
-	if (!s_soloEditing) MM_Solo_Highlight(s_soloSel == 0 ? 0x84 : s_soloSel == 1 ? 0x90 : 0xA0, ot);
+	DecalFont_DrawLineOT(fit, SOLO_ROW_X, 0x94, FONT_SMALL, WHITE, ot);
+	DecalFont_DrawLineOT(s_soloDeleteArmed ? NativeMenu_Labels("Press * again to delete") : "Delete", SOLO_ROW_X, 0xA0, FONT_SMALL,
+	                     s_soloDeleteArmed ? RED : ORANGE, ot);
+	if (!s_soloEditing) MM_Solo_Highlight(0x7C + s_soloSel * SOLO_ROW_H, ot);
+	if (s_soloSel == 1)
+		MM_Solo_DrawWrapped(s_soloRoom.regenerationProblem[0] ? s_soloRoom.regenerationProblem :
+		    "Keeps this room and save. Random settings roll again.", 0x100, 0xAC, SOLO_TEXT_W, 2, JUSTIFY_CENTER | WHITE, ot);
 	MM_Solo_Footer(NativeMenu_Labels("*: SELECT  [: CHECK TRACKS  ^: BACK"), ot);
 }
 
@@ -1714,15 +1730,16 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 {
 	const int state = AP_Solo_JobState();
 	static const char *const titles[] = {"Loading", "Loading Options", "Generating", "Importing Room",
-	                                     "Importing YAML", "Finding Custom Tracks", "Saving YAML", "Checking pads"};
-	const int canCancel = s_soloBusyJob == SOLO_JOB_GENERATE || s_soloBusyJob == SOLO_JOB_PAD_PREVIEW;
+	                                     "Importing YAML", "Finding Custom Tracks", "Saving YAML", "Checking pads", "Generating new seed"};
+	const int canCancel = s_soloBusyJob == SOLO_JOB_GENERATE || s_soloBusyJob == SOLO_JOB_PAD_PREVIEW ||
+	                      s_soloBusyJob == SOLO_JOB_REGENERATE;
 	if (state == AP_SOLO_JOB_RUNNING)
 	{
 		if (canCancel && (pad->buttonsTapped & (BTN_TRIANGLE | BTN_START)) != 0)
 		{
 			OtherFX_Play(2, 1);
 			AP_Solo_JobCancel();
-			MM_Solo_Go(SOLO_REVIEW);
+			MM_Solo_Go(s_soloBusyJob == SOLO_JOB_REGENERATE ? SOLO_DETAILS : SOLO_REVIEW);
 			return;
 		}
 		MM_Solo_Title(titles[s_soloBusyJob], ot);
@@ -1737,6 +1754,12 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 		const char *option = AP_Solo_JobErrorOption();
 		snprintf(s_soloMsg, sizeof s_soloMsg, "%s", AP_Solo_JobErrorText());
 		AP_Solo_JobClear();
+		if (s_soloBusyJob == SOLO_JOB_REGENERATE)
+		{
+			MM_Solo_Go(SOLO_MESSAGE);
+			s_soloYamlReturnPage = SOLO_DETAILS;
+			return;
+		}
 		if (s_soloBusyJob == SOLO_JOB_PAD_PREVIEW)
 		{
 			MM_Solo_Go(SOLO_GENERATION_ERROR);
@@ -1796,7 +1819,10 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 				if (AP_Solo_RoomGet(i, &s_soloRoom) && !strcmp(s_soloOpenAfterList, s_soloRoom.roomId))
 				{
 					s_soloOpenAfterList[0] = 0;
-					MM_Solo_StartSession(s_soloRoom.roomId);
+					if (s_soloShowNewDetails)
+						MM_Solo_Go(SOLO_DETAILS); /* Never bind a save or stop the active session here. */
+					else
+						MM_Solo_StartSession(s_soloRoom.roomId);
 					return;
 				}
 			}
@@ -1818,7 +1844,9 @@ static void MM_Solo_PageBusy(uint32_t *ot, struct GamepadBuffer *pad)
 		break;
 	case SOLO_JOB_IMPORT_ROOM:
 	case SOLO_JOB_GENERATE:
+	case SOLO_JOB_REGENERATE:
 	{
+		s_soloShowNewDetails = s_soloBusyJob == SOLO_JOB_REGENERATE;
 		snprintf(s_soloOpenAfterList, sizeof s_soloOpenAfterList, "%s", AP_Solo_JobResultRoom());
 		MM_Solo_Refresh();
 		break;

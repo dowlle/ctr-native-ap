@@ -57,6 +57,7 @@ struct APSoloRoomInfo
 	int checksTotal;
 	int versionMatches;         /* room world version equals this client */
 	char worldVersion[24];
+	char regenerationProblem[AP_SOLO_TEXT]; /* empty when the room has reusable settings */
 	int playerCount, done;
 	struct APSoloPlayer players[AP_SOLO_MAX_PLAYERS];
 };
@@ -143,6 +144,7 @@ int AP_Solo_ListStart(void);
 /* The options screen's rows and their values in a preset or imported YAML. */
 int AP_Solo_DescribeStart(const char *yamlPath);
 int AP_Solo_ImportRoomStart(const char *path);
+int AP_Solo_RegenerateStart(const char *roomId);
 int AP_Solo_ImportYamlStart(const char *path);
 /* Installed custom tracks from the shared package store or a legacy room
    folder. Picks survive a new list for the tracks still listed. */

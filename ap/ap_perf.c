@@ -76,6 +76,8 @@ static char s_sliceLine[256];
 
 // Whole-frame watchdog.
 static AP_FrameWatch s_fw;
+static AP_ProbeWindow s_probeWindow;
+static AP_ProbeFrame *s_probe;
 static int       s_fwLoadStageBegin = LOAD_IDLE;
 static int       s_fwItems = 0;
 static long long s_fwLastItem = 0;
@@ -84,6 +86,18 @@ static int       s_fwDumped = 0;
 
 static AP_CaptureRing s_capture;
 static AP_CaptureRow s_captureRow;
+
+AP_ProbeMark AP_PerfProbeStart(void)
+{
+	if (s_fw.active) return AP_ProbeBegin(s_probe, Platform_PerfNowMs());
+	AP_ProbeMark inactive = {0, 0};
+	return inactive;
+}
+
+void AP_PerfProbeStop(int id, AP_ProbeMark mark)
+{
+	if (s_fw.active) AP_ProbeEnd(s_probe, id, mark, Platform_PerfNowMs());
+}
 
 static void AP_CaptureResponse(double elapsed)
 {
@@ -373,6 +387,7 @@ void AP_FrameWatchBegin(void)
 	s_fwDumped = 0;
 	s_slicePending = 0;
 	s_fwLoadStageBegin = (int)sdata->Loading.stage;
+	s_probe = AP_ProbeNext(&s_probeWindow);
 	AP_FwFrameBegin(&s_fw, Platform_PerfNowMs());
 }
 
@@ -380,6 +395,8 @@ void AP_FrameWatchEnd(void)
 {
 	const double now = Platform_PerfNowMs();
 	const double total = AP_FwFrameEnd(&s_fw, now);
+	char msg[768 + AP_PROBE_ROWS * AP_PROBE_LINE];
+	size_t prefix = 0;
 	if (s_capture.rows && sdata->gGT)
 	{
 		const struct GameTracker *gt = sdata->gGT;
@@ -411,7 +428,6 @@ void AP_FrameWatchEnd(void)
 		{
 			struct GameTracker *gGT = sdata->gGT;
 			AP_FwContext c;
-			char msg[768];
 
 			memset(&c, 0, sizeof c);
 			c.gameMode1 = (unsigned)gGT->gameMode1;
@@ -436,10 +452,12 @@ void AP_FrameWatchEnd(void)
 			c.apItemMs = s_secAccumMs[AP_PERF_SEC_ITEM_APPLY];
 
 			AP_FwFormatStallLine(msg, sizeof msg, total, &s_fw, &c, suppressed);
-			ap_perf_emit(msg);
+			prefix = strlen(msg);
 		}
 	}
 
+	if (AP_ProbeFinish(&s_probeWindow, total, prefix != 0, msg + prefix, sizeof msg - prefix))
+		ap_perf_emit(msg);
 	if (s_slicePending)
 		ap_perf_emit_slice(now);
 }

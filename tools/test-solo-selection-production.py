@@ -66,7 +66,7 @@ for signature in ('bool CopyText(', 'std::string PairPinsKey(const CustomPackage
                   'static bool SameTrackForPicks(',  # PS2: one copy of a track per seed
                   'extern "C" void AP_Solo_TrackCycle(int index)',
                   'static int StartSetupJob(', 'static int StartSoloSetupJob(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_SaveRoomYamlStart(',
-                  'static int StartPlayersJob(', 'extern "C" int AP_Solo_PlayersStart(',
+                  'extern "C" int AP_Solo_RegenerateStart(', 'static int StartPlayersJob(', 'extern "C" int AP_Solo_PlayersStart(',
                   'extern "C" int AP_Solo_PadPreviewStart(', 'extern "C" void AP_Solo_PadPreviewResult(',
                   'extern "C" int AP_Solo_SetPassword(const char *password)',
                   'extern "C" int AP_Solo_RecipientSave(',
@@ -181,6 +181,9 @@ int main() {
     assert(childArgs.size() == 9 && childArgs[7] == "--set" && childArgs[8] == "goal_wumpa=200");
     // Explicitly turning off a track still sends the track page, even empty.
     g_tracks[0].pick = AP_SOLO_TRACK_OFF;
+    assert(!AP_Solo_RegenerateStart("../oops"));
+    assert(AP_Solo_RegenerateStart("1234567890abcdef"));
+    assert((childArgs == std::vector<std::string>{"regenerate", "--room", "1234567890abcdef", "--assets", "assets"}));
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.back() == "--tracks-page");
     const char *one[] = {"imported.yaml"}, *slot[] = {"ImportedPlayer"};
