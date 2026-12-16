@@ -193,6 +193,29 @@ int CustomPackage_FindPinnedFiles(const char *assets, const char *revision, cons
 int CustomPackage_FindPinnedFilesWithIdentity(const char *assets, const char *revision, const char *preferredUuid,
     const char *levSha256, unsigned long levBytes, const char *vrmSha256, unsigned long vrmBytes,
     char *levPath, size_t levCapacity, char *vrmPath, size_t vrmCapacity, char outUuid[37]);
+/* One preflight's candidates only. Queue copies the candidate pin, never
+   retaining game pointers. Verify joins the optional worker before returning
+   the count of verified pairs. Find consumes each result once. Missing or
+   failed jobs use serial acquisition. Free before leaving the preflight. */
+struct CustomPackageIndex;
+struct CustomPackageIndex *CustomPackage_IndexStore(const char *assets);
+void CustomPackage_FreeIndex(struct CustomPackageIndex *index);
+int CustomPackage_QueuePair(struct CustomPackageIndex *index, const char *revision, const char *preferredUuid,
+    const char *levSha256, unsigned long levBytes, const char *vrmSha256, unsigned long vrmBytes);
+int CustomPackage_VerifyQueued(struct CustomPackageIndex *index);
+/* Alternative for room joins. A successful start gives the worker exclusive
+   access until Poll returns 1 (usable) or -1 (discard). Poll 0 means running.
+   Cancel is nonblocking. Keep polling cancelled jobs before FreeIndex except
+   during shutdown, when FreeIndex may wait for a read already in progress. */
+int CustomPackage_StartQueued(struct CustomPackageIndex *index);
+void CustomPackage_CancelQueued(struct CustomPackageIndex *index);
+int CustomPackage_PollQueued(struct CustomPackageIndex *index, const char *assets);
+/* A null index uses the normal single-lookup path and leaves the report empty. */
+int CustomPackage_FindIndexedFiles(struct CustomPackageIndex *index, const char *assets,
+    const char *revision, const char *preferredUuid,
+    const char *levSha256, unsigned long levBytes, const char *vrmSha256, unsigned long vrmBytes,
+    char *levPath, size_t levCapacity, char *vrmPath, size_t vrmCapacity, char outUuid[37],
+    struct CustomContentVerification *report);
 /* Resolve a verified matching pair's SCA path, SHA-256 and size. Embedded
    music wins over restored audio. Within either tier, favor uuid when
    supplied. Require it when exactUuid is set. Returns 0 when none match. */

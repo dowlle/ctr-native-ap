@@ -74,6 +74,15 @@ global_variable int s_previousOffscreenState = 0;
 global_variable RECT16 s_previousOffscreen = {0, 0, 0, 0};
 
 global_variable ShaderID s_previousShader = -1;
+global_variable GLuint s_overlayProgram, s_overlayTexture;
+global_variable int s_overlayWidth, s_overlayHeight;
+global_variable u32 s_overlayRevision;
+#ifdef CTR_AP
+global_variable unsigned s_drawSplits, s_uniformWrites;
+#define COUNT_PSX_UNIFORM() (++s_uniformWrites)
+#else
+#define COUNT_PSX_UNIFORM() ((void)0)
+#endif
 
 global_variable TextureID s_rgLutTexture = (TextureID)-1;
 // NOTE(penta3): Single persistent VRAM texture, matching real PS1's single
@@ -444,6 +453,10 @@ void NativeRenderer_Shutdown(void)
 	NativeRenderer_DestroyTexture(s_rgLutTexture);
 	glDeleteProgram(s_packShader);
 	glDeleteProgram(s_presentVramShader);
+	if (s_overlayProgram) glDeleteProgram(s_overlayProgram);
+	if (s_overlayTexture) glDeleteTextures(1, &s_overlayTexture);
+	s_overlayProgram = s_overlayTexture = 0;
+	s_overlayWidth = s_overlayHeight = 0;
 	glDeleteVertexArrays(1, &s_vramQuadVAO);
 	glDeleteBuffers(1, &s_vramQuadVBO);
 }
@@ -477,34 +490,39 @@ internal void NativeRenderer_ResolveGpuMeasurements(b32 waitForResults)
 }
 #endif
 
-// The swap interval is requested every frame, exactly as before this option
-// existed (the call used to be a constant 0), so the Off default keeps its
-// behaviour and a driver or overlay that drops the interval gets corrected on
-// the next frame. What is cached is only the RESOLVED interval, so an
-// unsupported Adaptive request falls back to On once instead of failing every
-// frame. It is resolved again when the option changes or after
-// NativeRenderer_ResetDevice (fullscreen toggle, resize).
+// Apply immediately on a setting change, reset or focus return. Periodically
+// reassert the resolved interval in case a driver or overlay overrides it.
 static int s_vsyncResolvedOption = -1;
 static int s_vsyncResolvedInterval = 0;
 static bool s_vsyncNeedsResolve = true;
+static unsigned s_vsyncRefresh;
+
+void NativeRenderer_InvalidateSwapInterval(void)
+{
+	s_vsyncNeedsResolve = true;
+}
 
 void NativeRenderer_UpdateSwapIntervalState(int vsyncOption)
 {
 	if (s_vsyncNeedsResolve || vsyncOption != s_vsyncResolvedOption)
 	{
 		int interval = NativeVsync_RequestedIntervalPure(vsyncOption);
-		if (!SDL_GL_SetSwapInterval(interval))
+		bool applied = SDL_GL_SetSwapInterval(interval);
+		if (!applied && interval == -1)
 		{
-			// Adaptive (-1) is the only request with a fallback (plain On).
 			interval = NativeVsync_FallbackIntervalPure(interval);
+			applied = SDL_GL_SetSwapInterval(interval);
 		}
 
 		s_vsyncResolvedOption = vsyncOption;
 		s_vsyncResolvedInterval = interval;
 		s_vsyncNeedsResolve = false;
+		s_vsyncRefresh = applied ? 30 : 1;
+		return;
 	}
 
-	SDL_GL_SetSwapInterval(s_vsyncResolvedInterval);
+	if (--s_vsyncRefresh == 0)
+		s_vsyncRefresh = SDL_GL_SetSwapInterval(s_vsyncResolvedInterval) ? 30 : 1;
 }
 
 void NativeRenderer_BeginScene(void)
@@ -512,6 +530,9 @@ void NativeRenderer_BeginScene(void)
 #if defined(CTR_INTERNAL)
 	NativeRenderer_ResolveGpuMeasurements(false);
 	const u32 gpuFrameIndex = s_gpuTimerFrameIndex++;
+#ifdef CTR_AP
+	AP_PerfGpuIndex(gpuFrameIndex);
+#endif
 	if (s_gpuTimerSupported && NativePerf_IsEnabled())
 	{
 		struct NativeGpuTimerQuery *query = &s_gpuTimerQueries[s_gpuTimerNextQuery];
@@ -562,6 +583,10 @@ void NativeRenderer_BeginScene(void)
 
 void NativeRenderer_EndGpuFrame(void)
 {
+#ifdef CTR_AP
+	AP_PerfDrawStats(s_drawSplits, s_uniformWrites);
+	s_drawSplits = s_uniformWrites = 0;
+#endif
 #if defined(CTR_INTERNAL)
 	if (s_gpuTimerActive)
 	{
@@ -898,8 +923,10 @@ internal void NativeRenderer_ClearPresentationBars(void)
 	s_previousScissorState = previousScissorEnabled ? 1 : 0;
 }
 
+internal void NativeRenderer_ResetPSXUniforms(void);
 void NativeRenderer_ResetDevice(void)
 {
+	NativeRenderer_ResetPSXUniforms();
 	// OpenGL presentation uses drawable pixels. The saved windowed rectangle
 	// is in SDL window coordinates and can still be the normal size when
 	// startup restores a maximized window.
@@ -916,8 +943,17 @@ void NativeRenderer_ResetDevice(void)
 	s_vsyncNeedsResolve = true;
 }
 
+typedef struct { int value, valid; } NativeUniformInt;
 typedef struct
 {
+	NativeUniformInt bilinear, dither, semiPass, mask, stp;
+	int textureW, textureH, projectionW, projectionH;
+	int textureValid, projectionValid;
+} NativeUniformCache;
+
+typedef struct
+{
+	NativeUniformCache cache;
 	// shader itself
 	ShaderID shader;
 
@@ -951,13 +987,27 @@ global_variable GTEShader s_gteShader8;
 global_variable GTEShader s_gteShader16;
 global_variable GTEShader s_gteShader32Rgba;
 
-GLint u_projectionLoc;
-GLint u_bilinearFilterLoc;
-GLint u_texelSizeLoc;
-GLint u_psxSemiTransPassLoc;
-GLint u_psxDrawMaskSetLoc;
-GLint u_psxTextureOutputStpLoc;
-GLint u_disableDitherLoc;
+// Uniform storage belongs to a linked program. Binding another program (pack,
+// overlay or another texture format) leaves the first program's values intact.
+global_variable GTEShader *s_activePSXShader;
+
+internal void NativeRenderer_ResetPSXUniforms(void)
+{
+	s_gteShader4.cache = s_gteShader8.cache = s_gteShader16.cache =
+	    s_gteShader32Rgba.cache = (NativeUniformCache){0};
+	s_previousShader = (ShaderID)-1;
+}
+
+internal void NativeRenderer_SetInt(GLint location, NativeUniformInt *cached, int value)
+{
+	if (location >= 0 && (!cached->valid || cached->value != value))
+	{
+		glUniform1i(location, value);
+		COUNT_PSX_UNIFORM();
+		cached->value = value;
+		cached->valid = 1;
+	}
+}
 
 #define GPU_SAMPLE_TEXTURE_4BIT_FUNC                                             \
 	"	// returns 16 bit colour\n"                                                \
@@ -1338,6 +1388,8 @@ TextureID NativeRenderer_CreateRGBATextureChecked(int width, int height, u8 *dat
 internal void NativeRenderer_CompilePSXShader(GTEShader *sh, const char *source)
 {
 	sh->shader = NativeRenderer_Shader_Compile(source, true);
+	sh->cache = (NativeUniformCache){0};
+	s_previousShader = (ShaderID)-1;
 
 	sh->bilinearFilterLoc = glGetUniformLocation(sh->shader, "bilinearFilter");
 	sh->projectionLoc = glGetUniformLocation(sh->shader, "Projection");
@@ -1565,7 +1617,8 @@ internal void NativeRenderer_Ortho2D(float left, float right, float bottom, floa
 
 	float ortho[16] = {a, 0, 0, 0, 0, b, 0, 0, 0, 0, c, 0, x, y, z, 1};
 
-	glUniformMatrix4fv(u_projectionLoc, 1, GL_FALSE, ortho);
+	glUniformMatrix4fv(s_activePSXShader->projectionLoc, 1, GL_FALSE, ortho);
+	COUNT_PSX_UNIFORM();
 }
 
 void NativeRenderer_SetupClipMode(const RECT16 *rect, const DISPENV *displayEnv, int enable)
@@ -1657,113 +1710,61 @@ internal void NativeRenderer_SetShader(const ShaderID shader)
 
 void NativeRenderer_SetTexture(TextureID texture, TexFormat texFormat)
 {
+	GTEShader *sh;
 	switch (texFormat)
 	{
-	case TF_4_BIT:
-		NativeRenderer_SetShader(s_gteShader4.shader);
-		u_bilinearFilterLoc = s_gteShader4.bilinearFilterLoc;
-		u_projectionLoc = s_gteShader4.projectionLoc;
-		u_texelSizeLoc = -1;
-		u_psxSemiTransPassLoc = s_gteShader4.psxSemiTransPassLoc;
-		u_psxDrawMaskSetLoc = s_gteShader4.psxDrawMaskSetLoc;
-		u_psxTextureOutputStpLoc = s_gteShader4.psxTextureOutputStpLoc;
-		u_disableDitherLoc = s_gteShader4.disableDitherLoc;
-		break;
-	case TF_8_BIT:
-		NativeRenderer_SetShader(s_gteShader8.shader);
-		u_bilinearFilterLoc = s_gteShader8.bilinearFilterLoc;
-		u_projectionLoc = s_gteShader8.projectionLoc;
-		u_texelSizeLoc = -1;
-		u_psxSemiTransPassLoc = s_gteShader8.psxSemiTransPassLoc;
-		u_psxDrawMaskSetLoc = s_gteShader8.psxDrawMaskSetLoc;
-		u_psxTextureOutputStpLoc = s_gteShader8.psxTextureOutputStpLoc;
-		u_disableDitherLoc = s_gteShader8.disableDitherLoc;
-		break;
-	case TF_16_BIT:
-		NativeRenderer_SetShader(s_gteShader16.shader);
-		u_bilinearFilterLoc = s_gteShader16.bilinearFilterLoc;
-		u_projectionLoc = s_gteShader16.projectionLoc;
-		u_texelSizeLoc = -1;
-		u_psxSemiTransPassLoc = s_gteShader16.psxSemiTransPassLoc;
-		u_psxDrawMaskSetLoc = s_gteShader16.psxDrawMaskSetLoc;
-		u_psxTextureOutputStpLoc = s_gteShader16.psxTextureOutputStpLoc;
-		u_disableDitherLoc = s_gteShader16.disableDitherLoc;
-		break;
-	case TF_32_BIT_RGBA:
-		NativeRenderer_SetShader(s_gteShader32Rgba.shader);
-		u_bilinearFilterLoc = s_gteShader32Rgba.bilinearFilterLoc;
-		u_projectionLoc = s_gteShader32Rgba.projectionLoc;
-		u_texelSizeLoc = s_gteShader32Rgba.texelSizeLoc;
-		u_psxSemiTransPassLoc = s_gteShader32Rgba.psxSemiTransPassLoc;
-		u_psxDrawMaskSetLoc = s_gteShader32Rgba.psxDrawMaskSetLoc;
-		u_psxTextureOutputStpLoc = s_gteShader32Rgba.psxTextureOutputStpLoc;
-		u_disableDitherLoc = s_gteShader32Rgba.disableDitherLoc;
-		break;
+	case TF_4_BIT: sh = &s_gteShader4; break;
+	case TF_8_BIT: sh = &s_gteShader8; break;
+	case TF_16_BIT: sh = &s_gteShader16; break;
+	case TF_32_BIT_RGBA: sh = &s_gteShader32Rgba; break;
+	default: return;
 	}
-
-	if (g_dbg_texturelessMode)
-	{
-		texture = s_whiteTexture;
-	}
-
-	// NOTE(penta3): s_texture (unit 0) and s_rgLut (unit 1) sampler bindings are baked
-	// into each program at compile time (NativeRenderer_Shader_Compile) and uniform
-	// values persist per-program, so re-setting them on every split was redundant GL
-	// churn. bilinearFilter stays here because it toggles at runtime (debug key).
-	if (u_bilinearFilterLoc >= 0)
-	{
-		glUniform1i(u_bilinearFilterLoc, g_cfg_bilinearFiltering);
-	}
-	if (u_disableDitherLoc >= 0)
-	{
-		glUniform1i(u_disableDitherLoc, Widescreen_DitherUniform(g_config.dithering));
-	}
+#ifdef CTR_AP
+	++s_drawSplits;
+#endif
+	s_activePSXShader = sh;
+	NativeRenderer_SetShader(sh->shader);
+	NativeRenderer_SetInt(sh->bilinearFilterLoc, &sh->cache.bilinear, g_cfg_bilinearFiltering);
+	NativeRenderer_SetInt(sh->disableDitherLoc, &sh->cache.dither, Widescreen_DitherUniform(g_config.dithering));
 	NativeRenderer_SetPSXTextureSemiTransPass(0);
 
-	if (s_lastBoundTexture == texture)
+	if (g_dbg_texturelessMode) texture = s_whiteTexture;
+	if (s_lastBoundTexture != texture)
 	{
-		return;
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, texture);
+		s_lastBoundTexture = texture;
 	}
-
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, texture);
-
-	s_lastBoundTexture = texture;
 }
 
 void NativeRenderer_SetOverrideTextureSize(int width, int height)
 {
-	if (u_texelSizeLoc == -1)
-	{
+	GTEShader *sh = s_activePSXShader;
+	NativeUniformCache *c = &sh->cache;
+	if (sh->texelSizeLoc < 0 || (c->textureValid && c->textureW == width && c->textureH == height))
 		return;
-	}
 
 	float vec[] = {1.0f / (float)width, 1.0f / (float)height};
-	glUniform2fv(u_texelSizeLoc, 1, vec);
+	glUniform2fv(sh->texelSizeLoc, 1, vec);
+	COUNT_PSX_UNIFORM();
+	c->textureW = width;
+	c->textureH = height;
+	c->textureValid = 1;
 }
 
 void NativeRenderer_SetPSXTextureSemiTransPass(int pass)
 {
-	if (u_psxSemiTransPassLoc >= 0)
-	{
-		glUniform1i(u_psxSemiTransPassLoc, pass);
-	}
+	NativeRenderer_SetInt(s_activePSXShader->psxSemiTransPassLoc, &s_activePSXShader->cache.semiPass, pass);
 }
 
 void NativeRenderer_SetPSXTextureOutputSTP(int enabled)
 {
-	if (u_psxTextureOutputStpLoc >= 0)
-	{
-		glUniform1i(u_psxTextureOutputStpLoc, enabled);
-	}
+	NativeRenderer_SetInt(s_activePSXShader->psxTextureOutputStpLoc, &s_activePSXShader->cache.stp, enabled);
 }
 
 void NativeRenderer_SetPSXDrawMaskSet(int maskSet)
 {
-	if (u_psxDrawMaskSetLoc >= 0)
-	{
-		glUniform1i(u_psxDrawMaskSetLoc, maskSet);
-	}
+	NativeRenderer_SetInt(s_activePSXShader->psxDrawMaskSetLoc, &s_activePSXShader->cache.mask, maskSet);
 }
 
 internal void NativeRenderer_DestroyTexture(TextureID texture)
@@ -1907,6 +1908,53 @@ internal void NativeRenderer_MarkVRAMDirty(int x, int y, int w, int h)
 	NativeRenderer_AppendCpuDirtyRect(&rect);
 }
 
+// VRAM rows contain 128 eight-pixel tiles. Group adjacent bits by word,
+// preserving unrelated dirt on both sides of a partial row.
+internal u32 NativeRenderer_TileMask(int first, int last, int word)
+{
+	const u32 lo = word == (first >> 5) ? ~0u << (first & 31) : ~0u;
+	const u32 hi = word == (last >> 5) ? ~0u >> (31 - (last & 31)) : ~0u;
+	return lo & hi;
+}
+
+internal int NativeRenderer_GpuNewer(int tileX0, int tileY0, int tileX1, int tileY1)
+{
+	for (int y = tileY0; y <= tileY1; ++y)
+	{
+		const u32 *row = s_vram.gpuNewerTiles + y * (NATIVE_VRAM_TILE_COLS / 32);
+		for (int word = tileX0 >> 5; word <= (tileX1 >> 5); ++word)
+			if (row[word] & NativeRenderer_TileMask(tileX0, tileX1, word))
+				return 1;
+	}
+	return 0;
+}
+
+int NativeRenderer_PaletteHasNoSTP(TexFormat format, int clut)
+{
+	// A pending target switch can write VRAM inside SetOffscreenState. In
+	// that case draw normally. Never infer palette state from track data,
+	// or synchronize a GPU-authored tile just for this optimization.
+	if (s_previousOffscreenState || g_dbg_texturelessMode || s_vram.cpuDirtyRectCount ||
+	    clut < 0 || clut >= VRAM_HEIGHT * 64 || (format != TF_4_BIT && format != TF_8_BIT))
+		return 0;
+
+	const int x = (clut & 63) * 16;
+	const int y = clut >> 6;
+	const int entries = format == TF_4_BIT ? 16 : 256;
+	const int tileY = y / NATIVE_VRAM_TILE_SIZE;
+	if (x + entries > VRAM_WIDTH ||
+	    NativeRenderer_GpuNewer(x / NATIVE_VRAM_TILE_SIZE, tileY, (x + entries - 1) / NATIVE_VRAM_TILE_SIZE, tileY))
+		return 0;
+
+	// NEAREST samples the CLUT for each tap, even in the shader's bilinear
+	// path. If every entry has bit 15 clear, every tap has zero STP weight.
+	const u16 *palette = s_vram.cpuPixels + y * VRAM_WIDTH + x;
+	u16 bits = 0;
+	for (int i = 0; i < entries; ++i)
+		bits |= palette[i];
+	return !(bits & 0x8000);
+}
+
 internal void NativeRenderer_MarkGpuVRAMNewer(int x, int y, int w, int h)
 {
 	RECT16 rect;
@@ -1923,11 +1971,9 @@ internal void NativeRenderer_MarkGpuVRAMNewer(int x, int y, int w, int h)
 
 	for (int tileY = tileY0; tileY <= tileY1; tileY++)
 	{
-		for (int tileX = tileX0; tileX <= tileX1; tileX++)
-		{
-			const int tileIndex = tileY * NATIVE_VRAM_TILE_COLS + tileX;
-			s_vram.gpuNewerTiles[tileIndex >> 5] |= 1u << (tileIndex & 31);
-		}
+		u32 *row = s_vram.gpuNewerTiles + tileY * (NATIVE_VRAM_TILE_COLS / 32);
+		for (int word = tileX0 >> 5; word <= (tileX1 >> 5); ++word)
+			row[word] |= NativeRenderer_TileMask(tileX0, tileX1, word);
 	}
 }
 
@@ -2193,22 +2239,7 @@ internal void NativeRenderer_SyncGpuVRAMToCPU(int x, int y, int w, int h)
 	const int tileY0 = readRect.y / NATIVE_VRAM_TILE_SIZE;
 	const int tileX1 = (readRect.x + readRect.w - 1) / NATIVE_VRAM_TILE_SIZE;
 	const int tileY1 = (readRect.y + readRect.h - 1) / NATIVE_VRAM_TILE_SIZE;
-	b32 needsReadback = false;
-
-	for (int tileY = tileY0; tileY <= tileY1 && !needsReadback; tileY++)
-	{
-		for (int tileX = tileX0; tileX <= tileX1; tileX++)
-		{
-			const int tileIndex = tileY * NATIVE_VRAM_TILE_COLS + tileX;
-			if ((s_vram.gpuNewerTiles[tileIndex >> 5] & (1u << (tileIndex & 31))) != 0)
-			{
-				needsReadback = true;
-				break;
-			}
-		}
-	}
-
-	if (!needsReadback)
+	if (!NativeRenderer_GpuNewer(tileX0, tileY0, tileX1, tileY1))
 	{
 		return;
 	}
@@ -2238,11 +2269,9 @@ internal void NativeRenderer_SyncGpuVRAMToCPU(int x, int y, int w, int h)
 
 	for (int tileY = tileY0; tileY <= tileY1; tileY++)
 	{
-		for (int tileX = tileX0; tileX <= tileX1; tileX++)
-		{
-			const int tileIndex = tileY * NATIVE_VRAM_TILE_COLS + tileX;
-			s_vram.gpuNewerTiles[tileIndex >> 5] &= ~(1u << (tileIndex & 31));
-		}
+		u32 *row = s_vram.gpuNewerTiles + tileY * (NATIVE_VRAM_TILE_COLS / 32);
+		for (int word = tileX0 >> 5; word <= (tileX1 >> 5); ++word)
+			row[word] &= ~NativeRenderer_TileMask(tileX0, tileX1, word);
 	}
 
 	glPixelStorei(GL_PACK_ROW_LENGTH, previousPackRowLength);
@@ -2331,15 +2360,15 @@ void NativeRenderer_SetOffscreenState(const RECT16 *offscreenRect, int enable)
 
 void NativeRenderer_SetProjection(const RECT16 *drawRect, const DISPENV *displayEnv, int offscreen)
 {
-	if (offscreen)
-	{
-		NativeRenderer_Ortho2D(0, drawRect->w, drawRect->h, 0, -1.0f, 1.0f);
+	NativeUniformCache *c = &s_activePSXShader->cache;
+	const int w = offscreen ? drawRect->w : (displayEnv->disp.w > 0 ? displayEnv->disp.w : 1);
+	const int h = offscreen ? drawRect->h : (displayEnv->disp.h > 0 ? displayEnv->disp.h : 1);
+	if (c->projectionValid && c->projectionW == w && c->projectionH == h)
 		return;
-	}
-
-	const int displayW = displayEnv->disp.w > 0 ? displayEnv->disp.w : 1;
-	const int displayH = displayEnv->disp.h > 0 ? displayEnv->disp.h : 1;
-	NativeRenderer_Ortho2D(0, displayW, displayH, 0, -1.0f, 1.0f);
+	NativeRenderer_Ortho2D(0, w, h, 0, -1.0f, 1.0f);
+	c->projectionW = w;
+	c->projectionH = h;
+	c->projectionValid = 1;
 }
 
 // NOTE(aalhendi): Pack an RGBA render texture straight into the RG8 VRAM texture
@@ -2428,6 +2457,16 @@ void NativeRenderer_CopyVRAM(u16 *src, int x, int y, int w, int h, int dst_x, in
 	src += x + y * stride;
 
 	u16 *dst = s_vram.cpuPixels + dst_x + dst_y * VRAM_WIDTH;
+
+	// Skip repeated small palette uploads only if the destination mirror is
+	// authoritative. Keep any pending writes queued and retain MoveImage's
+	// overlap and readback behavior.
+	if (stride == w && h == 1 && w > 0 && w <= 256 && dst_x >= 0 && dst_x <= VRAM_WIDTH - w &&
+	    dst_y >= 0 && dst_y < VRAM_HEIGHT &&
+	    !NativeRenderer_GpuNewer(dst_x / NATIVE_VRAM_TILE_SIZE, dst_y / NATIVE_VRAM_TILE_SIZE,
+	                             (dst_x + w - 1) / NATIVE_VRAM_TILE_SIZE, dst_y / NATIVE_VRAM_TILE_SIZE) &&
+	    SDL_memcmp(dst, src, (size_t)w * sizeof(u16)) == 0)
+		return;
 
 	for (int i = 0; i < h; i++)
 	{
@@ -2590,10 +2629,8 @@ void NativeRenderer_SwapWindow(void)
 	NativePerf_EndScope(NATIVE_PERF_BUCKET_SWAP_WINDOW);
 }
 
-void NativeRenderer_PresentOverlayRGBA(const unsigned char *pixels, int width, int height)
+void NativeRenderer_PresentOverlayRGBA(const unsigned char *pixels, int width, int height, u32 revision)
 {
-	static GLuint shader, texture;
-	static int textureWidth, textureHeight;
 	static const char *source =
 		"#ifdef VERTEX\n"
 		"attribute vec2 a_position; varying vec2 v_uv;\n"
@@ -2602,25 +2639,28 @@ void NativeRenderer_PresentOverlayRGBA(const unsigned char *pixels, int width, i
 		"varying vec2 v_uv; uniform sampler2D s_texture;\n"
 		"void main(){ fragColor=texture2D(s_texture,v_uv); }\n#endif\n";
 	if (!pixels || width <= 0 || height <= 0 || !s_glInitialised || s_presentViewport.w <= 0) return;
-	if (!shader) shader = NativeRenderer_Shader_Compile(source, false);
-	if (!shader) return;
-	if (!texture) glGenTextures(1, &texture);
+	if (!s_overlayProgram) s_overlayProgram = NativeRenderer_Shader_Compile(source, false);
+	if (!s_overlayProgram) return;
+	if (!s_overlayTexture) glGenTextures(1, &s_overlayTexture);
+	if (!s_overlayTexture) return;
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	NativeRenderer_SetViewPort(s_presentViewport.x,s_presentViewport.y,s_presentViewport.w,s_presentViewport.h);
 	NativeRenderer_SetScissorState(0);
 	glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST);
 	glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-	glUseProgram(shader); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,texture);
+	glUseProgram(s_overlayProgram); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,s_overlayTexture);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH,0); glPixelStorei(GL_UNPACK_ALIGNMENT,4);
-	if (textureWidth != width || textureHeight != height) {
+	if (s_overlayWidth != width || s_overlayHeight != height) {
 		glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-		textureWidth=width; textureHeight=height;
-	} else glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
-	glUniform1i(glGetUniformLocation(shader,"s_texture"),0);
+		s_overlayWidth = width; s_overlayHeight = height;
+	} else if (s_overlayRevision != revision) {
+		glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+	}
+	s_overlayRevision = revision;
 	glBindVertexArray(s_vramQuadVAO); glDrawArrays(GL_TRIANGLES,0,6); glBindVertexArray(0);
 	glDisable(GL_BLEND);
 	// Invalidate every cached state touched by the overlay before the next

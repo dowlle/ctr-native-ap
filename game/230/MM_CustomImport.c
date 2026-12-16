@@ -21,7 +21,7 @@
 #define IMPORT_HINT "Pick or drop an xdelta patch. Its race tracks become packages."
 #else
 #define IMPORT_WHERE CTR_XDELTA_INSTALL_PACKAGES
-#define IMPORT_HINT "Pick or drop an xdelta patch to install tracks."
+#define IMPORT_HINT "Pick or drop a patch."
 #endif
 
 #ifdef MM_IMPORT_PLAYER
@@ -78,17 +78,23 @@ static int MM_CustomImport_KeepSoloDescriptors(void)
 }
 #endif
 
-enum { IMPORT_CHOOSE, IMPORT_PICKING, IMPORT_SCANNING, IMPORT_REVIEW, IMPORT_INSTALLING, IMPORT_RESULT };
+enum { IMPORT_CHOOSE, IMPORT_PICKING, IMPORT_SCANNING, IMPORT_REVIEW, IMPORT_CONFIRM, IMPORT_INSTALLING, IMPORT_RESULT };
 static int s_importOpen, s_importStage, s_importFileCount, s_importProgress;
 static size_t s_importRow;
 static char s_importFiles[CTR_XDELTA_FOLDER_MAX][CTR_XDELTA_NAME_MAX];
 static struct XdeltaImportSummary s_importSummary;
 static unsigned char s_importSelected[CTR_XDELTA_ITEM_MAX];
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+/* Compare only exact verified manifests. Metadata in the review is a snapshot,
+   never authority to bypass the install worker's full checks. */
+static int CT_ImportInstalled(const char *pin);
+static unsigned char s_importDuplicate[CTR_XDELTA_ITEM_MAX];
+static int s_importCancel, s_importFailed;
+#endif
 static char s_importMessage[256], s_importPath[4096];
-/* The picker's per-file states (hashed on a worker), "Import all valid
-   tracks" (scan, then install without the review step) and the name edit. */
+/* The picker's per-file states (hashed on a worker) and the name edit. */
 static struct XdeltaPatchState s_importStates[CTR_XDELTA_FOLDER_MAX];
-static int s_importStatesWait, s_importAuto, s_importEditing, s_importPadPrev;
+static int s_importStatesWait, s_importEditing, s_importPadPrev;
 /* Name-edit cursor (A3-24): the held direction and its repeat counter, so a
    tap steps one character and a hold scrolls after a short settle. */
 static int s_importCursorDir, s_importCursorHold;
@@ -123,7 +129,7 @@ static void MM_CustomImport_StateText(int row, char *out, size_t size)
     const struct XdeltaPatchState *st;
     if (row < 0 || row >= s_importFileCount) { out[0] = 0; return; }
     st = &s_importStates[row];
-    if (s_importStatesWait) snprintf(out, size, "Checking what this patch did before...");
+    if (s_importStatesWait) snprintf(out, size, "Checking past imports...");
     else if (st->state == XDELTA_STATE_IMPORTED)
         snprintf(out, size, "Imported: %d track%s.", st->imported, st->imported == 1 ? "" : "s");
     else if (st->state == XDELTA_STATE_PARTLY)
@@ -172,7 +178,7 @@ static void MM_CustomImport_StartScan(const char *path)
 {
     const char *disc = NativeDiscImage_GetPath();
     snprintf(s_importPath, sizeof s_importPath, "%s", path);
-    if (!disc || !*disc) { s_importAuto = 0; snprintf(s_importMessage, sizeof s_importMessage, "No game disc is mounted."); return; }
+    if (!disc || !*disc) { s_importStage = IMPORT_CHOOSE; snprintf(s_importMessage, sizeof s_importMessage, "No disc mounted."); return; }
     {
         char solo[4200];
         snprintf(solo, sizeof solo, "%s/solo", NativeAssets_GetBaseDir());
@@ -184,7 +190,7 @@ static void MM_CustomImport_StartScan(const char *path)
         s_importProgress = 0;
         s_importMessage[0] = 0;
     }
-    else { s_importAuto = 0; snprintf(s_importMessage, sizeof s_importMessage, "Could not start the import."); }
+    else { s_importStage = IMPORT_CHOOSE; snprintf(s_importMessage, sizeof s_importMessage, "Import unavailable."); }
 }
 
 /* Start the install of what is selected. Returns 0 with the reason in the message. */
@@ -207,9 +213,64 @@ static int MM_CustomImport_StartInstallSelected(void)
 static unsigned MM_CustomImport_SkippedTracks(void)
 {
     unsigned i, n = 0;
-    for (i = 0; i < s_importSummary.count; i++) n += s_importSummary.items[i].bigfileIndex >= 0 && !s_importSummary.items[i].offered;
+    for (i = 0; i < s_importSummary.count; i++) n += s_importSummary.items[i].bigfileIndex >= 0 && !s_importSelected[i];
     return n;
 }
+
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+static unsigned char s_importBeforeReview[CTR_XDELTA_ITEM_MAX];
+
+/* Collect the review counts from the exact list that will be submitted.
+   The last row may select every eligible track, but Back restores the
+   player's personal selection. Skip warnings about non-track patch data. */
+struct ImportChanges { unsigned selected, skipped, recheck, replace, keep, renamed; };
+static struct ImportChanges MM_CustomImport_Changes(void)
+{
+    struct ImportChanges changes = {0};
+    for (unsigned i = 0; i < s_importSummary.count; i++)
+    {
+        const struct XdeltaImportItem *item = &s_importSummary.items[i];
+        if (!s_importSelected[i])
+        {
+            changes.skipped += item->bigfileIndex >= 0;
+            continue;
+        }
+        ++changes.selected;
+        changes.recheck += s_importDuplicate[i];
+        changes.replace += item->oldCopy == XDELTA_OLD_REPLACE;
+        changes.keep += item->oldCopy == XDELTA_OLD_KEEP;
+        changes.renamed += item->nameSource == XDELTA_NAME_EDITED;
+    }
+    return changes;
+}
+
+static void MM_CustomImport_DrawConfirm(uint32_t *ot)
+{
+    char line[64];
+    struct ImportChanges changes = MM_CustomImport_Changes();
+    RECT box = {24, s_importCancel ? 83 : 68, 260, 14};
+    snprintf(line, sizeof line, "Install %u track%s", changes.selected, changes.selected == 1 ? "" : "s");
+    MM_CustomText_Draw(line, 32, 70, 244, 1, s_importCancel ? WHITE : ORANGE, ot);
+    MM_CustomText_Draw("Back to review", 32, 85, 244, 1, s_importCancel ? ORANGE : WHITE, ot);
+    CTR_Box_DrawClearBox(&box, &sdata->menuRowHighlight_Normal, TRANS_50_DECAL, ot);
+    if (changes.replace)
+    {
+        snprintf(line, sizeof line, "Replace %u old cop%s", changes.replace, changes.replace == 1 ? "y" : "ies");
+        MM_CustomText_Draw(line, 32, 112, 244, 2, ORANGE, ot);
+    }
+    if (changes.renamed)
+        MM_CustomText_Draw("Renaming may replace a copy.", 32, 138, 244, 2, WHITE, ot);
+    MM_CustomText_Draw("File review", 305, 70, 176, 1, ORANGE, ot);
+    snprintf(line, sizeof line, "Import %u", changes.selected - changes.recheck);
+    MM_CustomText_Draw(line, 305, 90, 176, 1, WHITE, ot);
+    snprintf(line, sizeof line, "Recheck %u", changes.recheck);
+    MM_CustomText_Draw(line, 305, 104, 176, 1, WHITE, ot);
+    snprintf(line, sizeof line, "Skip %u", changes.skipped);
+    MM_CustomText_Draw(line, 305, 118, 176, 1, WHITE, ot);
+    if (changes.keep) MM_CustomText_Draw("Keep copies used by rooms", 305, 135, 176, 3, WHITE, ot);
+    if (s_importMessage[0]) MM_CustomText_Draw(s_importMessage, 256, 180, 456, 1, JUSTIFY_CENTER | ORANGE, ot);
+}
+#endif
 
 /* The slim scroll bar of the seven-row file and track lists (A4-36), beside the
    row highlight: the thumb follows the page and the rows it draws. */
@@ -223,7 +284,7 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
     int tapped = pad->buttonsTapped;
     int rawPad = Platform_InputRawGamepadButtons();
     int rawTapped = rawPad & ~s_importPadPrev;
-    char line[256];
+    char line[CTR_XDELTA_TITLE_MAX + 16];
     size_t count = 0, first;
     int detailHeight = 108;
     s_importPadPrev = rawPad;
@@ -265,7 +326,13 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
                 {
                     snprintf(s_importSummary.items[s_importRow].title, sizeof s_importSummary.items[s_importRow].title, "%s", text);
                     s_importSummary.items[s_importRow].nameSource = XDELTA_NAME_EDITED;
-                    s_importSummary.items[s_importRow].oldCopy = XDELTA_OLD_NONE; /* decided again at install */
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+                    /* A renamed package has a new manifest. Keep any earlier
+                       replacement warning until the install rechecks it. */
+                    s_importDuplicate[s_importRow] = 0;
+#else
+                    s_importSummary.items[s_importRow].oldCopy = XDELTA_OLD_NONE;
+#endif
                     s_importMessage[0] = 0;
                 }
             }
@@ -279,7 +346,6 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
         if (state == 1) MM_CustomImport_StartScan(picked);
         else if (state == 2 || state == -1)
         {
-            s_importAuto = 0;
             s_importStage = IMPORT_CHOOSE;
             snprintf(s_importMessage, sizeof s_importMessage, "No file chosen.");
         }
@@ -287,7 +353,6 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
         {
             /* The dialog may never show (Steam Deck Game Mode): stop waiting. */
             XdeltaPick_Abandon();
-            s_importAuto = 0;
             s_importStage = IMPORT_CHOOSE;
             snprintf(s_importMessage, sizeof s_importMessage, "No file chosen.");
             OtherFX_Play(2, 1);
@@ -304,25 +369,28 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
             s_importRow = 0;
             for (unsigned i = 0; i < CTR_XDELTA_ITEM_MAX; i++)
                 s_importSelected[i] = i < s_importSummary.count && s_importSummary.items[i].offered;
-            /* "Import all valid tracks" skips the review when something is offered. */
-            if (s_importAuto)
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+            for (unsigned i = 0; i < s_importSummary.count; i++)
             {
-                s_importAuto = 0;
-                if (MM_CustomImport_StartInstallSelected()) { s_importMessage[0] = 0; OtherFX_Play(1, 1); }
+                const struct XdeltaImportItem *item = &s_importSummary.items[i];
+                s_importDuplicate[i] = item->offered && CT_ImportInstalled(item->pin);
+                if (s_importDuplicate[i] || item->oldCopy == XDELTA_OLD_REPLACE) s_importSelected[i] = 0;
             }
+#endif
         }
         else if (state == -2)
         {
-            s_importAuto = 0;
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+            s_importFailed = 1;
+#endif
             s_importStage = IMPORT_RESULT;
             snprintf(s_importMessage, sizeof s_importMessage, "%s", error);
             XdeltaImport_DiscardScan();
         }
-        /* Not once an install has started: "Import all valid tracks" may have started it this frame. */
+        /* A cancellation on scan completion must still cancel the review. */
         if ((s_importStage == IMPORT_SCANNING || s_importStage == IMPORT_REVIEW) && (tapped & (BTN_TRIANGLE | BTN_START)))
         {
             XdeltaImport_DiscardScan();
-            s_importAuto = 0;
             s_importStage = IMPORT_CHOOSE;
             if (state == 1) MM_CustomImport_Rescan();
             snprintf(s_importMessage, sizeof s_importMessage, "Import cancelled.");
@@ -339,6 +407,9 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
         if (state == 1 || state == -2)
         {
             s_importStage = IMPORT_RESULT;
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+            s_importFailed = state == -2;
+#endif
 #ifndef MM_IMPORT_PLAYER
             s_contentStoreWanted = 1;
 #else
@@ -348,9 +419,9 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
             published = MM_CustomImport_KeepSoloDescriptors();
 #endif
             if (state == -2 && installed && !published)
-                snprintf(s_importMessage, sizeof s_importMessage, "%.185s Play Solo publication also failed.", error);
+                snprintf(s_importMessage, sizeof s_importMessage, "%.185s Play Solo update failed.", error);
             else if (state == 1 && !published)
-                snprintf(s_importMessage, sizeof s_importMessage, "Files installed, but Play Solo publication failed.");
+                snprintf(s_importMessage, sizeof s_importMessage, "Files installed. Play Solo update failed.");
             else if (state == 1)
             {
                 const unsigned skipped = MM_CustomImport_SkippedTracks();
@@ -370,7 +441,7 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
                         snprintf(s_importMessage + used, sizeof s_importMessage - used, " Kept %d old cop%s a room uses.", kept, kept == 1 ? "y" : "ies");
                 }
             }
-            else snprintf(s_importMessage, sizeof s_importMessage, "%s", error);
+            else snprintf(s_importMessage, sizeof s_importMessage, "%.255s", error);
 #ifdef MM_IMPORT_PLAYER
             if (state == 1)
             {
@@ -396,11 +467,10 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
         if (tapped & (BTN_CROSS | BTN_CIRCLE))
         {
             /* Confirm always scans and opens review. */
-            s_importAuto = 0;
             if (s_importRow == 0)
             {
                 if (XdeltaPick_Start()) s_importStage = IMPORT_PICKING;
-                else { s_importAuto = 0; snprintf(s_importMessage, sizeof s_importMessage, "No file dialog. Use the folder."); }
+                else { snprintf(s_importMessage, sizeof s_importMessage, "No file dialog. Use the folder."); }
             }
             else
             {
@@ -452,6 +522,47 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
             s_importMessage[0] = 0;
             OtherFX_Play(1, 1);
         }
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+        if (!s_importEditing && (tapped & (BTN_CROSS | BTN_CIRCLE)))
+        {
+            memcpy(s_importBeforeReview, s_importSelected, sizeof s_importSelected);
+            if (s_importRow == s_importSummary.count)
+                for (unsigned i = 0; i < s_importSummary.count; i++)
+                    s_importSelected[i] = s_importSummary.items[i].offered;
+            struct ImportChanges changes = MM_CustomImport_Changes();
+            if (!changes.selected)
+                snprintf(s_importMessage, sizeof s_importMessage, "None selected.");
+            else
+            {
+                s_importStage = IMPORT_CONFIRM;
+                s_importCancel = changes.replace || changes.renamed;
+                s_importMessage[0] = 0;
+                OtherFX_Play(1, 1);
+            }
+            tapped = 0;
+        }
+    }
+    else if (s_importStage == IMPORT_CONFIRM)
+    {
+        if (tapped & (BTN_TRIANGLE | BTN_START) || (s_importCancel && (tapped & (BTN_CROSS | BTN_CIRCLE))))
+        {
+            memcpy(s_importSelected, s_importBeforeReview, sizeof s_importSelected);
+            s_importStage = IMPORT_REVIEW;
+            s_importMessage[0] = 0;
+            count = s_importSummary.count + 1;
+            OtherFX_Play(2, 1);
+        }
+        else if (tapped & (BTN_UP | BTN_DOWN))
+        {
+            s_importCancel = !s_importCancel;
+            OtherFX_Play(0, 1);
+        }
+        else if (tapped & (BTN_CROSS | BTN_CIRCLE))
+        {
+            if (MM_CustomImport_StartInstallSelected()) OtherFX_Play(1, 1);
+        }
+        tapped = 0;
+#else
         if ((tapped & (BTN_CROSS | BTN_CIRCLE)) && s_importRow == s_importSummary.count)
         {
             /* Import all valid tracks: every offered track, under the names shown. */
@@ -465,6 +576,7 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
             MM_CustomImport_StartInstallSelected();
             OtherFX_Play(1, 1);
         }
+#endif
     }
     else if (s_importStage == IMPORT_RESULT)
     {
@@ -486,14 +598,28 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
     }
     if (count && s_importRow >= count) s_importRow = 0;
 
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+    DecalFont_DrawLineOT("CUSTOM TRACKS", 256, 24, FONT_BIG, JUSTIFY_CENTER | ORANGE, ot);
+#else
     DecalFont_DrawLineOT("IMPORT TRACK FILES", 256, 24, FONT_BIG, JUSTIFY_CENTER | ORANGE, ot);
+#endif
     if (s_importStage == IMPORT_REVIEW || s_importStage == IMPORT_INSTALLING)
     {
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+        const struct ImportChanges changes = MM_CustomImport_Changes();
+        snprintf(line, sizeof line, s_importStage == IMPORT_REVIEW && !s_importEditing ?
+                 "%u selected   SELECT: Rename" : "%u selected", changes.selected);
+#else
         unsigned offered = 0;
         for (unsigned i = 0; i < s_importSummary.count; i++) offered += s_importSummary.items[i].offered != 0;
         snprintf(line, sizeof line, s_importStage == IMPORT_REVIEW && !s_importEditing ? "%u track%s   SELECT: Rename" : "%u track%s", offered, offered == 1 ? "" : "s");
+#endif
         MM_CustomText_Draw(line, 256, 180, 456, 1, JUSTIFY_CENTER | WHITE, ot);
     }
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+    if (s_importStage == IMPORT_CONFIRM) MM_CustomImport_DrawConfirm(ot);
+    else
+#endif
     if (s_importStage == IMPORT_CHOOSE || s_importStage == IMPORT_PICKING)
     {
         first = (s_importRow / 7) * 7;
@@ -521,7 +647,7 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
         else
             MM_CustomText_Draw(s_importStage == IMPORT_PICKING ? NativeMenu_Labels("Waiting for the file dialog. ^: stop waiting") :
                                s_importMessage[0] ? s_importMessage :
-                               IMPORT_HINT " Or copy patches into assets/tracks/import.",
+                               IMPORT_HINT " Folder: assets/tracks/import",
                                305, 70, 176, 6, WHITE, ot);
     }
     else if (s_importStage == IMPORT_SCANNING)
@@ -535,20 +661,32 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
         const struct XdeltaImportItem *item = s_importRow < s_importSummary.count ? &s_importSummary.items[s_importRow] : NULL;
         const struct XdeltaReviewLayout layout = XdeltaReview_Layout(!item || item->offered,
             s_importStage == IMPORT_INSTALLING, s_importMessage[0] != 0,
-            item && DecalFont_GetLineWidth(item->title, FONT_SMALL) <= 176);
+            item && DecalFont_GetLineWidth((char *)item->title, FONT_SMALL) <= 176);
         detailHeight = layout.panelHeight;
         first = (s_importRow / 7) * 7;
         for (size_t row = first; row < first + 7 && row < count; row++)
         {
             RECT box = {24, 68 + (int)(row - first) * 15, 260, 14};
             if (row == s_importSummary.count) {
-                MM_CustomText_Draw("Import all valid tracks", 32, box.y + 2, 244, 1, row == s_importRow ? ORANGE : WHITE, ot);
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+                MM_CustomText_Draw("Review all tracks", 32, box.y + 2, 244, 1, row == s_importRow ? ORANGE : WHITE, ot);
+#else
+                MM_CustomText_Draw("Import all tracks", 32, box.y + 2, 244, 1, row == s_importRow ? ORANGE : WHITE, ot);
+#endif
                 if (row == s_importRow) CTR_Box_DrawClearBox(&box, &sdata->menuRowHighlight_Normal, TRANS_50_DECAL, ot);
                 continue;
             }
             const struct XdeltaImportItem *r = &s_importSummary.items[row];
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+            const char *action = !s_importSelected[row] ? (s_importDuplicate[row] ? "Keep" : "Skip") :
+                s_importDuplicate[row] ? "Check" : r->oldCopy == XDELTA_OLD_REPLACE ? "Replace" : "Add";
+            snprintf(line, sizeof line, "%s %s", action, r->title);
+            DecalFont_DrawLineBox(line, 32, box.y + 2, 244, FONT_SMALL, row == s_importRow ? ORANGE : r->offered ? WHITE : GRAY,
+                                  row == s_importRow ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_LIBRARY, ot);
+#else
             snprintf(line, sizeof line, "%s %s", r->offered ? (s_importSelected[row] ? "[x]" : "[ ]") : " - ", r->title);
             MM_CustomText_Draw(line, 32, box.y + 2, 244, 1, row == s_importRow ? ORANGE : r->offered ? WHITE : GRAY, ot);
+#endif
             if (row == s_importRow) CTR_Box_DrawClearBox(&box, &sdata->menuRowHighlight_Normal, TRANS_50_DECAL, ot);
         }
         MM_CustomImport_ScrollBar(count, first, ot);
@@ -558,22 +696,25 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
             MM_CustomText_Draw(item->title, 305, 70, 176, layout.titleLines, ORANGE, ot);
             MM_CustomText_Draw(item->offered ? item->tags : "Skipped", 305, layout.tagY, 176, 1, WHITE, ot);
             MM_CustomText_Draw(item->offered ? (item->warning[0] ? item->warning :
-                                                item->nameSource == XDELTA_NAME_DESCRIPTOR ? "Name from the pack" :
-                                                item->nameSource == XDELTA_NAME_KNOWN ? "Name of a known track" :
-                                                item->nameSource == XDELTA_NAME_TESTER ? "Name from tester feedback" :
-                                                item->nameSource == XDELTA_NAME_REGISTRY ? "Name from the track registry" :
-                                                item->nameSource == XDELTA_NAME_EDITED ? "Name typed by you" :
-                                                "Placeholder name: SELECT to rename") : item->reason, 305, layout.reasonY, 176,
+                                                item->nameSource == XDELTA_NAME_DESCRIPTOR ? "Name from pack" :
+                                                item->nameSource == XDELTA_NAME_KNOWN ? "Known name" :
+                                                item->nameSource == XDELTA_NAME_TESTER ? "Name from testers" :
+                                                item->nameSource == XDELTA_NAME_REGISTRY ? "Registry name" :
+                                                item->nameSource == XDELTA_NAME_EDITED ? "Custom name" :
+                                                "Temporary name") : item->reason, 305, layout.reasonY, 176,
                                layout.reasonLines, WHITE, ot);
         }
         /* Refusal details can use the hint space when no job or message needs it. */
         if (layout.showStatus) MM_CustomText_Draw(s_importStage == IMPORT_INSTALLING ? "Installing..." :
                            s_importMessage[0] ? s_importMessage :
-                           item && item->oldCopy == XDELTA_OLD_REPLACE ? "Replaces your old copy of this track" :
-                           item && item->oldCopy == XDELTA_OLD_KEEP ? "Old copy kept: a room uses it" :
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+                           item && s_importDuplicate[s_importRow] ? "Already installed" :
+#endif
+                           item && item->oldCopy == XDELTA_OLD_REPLACE ? "Replaces old copy" :
+                           item && item->oldCopy == XDELTA_OLD_KEEP ? "Room copy kept" :
                            s_importSummary.descriptorNote[0] ? s_importSummary.descriptorNote :
                            s_importSummary.history[0] ? s_importSummary.history :
-                           "SELECT: Rename", 305, 144, 176, 2, ORANGE, ot);
+                           "", 305, 144, 176, 2, ORANGE, ot);
     }
     else
     {
@@ -624,11 +765,19 @@ static void MM_CustomImport_Proc(uint32_t *ot, struct GamepadBuffer *pad)
     {
         snprintf(line, sizeof line, "Installing...");
     }
+#ifdef MM_CUSTOM_TRACKS_SCREEN
+    else if (s_importStage == IMPORT_CONFIRM)
+        snprintf(line, sizeof line, "%s", NativeMenu_Labels("*: Confirm   ^: Cancel"));
+    else if (s_importStage == IMPORT_REVIEW)
+        snprintf(line, sizeof line, "%s", s_importRow == s_importSummary.count ?
+                 NativeMenu_Labels("*: Review all   ^: Back") : NativeMenu_Labels("[: Pick  *: Review  ^: Back"));
+#else
     else if (s_importStage == IMPORT_REVIEW)
     {
         snprintf(line, sizeof line, "%s", s_importRow == s_importSummary.count ?
                  NativeMenu_Labels("*: Import all  ^: Back") : NativeMenu_Labels("[: Pick  *: Install  ^: Back"));
     }
+#endif
 #ifndef MM_IMPORT_PLAYER
 #define IMPORT_DONE NativeMenu_Labels("*: Installed tracks")
 #else

@@ -7,6 +7,7 @@
 #include <macros.h>
 #include <psx/gtereg.h>
 #include <psx/libgte.h>
+#include <string.h>
 
 #if defined(CTR_AP)
 #include <platform/native_gte_cull.h>
@@ -354,6 +355,69 @@ void NativeGte_ProjectWide(s32 x, s32 y, s32 z)
 	C2_MAC0 = (int)F((s64)C2_DQB + (s64)C2_DQA * h_over_sz3);
 	C2_IR0 = Lm_H(m_mac0, 1);
 }
+
+#ifdef CTR_NATIVE
+// Source terrain grids reuse vertices across neighbouring blocks. Scope the
+// cache to a single viewport, including split-screen bucket switches. Index
+// collisions and animated vertex changes are misses. No mesh pointers persist.
+typedef struct NativeGteTerrainSample
+{
+	u32 xy, sxy, flags;
+	s16 z;
+	u16 depth;
+} NativeGteTerrainSample;
+
+static NativeGteTerrainSample s_terrainSamples[512];
+
+void NativeGte_BeginTerrainView(void)
+{
+	// FLAG bits 0..11 are never set by projection. Use bit zero as invalid.
+	memset(s_terrainSamples, 0xff, sizeof s_terrainSamples);
+}
+
+static inline void NativeGte_TerrainVertex(unsigned slot, unsigned index)
+{
+	NativeGteTerrainSample *entry = &s_terrainSamples[index % 512];
+	u32 xy = gteRegs.CP2D.p[slot * 2].d;
+	s16 z = gteRegs.CP2D.p[slot * 2 + 1].sw.l;
+	if (entry->xy == xy && entry->z == z && !(entry->flags & 1))
+	{
+		C2_SXY0 = C2_SXY1;
+		C2_SXY1 = C2_SXY2;
+		C2_SXY2 = entry->sxy;
+		C2_SZ0 = C2_SZ1;
+		C2_SZ1 = C2_SZ2;
+		C2_SZ2 = C2_SZ3;
+		C2_SZ3 = entry->depth;
+		C2_FLAG |= entry->flags;
+		return;
+	}
+	u32 flags = C2_FLAG;
+	C2_FLAG = 0;
+	GTE_RotTransPers(slot, 0);
+	*entry = (NativeGteTerrainSample){ xy, C2_SXY2, C2_FLAG, z, C2_SZ3 };
+	C2_FLAG |= flags;
+}
+
+void NativeGte_TerrainRTPT(u16 index0, u16 index1, u16 index2)
+{
+	// The first two vertices of RTPT only contribute to the two FIFOs
+	// and accumulated flags. Always run the third to regenerate IR, MAC,
+	// depth cue and all internal wide intermediates exactly.
+	m_sf = 1;
+	C2_FLAG = 0;
+	NativeGte_TerrainVertex(0, index0);
+	NativeGte_TerrainVertex(1, index1);
+	u32 flags = C2_FLAG;
+	C2_FLAG = 0;
+	int ratio = GTE_RotTransPers(2, 0);
+	s_terrainSamples[index2 % 512] = (NativeGteTerrainSample){
+	    gteRegs.CP2D.p[4].d, C2_SXY2, C2_FLAG, gteRegs.CP2D.p[5].sw.l, C2_SZ3 };
+	C2_FLAG |= flags;
+	C2_MAC0 = (int)F((s64)C2_DQB + (s64)C2_DQA * ratio);
+	C2_IR0 = Lm_H(m_mac0, 1);
+}
+#endif
 
 int GTE_operator(int op)
 {

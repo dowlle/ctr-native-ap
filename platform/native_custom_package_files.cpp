@@ -18,6 +18,9 @@ extern "C" {
 #include <string>
 #include <vector>
 #include <atomic>
+#include <array>
+#include <chrono>
+#include <future>
 #include <memory>
 #include <algorithm>
 #include <map>
@@ -224,12 +227,11 @@ struct Directory
         return lock;
     }
     void sync_publication() {} // Payloads were flushed; do not claim a Windows directory-flush guarantee.
-    std::vector<unsigned char> read(const std::string &relative, size_t maximum)
+    Handle open_input(const std::string &relative, std::vector<Handle> &directories)
     {
         auto parts = components(relative);
         if (parts.empty()) throw std::runtime_error("Package file path required");
         std::wstring current = path;
-        std::vector<Handle> directories;
         for (size_t i = 0; i + 1 < parts.size(); i++)
         {
             if (current.back() != L'\\') current += L'\\';
@@ -237,7 +239,12 @@ struct Directory
             directories.push_back(open_windows(current, true));
         }
         if (current.back() != L'\\') current += L'\\';
-        auto file = open_windows(current + wide(parts.back()), false);
+        return open_windows(current + wide(parts.back()), false);
+    }
+    std::vector<unsigned char> read(const std::string &relative, size_t maximum)
+    {
+        std::vector<Handle> directories;
+        auto file = open_input(relative, directories);
         LARGE_INTEGER size;
         if (!GetFileSizeEx(file.value, &size) || size.QuadPart <= 0 || (unsigned long long)size.QuadPart > maximum)
             throw std::runtime_error("Package file size outside bounds");
@@ -374,14 +381,18 @@ struct Directory
     {
         if (fsync(root.value)) throw std::runtime_error("Revision published but store sync failed; verify before retry");
     }
-    std::vector<unsigned char> read(const std::string &relative, size_t maximum)
+    Handle open_input(const std::string &relative)
     {
         auto parts = components(relative);
         if (parts.empty()) throw std::runtime_error("Package file path required");
         Handle directory(dup(root.value));
         for (size_t i = 0; i + 1 < parts.size(); i++)
             directory = Handle(openat(directory.value, parts[i].c_str(), directoryFlags));
-        Handle file(openat(directory.value, parts.back().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+        return Handle(openat(directory.value, parts.back().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+    }
+    std::vector<unsigned char> read(const std::string &relative, size_t maximum)
+    {
+        auto file = open_input(relative);
         struct stat info;
         if (fstat(file.value, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0 || (unsigned long long)info.st_size > maximum)
             throw std::runtime_error("Package input is not a bounded regular file");
@@ -406,12 +417,9 @@ constexpr const char *musicDirectory = ".saphi-music";
 
 std::string music_hash(const void *bytes, size_t size)
 {
-    NativeSha256Ctx context;
     unsigned char digest[32];
     char hex[65];
-    NativeSha256_Init(&context);
-    NativeSha256_Update(&context, bytes, size);
-    NativeSha256_Final(&context, digest);
+    NativeSha256_Buffer(bytes, size, digest);
     NativeSha256_ToHex(digest, hex);
     return hex;
 }
@@ -1057,21 +1065,259 @@ void find_pinned(const CustomPackageStoreEntry *entry, void *opaque)
 }
 }
 
+/* Keep the store's pin order for duplicates. The index never owns payloads
+   or grants admission, even when a file changes during the scan. */
+struct CustomPackageIndex
+{
+    std::string directory;
+    std::vector<std::string> revisions;
+    std::map<std::string, std::vector<std::string>> byLev;
+    std::map<std::string, CustomContentVerification> queued;
+    using Stamp = std::array<uint64_t, 7>;
+    std::vector<Stamp> stamps;
+    std::atomic<bool> cancelled{false};
+    std::future<bool> task;
+};
+
+extern "C" CustomPackageIndex *CustomPackage_IndexStore(const char *assets)
+{
+    if (!assets || !*assets || std::strlen(assets) > 31000) return nullptr;
+    try
+    {
+        auto index = std::make_unique<CustomPackageIndex>();
+        index->directory = std::string(assets) + "/tracks/packages";
+        Directory store(index->directory);
+        const auto prefix = index->directory + "/";
+        index->revisions = store.revisions();
+        for (const auto &pin : index->revisions)
+        {
+            const auto m = store_manifest(prefix, pin);
+            if (!m) continue;
+            for (unsigned int i = 0; i < m->count; ++i)
+                if (!std::strcmp(m->files[i].role, "lev"))
+                    index->byLev[m->files[i].sha256].push_back(pin);
+        }
+        return index.release();
+    }
+    catch (const std::exception &) { return nullptr; }
+}
+
+extern "C" void CustomPackage_FreeIndex(CustomPackageIndex *index)
+{
+    if (index && index->task.valid())
+    {
+        index->cancelled.store(true);
+        index->task.wait(); // process shutdown only, superseded jobs are polled
+    }
+    delete index;
+}
+
+// Cap both lanes at 3 MiB of declared files each. Acquisition holds two
+// copies plus verifier scratch and optional bounded local audio. Bigger
+// revisions, fallback candidates and loose files stay on the serial path.
+extern "C" int CustomPackage_QueuePair(CustomPackageIndex *index, const char *revision, const char *preferredUuid,
+    const char *levSha256, unsigned long levBytes, const char *vrmSha256, unsigned long vrmBytes)
+try
+{
+    if (!index || !revision || !levSha256 || !vrmSha256) return 0;
+    auto candidates = index->byLev.find(levSha256);
+    if (candidates == index->byLev.end()) return 0;
+    const auto prefix = index->directory + "/";
+    for (const auto &pin : candidates->second)
+    {
+        const auto m = store_manifest(prefix, pin);
+        if (!m || !pinned_pair(*m, revision, preferredUuid, levSha256, levBytes, vrmSha256, vrmBytes)) continue;
+        size_t bytes = 0;
+        for (unsigned int i = 0; i < m->count; ++i) bytes += m->files[i].bytes;
+        if (bytes > 3u * 1024u * 1024u) return 0;
+        return index->queued.try_emplace(pin).second;
+    }
+    return 0;
+}
+catch (const std::exception &) { return 0; }
+
+#ifdef CTR_PACKAGE_TESTING
+static thread_local bool simulateThreadFailure;
+extern "C" void CustomPackage_TestThreadFailure(int fail) { simulateThreadFailure = fail != 0; }
+extern "C" void CustomPackage_TestAwait(CustomPackageIndex *index)
+{
+    if (index && index->task.valid()) index->task.wait();
+}
+#endif
+
+static int verify_queued(CustomPackageIndex *index, bool parallel)
+try
+{
+    if (!index || index->queued.empty() || (parallel && index->queued.size() < 2)) return 0;
+    // Prepare all allocations and disjoint output slots before launch. The
+    // worker has no access to the game, resolver cache, library or publisher.
+    struct Job { std::string path; const char *pin; CustomContentVerification *out; };
+    std::vector<Job> jobs;
+    jobs.reserve(index->queued.size());
+    for (auto &row : index->queued)
+    {
+        row.second = {};
+        jobs.push_back({index->directory + "/" + row.first, row.first.c_str(), &row.second});
+    }
+    std::atomic<size_t> next{0};
+    auto verify = [&jobs, &next, index]() noexcept {
+        for (;;)
+        {
+            const auto i = next.fetch_add(1, std::memory_order_relaxed);
+            if (i >= jobs.size() || index->cancelled.load()) return;
+            const auto &job = jobs[i];
+            CustomPackageOwned *package = nullptr;
+            char error[256];
+            if (!CustomPackage_AcquireDirectory(job.path.c_str(), job.pin, &package, error, sizeof error))
+                continue; // Failed reads, including allocation failures, retry serially.
+            CustomPackage_GetPairReport(package, job.out);
+            CustomPackage_Free(&package);
+        }
+    };
+#ifdef CTR_PACKAGE_TESTING
+    if (simulateThreadFailure) throw std::bad_alloc();
+#endif
+    std::future<void> worker;
+    if (parallel) worker = std::async(std::launch::async, verify);
+    verify();
+    if (worker.valid()) worker.get();
+    return (int)std::count_if(jobs.begin(), jobs.end(), [](const Job &job) { return job.out->loadable; });
+}
+catch (const std::exception &)
+{
+    if (index) index->queued.clear();
+    return 0;
+}
+
+extern "C" int CustomPackage_VerifyQueued(CustomPackageIndex *index)
+{
+    return verify_queued(index, true);
+}
+
+// Metadata only rejects stale work. Admission still requires the worker's full
+// acquisition, and the loader verifies the actual bytes again at race entry.
+static CustomPackageIndex::Stamp preflight_stamp(Directory &dir, const std::string &path)
+{
+#ifdef _WIN32
+    std::vector<Handle> directories;
+    auto file = dir.open_input(path, directories);
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(file.value, &info)) throw std::runtime_error("Package changed");
+    return {info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow, info.nFileSizeHigh,
+            info.nFileSizeLow, info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime};
+#else
+    auto file = dir.open_input(path);
+    struct stat s;
+    if (fstat(file.value, &s) || !S_ISREG(s.st_mode)) throw std::runtime_error("Package changed");
+    return {(uint64_t)s.st_dev, (uint64_t)s.st_ino, (uint64_t)s.st_size, (uint64_t)s.st_mtim.tv_sec,
+            (uint64_t)s.st_mtim.tv_nsec, (uint64_t)s.st_ctim.tv_sec, (uint64_t)s.st_ctim.tv_nsec};
+#endif
+}
+
+static std::vector<CustomPackageIndex::Stamp> preflight_stamps(const CustomPackageIndex &index)
+{
+    std::vector<CustomPackageIndex::Stamp> stamps;
+    const auto prefix = index.directory + "/";
+    for (const auto &row : index.queued)
+    {
+        if (index.cancelled.load()) return {};
+        auto manifest = store_manifest(prefix, row.first);
+        if (!manifest) throw std::runtime_error("Missing manifest");
+        Directory dir(prefix + row.first);
+        stamps.push_back(preflight_stamp(dir, "manifest.json"));
+        for (unsigned i = 0; i < manifest->count; ++i)
+            stamps.push_back(preflight_stamp(dir, manifest->files[i].path));
+    }
+    return stamps;
+}
+
+extern "C" int CustomPackage_StartQueued(CustomPackageIndex *index)
+try
+{
+    if (!index || index->task.valid() || index->queued.empty()) return 0;
+#ifdef CTR_PACKAGE_TESTING
+    if (simulateThreadFailure) throw std::bad_alloc();
+#endif
+    index->task = std::async(std::launch::async, [index]() {
+        index->stamps = preflight_stamps(*index);
+        return !index->cancelled.load() && verify_queued(index, false) > 0;
+    });
+    return 1;
+}
+catch (const std::exception &) { return 0; }
+
+extern "C" void CustomPackage_CancelQueued(CustomPackageIndex *index)
+{
+    if (index) index->cancelled.store(true);
+}
+
+extern "C" int CustomPackage_PollQueued(CustomPackageIndex *index, const char *assets)
+try
+{
+    if (!index || !index->task.valid()) return -1;
+    if (index->task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
+    if (!index->task.get() || index->cancelled.load() || !assets ||
+        index->directory != std::string(assets) + "/tracks/packages" ||
+        Directory(index->directory).revisions() != index->revisions ||
+        preflight_stamps(*index) != index->stamps) return -1;
+    return 1;
+}
+catch (const std::exception &) { return -1; }
+
 static int resolve_pinned_files(const char *assets, const char *revision, const char *uuid,
     const char *levSha256, unsigned long levBytes, const char *vrmSha256, unsigned long vrmBytes,
-    char *levPath, size_t levCapacity, char *vrmPath, size_t vrmCapacity, char *outUuid)
+    char *levPath, size_t levCapacity, char *vrmPath, size_t vrmCapacity, char *outUuid,
+    CustomPackageIndex *index = nullptr, CustomContentVerification *report = nullptr)
 {
     if (!assets || !revision || !levSha256 || !vrmSha256 || !levPath || !vrmPath ||
         !levCapacity || !vrmCapacity) return 0;
     PinnedSearch search{revision, uuid, levSha256, vrmSha256, levBytes, vrmBytes,
                         std::string(assets) + "/tracks/packages", {}, {}, {}};
     char error[256];
-    if (!CustomPackage_ScanStoreMatching(search.directory.c_str(), want_pinned, find_pinned, &search, error, sizeof error) ||
-        search.lev.empty() || search.lev.size() >= levCapacity || search.vrm.size() >= vrmCapacity) return 0;
+    CustomContentVerification measured = {};
+    if (index)
+    {
+        if (index->directory != search.directory) return 0;
+        const auto candidates = index->byLev.find(levSha256);
+        if (candidates == index->byLev.end()) return 0;
+        const auto prefix = search.directory + "/";
+        for (const auto &pin : candidates->second)
+        {
+            const auto manifest = store_manifest(prefix, pin);
+            if (!want_pinned(pin.c_str(), manifest.get(), &search)) continue;
+            // Preflight only needs the fully verified manifest and paths.
+            // Skip computing the library's title, credits and media hints.
+            CustomPackageStoreEntry entry = {};
+            auto prepared = index->queued.find(pin);
+            if (prepared != index->queued.end() && prepared->second.loadable)
+            {
+                measured = prepared->second;
+                index->queued.erase(prepared);
+                entry.manifest = *manifest;
+                entry.verified = 1;
+            }
+            else
+            {
+                CustomPackageOwned *package = nullptr;
+                if (!CustomPackage_AcquireDirectory((prefix + pin).c_str(), pin.c_str(), &package, error, sizeof error))
+                    continue;
+                entry.verified = CustomPackage_GetManifest(package, &entry.manifest) &&
+                                 CustomPackage_GetPairReport(package, &measured) && measured.loadable;
+                CustomPackage_Free(&package);
+            }
+            std::memcpy(entry.pin, pin.c_str(), sizeof entry.pin);
+            find_pinned(&entry, &search);
+            if (!search.lev.empty()) break;
+        }
+    }
+    else if (!CustomPackage_ScanStoreMatching(search.directory.c_str(), want_pinned, find_pinned,
+                                              &search, error, sizeof error)) return 0;
+    if (search.lev.empty() || search.lev.size() >= levCapacity || search.vrm.size() >= vrmCapacity) return 0;
     std::memcpy(levPath, search.lev.c_str(), search.lev.size() + 1);
     std::memcpy(vrmPath, search.vrm.c_str(), search.vrm.size() + 1);
     if (outUuid)
         std::memcpy(outUuid, search.matchedUuid.c_str(), search.matchedUuid.size() + 1);
+    if (report) *report = measured;
     return 1;
 }
 
@@ -1087,15 +1333,28 @@ extern "C" int CustomPackage_FindPinnedFilesWithIdentity(const char *assets, con
     const char *levSha256, unsigned long levBytes, const char *vrmSha256, unsigned long vrmBytes,
     char *levPath, size_t levCapacity, char *vrmPath, size_t vrmCapacity, char outUuid[37])
 {
+    return CustomPackage_FindIndexedFiles(nullptr, assets, revision, preferredUuid,
+        levSha256, levBytes, vrmSha256, vrmBytes, levPath, levCapacity, vrmPath, vrmCapacity, outUuid, nullptr);
+}
+
+extern "C" int CustomPackage_FindIndexedFiles(CustomPackageIndex *index, const char *assets,
+    const char *revision, const char *preferredUuid,
+    const char *levSha256, unsigned long levBytes, const char *vrmSha256, unsigned long vrmBytes,
+    char *levPath, size_t levCapacity, char *vrmPath, size_t vrmCapacity, char outUuid[37],
+    CustomContentVerification *report)
+try
+{
+    if (report) *report = {};
     if (!outUuid) return 0;
     outUuid[0] = '\0';
     if (preferredUuid && *preferredUuid &&
         resolve_pinned_files(assets, revision, preferredUuid, levSha256, levBytes, vrmSha256, vrmBytes,
-                             levPath, levCapacity, vrmPath, vrmCapacity, outUuid))
+                             levPath, levCapacity, vrmPath, vrmCapacity, outUuid, index, report))
         return 1;
     return resolve_pinned_files(assets, revision, nullptr, levSha256, levBytes, vrmSha256, vrmBytes,
-                               levPath, levCapacity, vrmPath, vrmCapacity, outUuid);
+                               levPath, levCapacity, vrmPath, vrmCapacity, outUuid, index, report);
 }
+catch (const std::exception &) { return 0; }
 
 namespace {
 struct MusicSearch

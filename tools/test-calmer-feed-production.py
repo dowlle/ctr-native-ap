@@ -12,6 +12,9 @@ assert boundary.index('AP_TrapSaveFeedIdentities') < boundary.index('AP_TrapSche
 assert 'AP_TrapSchedReceive(&g_sched' not in boundary
 assert boundary.count('AP_TrapReceiveOwed(') == 7
 net = (root / 'ap/ap_hooks_net.c').read_text()
+hooks = (root / 'ap/ap_hooks.c').read_text()
+assert 'AP_WriteLogLine(msg, liveItemBatch || i + 1 == n);' in net
+assert 'if (liveItemBatch) AP_UnlockReasonsAfterItem();' in net
 held = net[net.index('if (AP_ArcadeHoldsRoom())'):]
 held = held[:held.index('}') + 1]
 assert 'AP_FeedLinesReceiptTick(&ap_feed);' in src[src.index('void AP_FeedEndDrain'):]
@@ -79,9 +82,24 @@ static int AP_ArcadeHoldsRoom(void) { return 1; }
 #define TEXT_SLOT_FEED 100
 static int reset_count;
 static void DecalFont_ResetLineBox(int slot) { assert(slot>=100 && slot<105);++reset_count; }
+#define AP_READ_LOG "test.log"
+#define AP_READ_LOG_OLD "test.old"
+#define AP_READ_LOG_MAX 4096
+#define AP_PERF_SEC_LOG_IO 1
+static void AP_PerfSectionBegin(int s) { assert(s == AP_PERF_SEC_LOG_IO); }
+static void AP_PerfSectionEnd(int s) { assert(s == AP_PERF_SEC_LOG_IO); }
+static FILE *ap_log_file;
+static int flushes;
+static void count_flush(FILE *f) { ++flushes; assert(fflush(f) == 0); }
+#define fflush count_flush
 '''
 tests = r'''
 int main(void) {
+    for (int i=0; i<32; ++i) AP_WriteLogLine("r", i + 1 == 32);
+    assert(flushes == 1);
+    AP_AppendLog("live");
+    assert(flushes == 2 && ftell(ap_log_file) == 36);
+    fclose(ap_log_file);
     AP_FeedLinesReset(&ap_feed);
     ap_feed_primed=0;
     AP_FeedOnItemReceived(10,1,0,0);
@@ -198,7 +216,9 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
-    (path/'test.c').write_text(stubs + function('AP_ItemFeedMode', src, 'static int ') +
+    (path/'test.c').write_text(stubs + function('AP_WriteLogLine', hooks, 'static void ') +
+                              function('AP_AppendLog', hooks, 'static void ') +
+                              function('AP_ItemFeedMode', src, 'static int ') +
                               function('AP_FeedFiltersItem', src, 'static int ') +
                               function('AP_FeedOnItemReceived') +
                               function('AP_FeedOnLocationSent', src, 'static void ') +
@@ -210,4 +230,4 @@ with tempfile.TemporaryDirectory() as tmp:
                               'static void race_surface(int playableRace) { ' + surface + ' }' + tests)
     subprocess.run(['cc','-std=c99','-Wall','-Wextra','-I',str(root),
                     str(path/'test.c'),'-o',str(path/'test')],check=True)
-    subprocess.run([str(path/'test')],check=True)
+    subprocess.run([str(path/'test')], cwd=path, check=True)

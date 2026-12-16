@@ -102,10 +102,20 @@ static int RenderLists_BoxPassesFrustum(struct PushBuffer *pb, const struct Boun
 		plane = &pb->frustumPlanes[planeIndex];
 		RenderLists_SelectBoxCorner(box, pb->RenderListJmpIndex[planeIndex] & 7, point);
 
+#ifdef CTR_NATIVE
+		// llv0bk only reads V0, the light matrix and background. Its next
+		// invocation replaces every output, including FLAG. Skip a passing
+		// intermediate plane but execute the final (or rejecting) instruction
+		// so the caller still sees exactly the same register state.
+		// IR1 is positive iff the signed dot product plus RBK, shifted by
+		// twelve and saturated, is >= 1. Widen before summing three s16 products.
+		if (planeIndex < 3 &&
+		    (s64)plane->normal.x * point[0] + (s64)plane->normal.y * point[1] +
+		        (s64)plane->normal.z * point[2] - 8192 * plane->halfDistance < 4096)
+			continue;
+#endif
 		if (RenderLists_FrustumRejectsCorner(plane, point))
-		{
 			return 0;
-		}
 	}
 
 	return 1;

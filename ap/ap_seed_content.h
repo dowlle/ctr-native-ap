@@ -30,10 +30,16 @@ int AP_SeedContentRows(struct AP_SeedContentRow *rows, int max);
 // Returns an AP_SEED_PLAN_* value.
 int AP_SeedContentInstallPreview(int *plan, int *count, uint64_t *bytes, char *reason, size_t reasonSize);
 
+// Draw from the same rows the menu displays. Confirm still rebuilds and
+// validates its own install plan, including download permissions.
+int AP_SeedContentPreviewRows(const struct AP_SeedContentRow *rows, int n,
+                              int *plan, int *count, uint64_t *bytes, char *reason, size_t reasonSize);
+
 // Start the install. Every queued track is checked first (trusted profile,
 // safe folder, size limits); one failed check refuses the whole action before
 // anything changes. Returns 1 when the first download started.
 int AP_SeedContentInstallStart(char *message, size_t messageSize);
+int AP_SeedContentInstallReviewed(const struct AP_SeedReview *review, char *message, size_t messageSize);
 
 // Drive the install from the Current Seed page, one track at a time. Returns
 // 1 while it runs; the message says what happens. Leaving the page pauses the

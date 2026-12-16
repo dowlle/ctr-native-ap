@@ -1061,6 +1061,15 @@ static void DrawLevelOvr1P_SetProjectedDepth(struct DrawLevelOvr1PScratchVertex 
 
 static void DrawLevelOvr1P_StoreProjectedDepthWord(struct DrawLevelOvr1PScratchVertex *projected, u32 depth);
 
+static inline void DrawLevelOvr1P_ProjectSourceTriple(const struct QuadBlock *block, int i0, int i1, int i2)
+{
+#ifdef CTR_NATIVE
+	NativeGte_TerrainRTPT(block->index[i0], block->index[i1], block->index[i2]);
+#else
+	gte_rtpt();
+#endif
+}
+
 static void Ovr226_800a0f78_ProjectVertexTripleFullDepth(struct LevVertex *vertices, const struct QuadBlock *block,
                                                          struct DrawLevelOvr1PScratchVertex *projected, int index0, int index1, int index2)
 {
@@ -1076,7 +1085,7 @@ static void Ovr226_800a0f78_ProjectVertexTripleFullDepth(struct LevVertex *verti
 	DrawLevelOvr1P_CopySourceVertex(&projected[index2], vertex2);
 
 	CTR_GteLoadSVec3V3(&vertex0->pos, &vertex1->pos, &vertex2->pos);
-	gte_rtpt();
+	DrawLevelOvr1P_ProjectSourceTriple(block, index0, index1, index2);
 	CTR_GteStoreSXY3(&projected[index0].posScreen[0], &projected[index1].posScreen[0], &projected[index2].posScreen[0]);
 	gte_stsz3(&depth0, &depth1, &depth2);
 
@@ -1158,7 +1167,7 @@ static int DrawLevelOvr1P_ProjectListVertexTriple(struct LevVertex *vertices, co
 	s32 gteFlag;
 
 	CTR_GteLoadSVec3V3(&vertex0->pos, &vertex1->pos, &vertex2->pos);
-	gte_rtpt();
+	DrawLevelOvr1P_ProjectSourceTriple(block, index0, index1, index2);
 
 	DrawLevelOvr1P_CopyColorWord(projected[index0].color_hi, vertex0->color_hi);
 	DrawLevelOvr1P_CopyColorWord(projected[index1].color_hi, vertex1->color_hi);
@@ -1234,7 +1243,7 @@ static void DrawLevelOvr1P_ProjectRenderedVertexTriple(struct LevVertex *vertice
 	DrawLevelOvr1P_CopyProjectedSource(vertex2, &projected[index2], source, 1);
 
 	CTR_GteLoadSVec3V3(&vertex0->pos, &vertex1->pos, &vertex2->pos);
-	gte_rtpt();
+	DrawLevelOvr1P_ProjectSourceTriple(block, index0, index1, index2);
 	CTR_GteStoreSXY3(&projected[index0].posScreen[0], &projected[index1].posScreen[0], &projected[index2].posScreen[0]);
 	gte_stsz3(&depth0, &depth1, &depth2);
 
@@ -9715,6 +9724,12 @@ static void Ovr226_800a0d34_SetEntryGteAndCameraScratch(struct PushBuffer *pb)
 	CTC2((u32)(s32)pb->rect.w << 15, 24);
 	CTC2((u32)(s32)pb->rect.h << 15, 25);
 	CTC2((u32)pb->distanceToScreen_PREV, 26);
+
+#ifdef CTR_NATIVE
+	// Shared by the 1P entry and each 2P to 4P viewport switch. Clip
+	// consumption later changes the matrix but uses uncached projections.
+	NativeGte_BeginTerrainView();
+#endif
 
 	// NOTE(aalhendi): Retail stores `(distanceToScreen_PREV >> 1) + 1` at scratch 0x5c for 4x1 depth clip flags.
 	DrawLevelOvr1P_Scratch()->depthClipThreshold = (pb->distanceToScreen_PREV >> 1) + 1;

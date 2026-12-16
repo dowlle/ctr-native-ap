@@ -28,7 +28,8 @@ def function(signature):
 fixture = r'''
 #include <assert.h>
 /* Mode policy is exercised separately by test-adventure-checks-production.py. */
-int AP_LocationChecksAllowed(void) { return 1; }
+static int allowed = 1;
+int AP_LocationChecksAllowed(void) { return allowed; }
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -114,7 +115,14 @@ int ap_net_location_checked(long code) {
  for (int i=0;i<checkedCount;i++) if (checkedCodes[i]==code) return 1;
  return 0;
 }
-void ap_net_send_location(long code) { sentCodes[sentCount++]=code; checkedCodes[checkedCount++]=code; }
+static unsigned revision, attempts;
+static int sweeps, hold;
+unsigned ap_net_locations_revision(void) { return revision; }
+unsigned ap_net_send_attempts(void) { return attempts; }
+#define AP_PERF_SEC_RECOVERY 1
+void AP_PerfSectionBegin(int sec) { assert(sec == AP_PERF_SEC_RECOVERY); ++sweeps; }
+void AP_PerfSectionEnd(int sec) { assert(sec == AP_PERF_SEC_RECOVERY); }
+void ap_net_send_location(long code) { ++attempts; if (hold) return; sentCodes[sentCount++]=code; checkedCodes[checkedCount++]=code; }
 void AP_PerfNoteCheckSent(void) {}
 void AP_AppendLog(const char *text) { assert(!strstr(text,"refused") && !strstr(text,"mismatch")); }
 void AP_CeremonyLedgerAdd(long code,int bit,int tag) { (void)code; (void)bit; (void)tag; }
@@ -148,7 +156,8 @@ for signature in ("static void AP_NamedLetterReceive(int64_t code)",
                   "static void AP_EmitRung(int track, long code, int rungTag, int position,",
                   "static void AP_SendPodiumChecks(int track, int placement)\n{",
                   "static void AP_SendHeldChecks(int track, int position)\n{",
-                  "static void AP_ReconcilePodiumFromTrophies(void)\n{"):
+                  "static void AP_ReconcilePodiumFromTrophies(void)\n{",
+                  "static void AP_ReconcilePodiumFromTrophiesIfChanged(void)\n{"):
     fixture += function(signature) + "\n"
 fixture += r'''
 #define CC 3      /* Crash Cove's physical pad */
@@ -224,6 +233,19 @@ int main(void) {
  reset(AP_CONTENT_MODE_TROPHY,1); AP_ReconcilePodiumFromTrophies(); assert(sentCount==0);
  checkedCodes[checkedCount++]=pad.trophy_location; AP_ReconcilePodiumFromTrophies();
  assert(sentCount==4); AP_ReconcilePodiumFromTrophies(); assert(sentCount==4); cases++;
+ reset(AP_CONTENT_MODE_TROPHY,1);
+ for (int i=0;i<120;i++) AP_ReconcilePodiumFromTrophiesIfChanged();
+ assert(sweeps==1 && !sentCount);
+ checkedCodes[checkedCount++]=pad.trophy_location; ++revision;
+ blocked=1; AP_ReconcilePodiumFromTrophiesIfChanged(); blocked=0;
+ allowed=0; AP_ReconcilePodiumFromTrophiesIfChanged(); allowed=1;
+ assert(sweeps==1 && !sentCount);
+ hold=1; AP_ReconcilePodiumFromTrophiesIfChanged(); hold=0;
+ assert(sweeps==2 && !sentCount);
+ AP_ReconcilePodiumFromTrophiesIfChanged(); assert(sweeps==3 && sentCount==4);
+ for (int i=0;i<120;i++) AP_ReconcilePodiumFromTrophiesIfChanged();
+ assert(sweeps==4 && sentCount==4);
+ ++epoch; AP_ReconcilePodiumFromTrophiesIfChanged(); assert(sweeps==5); cases++;
  /* Wumpa: the pad's own check from Trophy and CTR, global, never Relic. */
  reset(AP_CONTENT_MODE_TROPHY,1); assert(AP_StandaloneWumpaCode()==35016104); cases++;
  reset(AP_CONTENT_MODE_CTR,0); assert(AP_StandaloneWumpaCode()==35016104); cases++;

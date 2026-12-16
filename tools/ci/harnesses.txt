@@ -97,6 +97,8 @@ tools/test-file-writer.cpp
 tools/test-firstkey-freeze.c
 tools/test-focus-mute.c
 tools/test-frame-watch.c
+tools/test-render-caches.py
+tools/test-frame-report.py
 tools/test-fxmarker.c
 tools/test-fxseen-room-key.c
 tools/test-ghost-tape-end.py
@@ -199,7 +201,10 @@ tools/test-warppad-requirement-types-production.py
 tools/test-wipeout-production.py
 tools/test-trap-mode-production.py
 tools/test-received-backlog.cpp
+tools/test-relic-calibration.c
 tools/test-relic-goal.c
+tools/test-relic-cycle.c
+tools/test-relic-runtime.c
 tools/test-relic-perfect.c
 tools/test-render-scale.c
 tools/test-reserves-meter.c
@@ -234,6 +239,7 @@ tools/test-seed-content-download-production.py
 tools/test-seed-content-hooks-production.py
 tools/test-solo-layout.c
 tools/test-menu-labels.c
+tools/test-settings-persistence.c
 tools/test-menu-actions.py
 tools/test-solo-selection-production.py
 tools/test-solo-yaml-export-production.py
@@ -308,6 +314,11 @@ tools/test-verify-families.cpp
 tools/test-verify-parity-329.c
 tools/test-version-compare.c
 tools/test-vsync.c
+tools/test-frame-pacing.py
+tools/test-terrain-frustum.c
+tools/test-terrain-projection.c
+tools/test-vram-batches.py
+tools/test-preflight-lifecycle.py
 tools/test-win-logic-roundtrip.cpp
 tools/test-win-logic-seedcfg.cpp
 tools/test-win-logic-stakes.cpp
@@ -385,4 +396,9 @@ tools/test-hub-backdrop-pieces.c
 tools/test-hub-backdrop-pads.c
 tools/test-hub-name-entry-production.py
 tools/test-garage-open-notice-production.py
+tools/test-lap-upload-endpoint.py
+tools/test-navrec-adaptive.c
+tools/test-contributions.cpp
+tools/test-lap-upload-config.c
+tools/test-lap-upload.cpp skip compiled and run by test-lap-upload-endpoint.py with the real HTTPS transport
 tools/test-draw-tires.c

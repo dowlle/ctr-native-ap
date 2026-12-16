@@ -33,7 +33,7 @@
 //   "slow AP frame"     -- the AP slice alone ran over AP_PERF_SLICE_WARN_MS but
 //                          the frame as a whole stayed under the stall threshold.
 //                          When the frame is a stall, the frame stall line carries
-//                          the AP breakdown instead, so one freeze is one line.
+//                          the AP breakdown instead.
 //                          The dominant section names the suspect:
 //                            poll   = network handlers (item batches + the
 //                                     connect-time datapackage sync)
@@ -48,11 +48,22 @@
 //                            rest   = everything else in AP_OnFrame (traps,
 //                                     DeathLink, the adventure poll, ...)
 
+// Stall detail lines report exclusive milliseconds, peak call milliseconds
+// and call count per scope. Frame 0 is the stall, +/-1 and +/-2 its neighbours.
+#include "ap_frame_probe.h"
+AP_ProbeMark AP_PerfProbeStart(void);
+void AP_PerfProbeStop(int id, AP_ProbeMark mark);
+#define AP_PROBE_CALL(id, call) do { \
+	AP_ProbeMark apProbeMark = AP_PerfProbeStart(); \
+	call; \
+	AP_PerfProbeStop(id, apProbeMark); \
+} while (0)
+
 // Per-frame AP-slice sections. Room to grow: add new IDs before
 // AP_PERF_SEC__COUNT (and account for them in ap_perf.c's "rest" arithmetic).
 //
-// The sections are DISJOINT by construction, so "rest" is a real remainder.
-// LOG_IO is the only one that nests inside the others (every section can write
+// The five original log sections are disjoint, so "rest" is a real remainder.
+// LOG_IO is the only one of those that nests inside the others (every section can write
 // log lines), so ap_perf.c subtracts the log-io charged inside a section from
 // that section's own total -- see AP_PerfSectionEnd.
 enum
@@ -61,9 +72,26 @@ enum
 	AP_PERF_SEC_VERIFY     = 1, // seed-completability sweep (ap_verify.c)
 	AP_PERF_SEC_ITEM_APPLY = 2, // received-item drain + per-item bookkeeping (ap_hooks.c)
 	AP_PERF_SEC_STATE_DUMP = 3, // AP_DumpState: full state-file rewrite (ap_hooks.c)
-	AP_PERF_SEC_LOG_IO     = 4, // AP_AppendLog: one fopen/fputs/fclose per log line
-	AP_PERF_SEC__COUNT     = 5
+	AP_PERF_SEC_LOG_IO     = 4, // AP_AppendLog: write and any synchronous flush
+	// Detail scopes may nest inside the legacy sections. They are reported
+	// separately and never subtracted from the legacy remainder a second time.
+	AP_PERF_SEC_PREFLIGHT,
+	AP_PERF_SEC_RECOVERY,
+	AP_PERF_SEC_UNLOCK,
+	AP_PERF_SEC_JOURNAL,
+	AP_PERF_SEC_SANITY,
+	AP_PERF_SEC_AUDIO,
+	AP_PERF_SEC_OVERLAY,
+	AP_PERF_SEC_ASSETS,
+	AP_PERF_SEC__COUNT
 };
+
+void AP_PerfGpuIndex(unsigned index);
+void AP_PerfDrawStats(unsigned splits, unsigned uniforms);
+void AP_PerfVBlank(int catchup, int rebase);
+void AP_PerfCpuIndex(unsigned index);
+void AP_PerfCaptureStart(void);
+void AP_PerfCaptureSave(const char *path);
 
 // Thresholds and rate limit, in milliseconds. The frame stall threshold is
 // AP_FW_STALL_MS in ap_frame_watch_logic.h.

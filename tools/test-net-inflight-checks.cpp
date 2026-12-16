@@ -177,6 +177,37 @@ static void test_confirmed_before_drop(void)
 	ap_net_shutdown();
 }
 
+static void test_reconnect_batch()
+{
+	auto *m = start("batch");
+	if (!m) { expect(false, "batch: client up"); return; }
+	m->emit_slot_connected(g_fixture);
+	const int initialCopies = m->set_copy_count();
+	m->emit_socket_disconnected();
+	const auto ids = plan_ids();
+	std::vector<int64_t> batch;
+	for (auto code : ids)
+	{
+		ap_net_send_location(code);
+		batch.push_back(code);
+		if (batch.size() == 32) break;
+	}
+	server_state(m, {batch.front()});
+	m->calls.reset();
+	const int before = m->set_copy_count();
+	m->emit_slot_connected(g_fixture);
+	expect(m->set_copy_count() - before <= initialCopies,
+	       "batch: reconnect does not copy location sets per resend");
+	bool correct = sends_of(m, batch.front()) == 0;
+	for (size_t i = 1; i < batch.size(); ++i)
+		correct &= sends_of(m, batch[i]) == 1 && ap_net_location_checked(batch[i]);
+	expect(correct, "batch: each missing check sent once, settled check skipped");
+	std::vector<int64_t> remaining;
+	expect(g_hosted_journal.outstanding(remaining) && remaining.size() == batch.size() - 1,
+	       "batch: optimistic resends remain on disk until server acknowledgement");
+	ap_net_shutdown();
+}
+
 static void test_persisted_check()
 {
 	ap_net_set_save_card_directory("custom-card");
@@ -199,6 +230,28 @@ static void test_persisted_check()
 	expect(g_hosted_journal.outstanding(remaining) && remaining.empty(),
 	       "server receipt clears on-disk check");
 	ap_net_shutdown();
+}
+
+static void test_bulk_journal()
+{
+	APHostedJournal journal;
+	journal.setCardDirectory("bulk-card");
+	journal.bind("seed", "slot", 0, 1);
+	std::vector<int64_t> codes;
+	expect(journal.outstanding(codes) && codes.empty(), "empty journal scan");
+	expect(journal.record(11), "record after empty scan");
+	bool ok = true;
+	for (int i = 12; i < 6012; ++i) ok &= journal.acknowledge(i);
+	expect(ok && journal.outstanding(codes) && codes.size() == 1 && codes.front() == 11,
+	       "unrelated release preserves pending check");
+	journal.bind("other", "slot", 0, 1);
+	expect(journal.acknowledge(11), "unrelated binding");
+	journal.bind("seed", "slot", 0, 1);
+	codes.clear();
+	expect(journal.acknowledge(11) && journal.outstanding(codes) && codes.empty(),
+	       "new binding uses disk until first complete scan");
+	expect(journal.record(15) && journal.acknowledge(15) && journal.acknowledge(15) &&
+	       journal.outstanding(codes) && codes.empty(), "repeated acknowledgement is safe");
 }
 
 int main(int argc, char **argv)
@@ -235,9 +288,23 @@ int main(int argc, char **argv)
 	if (!std::filesystem::create_directory(scratch))
 		return 2;
 	std::filesystem::current_path(scratch);
+	static int samples;
+	ap_net_set_response_timer([](double ms) { if (ms >= 0) ++samples; });
+	for (int i = 1; i <= 257; ++i) ap_measure_send(i);
+	ap_measure_response(1);
+	expect(samples == 0, "old unanswered checks expire from the fixed timing table");
+	ap_measure_response(257);
+	ap_measure_response(257);
+	expect(samples == 1, "new check still sampled exactly once after saturation");
+	ap_reset_timings();
+	ap_measure_response(2);
+	expect(samples == 1, "fresh room cannot inherit response timings");
+	ap_net_set_response_timer(nullptr);
 	test_dead_socket_auto_reconnect();
 	test_dead_socket_manual_connect();
 	test_confirmed_before_drop();
+	test_reconnect_batch();
+	test_bulk_journal();
 	test_persisted_check();
 	std::filesystem::current_path(original);
 	std::filesystem::remove_all(scratch);

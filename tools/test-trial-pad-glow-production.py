@@ -25,6 +25,14 @@ fixture=r'''
 #include "ap_pad_glow_items.h"
 #include "ap_content_plan.h"
 #include "ap_content_modes.h"
+#include "ap_unlock_reasons_logic.h"
+static unsigned ap_state_gen, locations, bosses, tally;
+static uint64_t epoch = 1;
+static struct { int characterIDs[1]; } data;
+uint64_t ap_content_plan_epoch(void) { return epoch; }
+unsigned AP_LocationTallyRevision(void) { return tally; }
+unsigned ap_net_locations_revision(void) { return locations; }
+unsigned ap_net_boss_won_bits(void) { return bosses; }
 static int planOn;static ctr_content_pad cpad;
 static int lockedMode=-1;
 int AP_ContentModeOpen(const ctr_content_pad *p,int mode){(void)p;return mode!=lockedMode;}
@@ -32,7 +40,8 @@ int AP_ContentPadOpen(const ctr_content_pad *p){(void)p;return 1;}
 int ap_content_plan_active(void){return planOn;}
 const ctr_content_pad *ap_content_plan_pad(int p){return planOn&&p==cpad.physical?&cpad:NULL;}
 static long crystalChecked;
-int ap_net_location_checked(long c){return c==crystalChecked;}
+static int reads;
+int ap_net_location_checked(long c){++reads;return c==crystalChecked;}
 int ap_net_location_exists(long c){return (c>=35028400 && c<35028480)||(c>=35028300 && c<35028305);}
 AP_CrystalChecks ctr_crystal_checks;
 AP_CupSweepConfig ctr_cup_sweeps;
@@ -94,11 +103,28 @@ int main(void){
    assert(AP_GlowBitRewardGroup(bits[i])==0);boxes++;}
   assert(boxes==8);
   assert(AP_PadUncollectedDisplayBits(3,bits,AP_PAD_DISPLAY_BITS_MAX)==n); /* no retail boxes, letters or Wumpa of LevelID 3 */
+  int64_t codes[AP_PAD_DISPLAY_BITS_MAX];
+  int before = reads;
+  for (int tick=0;tick<120;++tick)
+    assert(AP_VisiblePadGlow(3,bits,codes,AP_PAD_DISPLAY_BITS_MAX)==n);
+  assert(reads==before && codes[0]==35014990 && codes[8]==35201627);
+  /* The caller can reuse its output buffer without mutating the cache. */
+  bits[0]=-1; codes[0]=-1;
+  assert(AP_VisiblePadGlow(3,bits,codes,AP_PAD_DISPLAY_BITS_MAX)==n && bits[0]==AP_CONTENT_BIT_TROPHY+3 && codes[0]==35014990);
+  assert(AP_PadUncollectedDisplayBits(3,bits,2)==2);
+  assert(AP_PadUncollectedDisplayBits(3,bits,AP_PAD_DISPLAY_BITS_MAX)==n);
+  #define REFRESH(change) do { before=reads; change; assert(AP_PadUncollectedDisplayBits(3,bits,AP_PAD_DISPLAY_BITS_MAX)==n && reads>before); } while(0)
+  REFRESH(++bosses); REFRESH(++tally); REFRESH(++ap_state_gen); REFRESH(++epoch);
+  REFRESH(++data.characterIDs[0]); REFRESH(ctr_cfg.character_phase_present=1);
+  REFRESH(ctr_cfg.starting_character=2); REFRESH(ctr_cfg.character_unlocks=1); REFRESH(ctr_cfg.boost_mode=1);
+  #undef REFRESH
   for(phase=0;phase<16;phase++){AP_GlowSlots_Select(bits,n,phase,1,AP_GlowBitRewardGroup,slots3);
    assert(slots3[1]<0&&slots3[2]<0&&slots3[0]>=0);}
   assert(AP_PadUncollectedBoxCount(3)==8);
   /* the glow reads ap_net_location_checked, the count AP_PadBoxChecked */
   checked[nChecked++]=35201621;crystalChecked=35201621;
+  ++locations;
+  assert(AP_PadUncollectedDisplayBits(3,bits,AP_PAD_DISPLAY_BITS_MAX)==8);
   n=AP_PadUncollectedGlowBits(3,bits,AP_PAD_DISPLAY_BITS_MAX);assert(n==1+7);
   for(i=0;i<n;i++)assert(bits[i]!=AP_CONTENT_BIT_BOX+3*AP_CONTENT_BOX_STRIDE+1);
   crystalChecked=0;
@@ -116,18 +142,18 @@ int main(void){
   cpad.modes[0]=AP_CONTENT_MODE_TROPHY;cpad.stages[0]=1;
   cpad.modes[1]=AP_CONTENT_MODE_RELIC;cpad.stages[1]=2;
   cpad.trophy_location=35014990;cpad.relic_locations[0]=35014991;cpad.relic_locations[1]=35014992;cpad.relic_locations[2]=35014993;
-  lockedMode=-1;
+  lockedMode=-1; ++epoch;
   n=AP_PadUncollectedGlowBits(3,bits,AP_PAD_DISPLAY_BITS_MAX);
   assert(has(bits,n,AP_CONTENT_BIT_TROPHY+3)&&has(bits,n,AP_CONTENT_BIT_RELIC+3*3)&&has(bits,n,AP_CONTENT_BIT_RELIC+3*3+2));
   n=AP_PadUncollectedDisplayBits(3,bits,AP_PAD_DISPLAY_BITS_MAX);
   assert(has(bits,n,AP_CONTENT_BIT_TROPHY+3)&&has(bits,n,AP_CONTENT_BIT_RELIC+3*3));
-  lockedMode=AP_CONTENT_MODE_RELIC;
+  lockedMode=AP_CONTENT_MODE_RELIC; ++ap_state_gen;
   n=AP_PadUncollectedDisplayBits(3,bits,AP_PAD_DISPLAY_BITS_MAX);
   assert(n==1&&bits[0]==AP_CONTENT_BIT_TROPHY+3);
   /* the pad state and the tracker count every open location, locked or not */
   n=AP_PadUncollectedGlowBits(3,bits,AP_PAD_DISPLAY_BITS_MAX);
   assert(n==4&&has(bits,n,AP_CONTENT_BIT_RELIC+3*3));
-  lockedMode=AP_CONTENT_MODE_TROPHY;
+  lockedMode=AP_CONTENT_MODE_TROPHY; ++locations;
   n=AP_PadUncollectedDisplayBits(3,bits,AP_PAD_DISPLAY_BITS_MAX);
   assert(!has(bits,n,AP_CONTENT_BIT_TROPHY+3)&&has(bits,n,AP_CONTENT_BIT_RELIC+3*3));
   lockedMode=-1;planOn=0;
@@ -138,6 +164,8 @@ int main(void){
 signatures=['int AP_PadUncollectedBoxCount(int destLevelID)',
  'static int AP_GlowPush(int *outBits, int64_t *outCodes, int count, int bit, int64_t code)',
  'static int AP_ContentPadGlowBits(int destLevelID, int *outBits, int64_t *outCodes, int cap, int openOnly)',
+ 'unsigned AP_PadRedrawGen(void)',
+ 'static int AP_VisiblePadGlow(int physical, int *bits, int64_t *codes, int cap)',
  'int AP_PadUncollectedGlowBits(int destLevelID, int *outBits, int cap)',
  'int AP_PadUncollectedDisplayBits(int destLevelID, int *outBits, int cap)',
  'static int AP_GlowBitRewardGroup(int globalBit)']

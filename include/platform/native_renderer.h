@@ -23,9 +23,10 @@ void NativeRenderer_FinishGpuMeasurements(void);
 // 0 call always did; only the resolved interval is cached, so an unsupported
 // Adaptive request falls back to On once instead of failing every frame.
 void NativeRenderer_UpdateSwapIntervalState(int vsyncOption);
+void NativeRenderer_InvalidateSwapInterval(void);
 void NativeRenderer_SwapWindow(void);
 // Native UI canvas, composited after the PS1 framebuffer presentation.
-void NativeRenderer_PresentOverlayRGBA(const unsigned char *pixels, int width, int height);
+void NativeRenderer_PresentOverlayRGBA(const unsigned char *pixels, int width, int height, u32 revision);
 void NativeRenderer_StoreFrameBuffer(int x, int y, int w, int h);
 void NativeRenderer_PresentVRAMDisplay(void);
 void NativeRenderer_PresentVRAMRect(int x, int y, int w, int h);
@@ -47,6 +48,8 @@ void NativeRenderer_ClearVRAM(int x, int y, int w, int h, u8 r, u8 g, u8 b);
 void NativeRenderer_CopyVRAM(u16 *src, int x, int y, int w, int h, int dstX, int dstY);
 void NativeRenderer_ReadVRAM(u16 *dst, int x, int y, int dstW, int dstH);
 void NativeRenderer_UpdateVRAM(void);
+// Live palette proof for an on-screen draw. Never triggers a GPU readback.
+int NativeRenderer_PaletteHasNoSTP(TexFormat format, int clut);
 int NativeRenderer_GetVRAMStateSize(void);
 int NativeRenderer_CaptureVRAMState(void *dst, int dstSize);
 int NativeRenderer_RestoreVRAMState(const void *src, int srcSize);

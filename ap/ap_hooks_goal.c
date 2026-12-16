@@ -31,12 +31,34 @@ unsigned AP_StateGen(void)
 	return ap_state_gen;
 }
 
-// What the in-hub pad rebuild watches: the state generation plus two logic
-// inputs that change without a local event, a checked-location update from the
-// server and a boss-win reply (A3-37: a pad's logic look reads both).
+// The hub rebuild, visible glow list and pickup tint share the inputs to
+// AP_ContentModeOpen, AP_ContentPadOpen and AP_LocationLogicEnv. Compare
+// fields separately so simultaneous changes cannot cancel in a mixed hash.
+// Phase, spoiler preview, grouping and number visibility run after lookup.
 unsigned AP_PadRedrawGen(void)
 {
-	return ap_state_gen + 0x9E3779B1u * ap_net_locations_revision() + 0x85EBCA6Bu * ap_net_boss_won_bits();
+	static struct AP_VisualInputs {
+		uint64_t epoch;
+		unsigned state, locations, bosses, tally;
+		int racer, phase, starting, unlocks, boost;
+	} previous;
+	static unsigned generation;
+	const struct AP_VisualInputs now = {
+		ap_content_plan_epoch(), ap_state_gen, ap_net_locations_revision(),
+		ap_net_boss_won_bits(), AP_LocationTallyRevision(), data.characterIDs[0],
+		ctr_cfg.character_phase_present, ctr_cfg.starting_character,
+		ctr_cfg.character_unlocks, ctr_cfg.boost_mode
+	};
+	if (!generation || previous.epoch != now.epoch || previous.state != now.state ||
+	    previous.locations != now.locations || previous.bosses != now.bosses ||
+	    previous.tally != now.tally || previous.racer != now.racer ||
+	    previous.phase != now.phase || previous.starting != now.starting ||
+	    previous.unlocks != now.unlocks || previous.boost != now.boost)
+	{
+		previous = now;
+		if (!++generation) ++generation;
+	}
+	return generation;
 }
 
 // ---------------------------------------------------------------------------

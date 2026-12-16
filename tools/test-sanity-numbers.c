@@ -24,6 +24,8 @@ static ctr_content_sanity record;
 static ctr_content_pad pad;
 static uint64_t epoch = 1;
 static long checked;
+static unsigned revision = 1;
+unsigned AP_PadRedrawGen(void) { return revision; }
 static int logic = 1, route = 1, draws, projections, reads;
 static int test_depth = 450, sx = 250, sy = 100;
 static unsigned flags;
@@ -160,11 +162,15 @@ int main(void) {
     assert(!strcmp(labels[0], "2") && !strcmp(labels[1], "2") && !strcmp(labels[2], "2"));
     assert(!strcmp(labels[121], "80") && last_world.vy == 150);
     assert(AP_SanityRecolourTag(&objects[3]) == AP_SanityTag(AP_PAD_LOOK_OPEN, AP_SANITY_VISIBILITY));
-    logic = 0; AP_SanityTick(&gt); draw(122);
+    int stable_reads = reads;
+    for (i = 0; i < 120; ++i) AP_SanityTick(&gt);
+    assert(reads == stable_reads);
+    logic = 0; ++revision; AP_SanityTick(&gt); draw(122);
     assert(AP_SanityRecolourTag(&objects[3]) == AP_SanityTag(AP_PAD_LOOK_CLOSED, AP_SANITY_VISIBILITY));
     AP_SanityPickup(&objects[3], &player); draw(121);
     assert(!AP_SanityRecolourTag(&objects[3]));
-    checked = 1101; AP_SanityTick(&gt); draw(120);
+    AP_SanityTick(&gt); draw(121);
+    checked = 1101; ++revision; AP_SanityTick(&gt); draw(120);
     objects[5].scale.x = 0; draw(119); objects[5].scale.x = 0x1000;
     objects[5].flags &= ~DRAW_INSTANCE; draw(119); objects[5].flags |= DRAW_INSTANCE;
     objects[5].flags |= HIDE_MODEL; draw(119); objects[5].flags &= ~HIDE_MODEL;

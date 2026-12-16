@@ -147,14 +147,35 @@ static int AP_ContentArcadeGridMissing(const struct CustomContentVerification *r
 	return m->checkpoints && (!m->navPaths || m->spawns < CTR_CT_FIELD_MAX);
 }
 
-static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct CustomTrackManagerStatus *status);
+// Preflight shares a store index across all packages but retains no payloads.
+// Entry retains only the selected mode's freshly measured pair until staging.
+struct AP_ContentScan
+{
+	struct CustomPackageIndex *store;
+	struct CustomContentOwnedPair *keep;
+	int relic;
+};
+
+static int AP_ContentMeasure(const char *lev, const char *vrm, struct CustomContentVerification *report,
+                             char *error, size_t errorBytes, const struct AP_ContentScan *scan, int relic)
+{
+	if (!scan || !scan->keep || scan->relic != relic)
+		return CustomContentVerify_Files(lev, vrm, report, error, errorBytes);
+	if (!CustomContentVerify_ReadPair(lev, vrm, scan->keep, error, errorBytes)) return 0;
+	*report = scan->keep->report;
+	return 1;
+}
+
+static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct CustomTrackManagerStatus *status,
+                                      const struct AP_ContentScan *scan);
 
 // Locate one package's files (compiled profile folder, or the open track-key
 // folder), measure the exact bytes and refuse a claimed capability they lack.
 // Returns 1 Ready; otherwise status says why.
-static int AP_ContentScanPackage(int index, int autoFinalize, struct CustomTrackManagerStatus *status)
+static int AP_ContentScanPackage(int index, int autoFinalize, struct CustomTrackManagerStatus *status,
+                                 const struct AP_ContentScan *scan)
 {
-	const int ready = AP_ContentScanPackageFiles(index, autoFinalize, status);
+	const int ready = AP_ContentScanPackageFiles(index, autoFinalize, status, scan);
 	if (index >= 0 && index < AP_CONTENT_MAX_PACKAGES)
 		ap_content_package_scan[index] = (ready ? CTR_CT_MANAGER_READY : status->state) + 1;
 	return ready;
@@ -181,11 +202,12 @@ static int AP_ContentPairInstalled(const ctr_content_package *pkg, int relic)
 	                                             lev, levBytes, vrm, vrmBytes, &found) == CTR_CT_MANAGER_READY;
 }
 
-static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct CustomTrackManagerStatus *status)
+static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct CustomTrackManagerStatus *status,
+                                      const struct AP_ContentScan *scan)
 {
 	const ctr_content_package *pkg = ap_content_plan_package(index);
 	const struct CustomTrackManagerPackage *compiled = AP_ContentPackage(index);
-	struct CustomContentVerification report;
+	struct CustomContentVerification report = {0};
 	char error[160], why[320], line[640];
 	int shared = 0;
 	if (!pkg) return 0;
@@ -193,10 +215,10 @@ static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct Custom
 	memset(status, 0, sizeof *status);
 	ap_content_descriptor_publication[index] = 0;
 #ifdef CTR_CUSTOM_PACKAGES
-	shared = CustomPackage_FindPinnedFilesWithIdentity(NativeAssets_GetAssetDir(), pkg->revision, pkg->uuid,
+	shared = CustomPackage_FindIndexedFiles(scan ? scan->store : NULL, NativeAssets_GetAssetDir(), pkg->revision, pkg->uuid,
 	                                      pkg->lev_sha256, pkg->lev_bytes, pkg->vrm_sha256, pkg->vrm_bytes,
 	                                      status->levPath, sizeof status->levPath,
-	                                      status->vrmPath, sizeof status->vrmPath, ap_content_files[index].packageUuid);
+	                                      status->vrmPath, sizeof status->vrmPath, ap_content_files[index].packageUuid, &report);
 #endif
 	if (shared)
 	{
@@ -231,7 +253,10 @@ static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct Custom
 		return 0;
 	}
 	error[0] = '\0';
-	if (!CustomContentVerify_Files(status->levPath, status->vrmPath, &report, error, sizeof error) ||
+	// Indexed preflight already validated the owned copies of both files.
+	// Entry always takes its own fresh pair, as do loose-file lookups.
+	const int measured = shared && report.loadable && scan && !scan->keep;
+	if ((!measured && !AP_ContentMeasure(status->levPath, status->vrmPath, &report, error, sizeof error, scan, 0)) ||
 	    strcmp(report.levSha256, pkg->lev_sha256) || strcmp(report.vrmSha256, pkg->vrm_sha256))
 	{
 		status->state = CTR_CT_MANAGER_UNSUPPORTED;
@@ -284,7 +309,7 @@ static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct Custom
 	}
 	if (pkg->has_relic_files)
 	{
-		struct CustomContentVerification relicReport;
+		struct CustomContentVerification relicReport = {0};
 		struct CustomTrackManagerStatus relic;
 		const char *relicRevision = pkg->relic_revision[0] ? pkg->relic_revision : pkg->revision;
 		int relicShared = 0;
@@ -292,11 +317,11 @@ static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct Custom
 #ifdef CTR_CUSTOM_PACKAGES
 		char relicUuid[37];
 		relicUuid[0] = '\0';
-		relicShared = CustomPackage_FindPinnedFilesWithIdentity(NativeAssets_GetAssetDir(), relicRevision, pkg->uuid,
+		relicShared = CustomPackage_FindIndexedFiles(scan ? scan->store : NULL, NativeAssets_GetAssetDir(), relicRevision, pkg->uuid,
 		                                      pkg->relic_lev_sha256, pkg->relic_lev_bytes,
 		                                      pkg->relic_vrm_sha256, pkg->relic_vrm_bytes,
 		                                      relic.levPath, sizeof relic.levPath,
-		                                      relic.vrmPath, sizeof relic.vrmPath, relicUuid);
+		                                      relic.vrmPath, sizeof relic.vrmPath, relicUuid, &relicReport);
 #endif
 		if (relicShared) relic.state = CTR_CT_MANAGER_READY;
 		else
@@ -323,7 +348,8 @@ static int AP_ContentScanPackageFiles(int index, int autoFinalize, struct Custom
 			AP_AppendLog(line);
 			return 0;
 		}
-		if (!CustomContentVerify_Files(relic.levPath, relic.vrmPath, &relicReport, error, sizeof error) ||
+		const int relicMeasured = relicShared && relicReport.loadable && scan && !scan->keep;
+		if ((!relicMeasured && !AP_ContentMeasure(relic.levPath, relic.vrmPath, &relicReport, error, sizeof error, scan, 1)) ||
 		    strcmp(relicReport.levSha256, pkg->relic_lev_sha256) || strcmp(relicReport.vrmSha256, pkg->relic_vrm_sha256))
 		{
 			status->state = CTR_CT_MANAGER_UNSUPPORTED;
@@ -372,7 +398,7 @@ static int ap_content_cortex_ready;
 static int ap_content_cortex_load_error;
 static struct AP_ContentFiles ap_content_cortex_files;
 
-static int AP_ContentScanCortex(void)
+static int AP_ContentScanCortex(const struct AP_ContentScan *scan)
 {
 	struct CustomContentVerification report, relicReport;
 	char error[160], why[320], line[640];
@@ -393,7 +419,7 @@ static int AP_ContentScanCortex(void)
 		return 0;
 	}
 	error[0] = '\0';
-	if (!CustomContentVerify_Files(f->levPath, f->vrmPath, &report, error, sizeof error) ||
+	if (!AP_ContentMeasure(f->levPath, f->vrmPath, &report, error, sizeof error, scan, 0) ||
 	    strcmp(report.levSha256, CTR_CFG_CORTEX_LEV_SHA256) || strcmp(report.vrmSha256, CTR_CFG_CORTEX_VRM_SHA256))
 	{
 		snprintf(line, sizeof line, "[CustomTracks] content plan refused Cortex Vortex: the bundled files are missing "
@@ -415,7 +441,7 @@ static int AP_ContentScanCortex(void)
 		return 0;
 	}
 	error[0] = '\0';
-	if (!CustomContentVerify_Files(f->relicLevPath, f->relicVrmPath, &relicReport, error, sizeof error) ||
+	if (!AP_ContentMeasure(f->relicLevPath, f->relicVrmPath, &relicReport, error, sizeof error, scan, 1) ||
 	    strcmp(relicReport.levSha256, CTR_CFG_CORTEX_RELIC_LEV_SHA256) ||
 	    strcmp(relicReport.vrmSha256, CTR_CFG_CORTEX_RELIC_VRM_SHA256))
 	{
@@ -537,13 +563,11 @@ static int AP_ContentLoadRefused(int cortex, int packageIndex, enum CustomTrackM
 }
 
 // Locate, hash and measure a Cortex Vortex or custom track again, arm the
-// loader with it for `race` (host, laps) and copy its pins into the race. A
-// retail race needs nothing. Returns 0 on refusal (the content is marked
-// missing).
-static int AP_ContentArmTrack(int cortex, int packageIndex, struct CustomTrackRaceContext *race)
+// loader with it for this race and stage the same measured bytes.
+static int AP_ContentStageCustom(int cortex, int packageIndex, struct CustomTrackRaceContext *race,
+                                 struct CustomContentOwnedPair *pair)
 {
-	race->roomIdentity = ap_content_plan_room_identity();
-	if (race->retail) return 1;
+	struct AP_ContentScan scan = {NULL, pair, race->mode == AP_CONTENT_MODE_RELIC};
 	if (cortex)
 	{
 		const struct CustomContentMeasurements *m;
@@ -551,7 +575,7 @@ static int AP_ContentArmTrack(int cortex, int packageIndex, struct CustomTrackRa
 		int serveRelic;
 		const char *servedLev, *servedVrm;
 		// Hash and measure again: a file swapped since connect is refused here.
-		if (!(ap_content_cortex_ready = AP_ContentScanCortex()))
+		if (!(ap_content_cortex_ready = AP_ContentScanCortex(&scan)))
 		{
 			ap_cortex_track_content_required = 1;
 			ap_state_gen++;
@@ -582,7 +606,7 @@ static int AP_ContentArmTrack(int cortex, int packageIndex, struct CustomTrackRa
 		snprintf(d.vrmSha256, sizeof d.vrmSha256, "%s", servedVrm);
 		snprintf(race->levSha256, sizeof race->levSha256, "%s", servedLev);
 		snprintf(race->vrmSha256, sizeof race->vrmSha256, "%s", servedVrm);
-		if (!CustomTrack_ApplySeedDescriptor(&d))
+		if (!CustomTrack_StageMeasuredRace(&d, race, pair))
 			return AP_ContentLoadRefused(1, -1, AP_ContentDescriptorRefusal(&d));
 		return 1;
 	}
@@ -597,8 +621,9 @@ static int AP_ContentArmTrack(int cortex, int packageIndex, struct CustomTrackRa
 		const char *servedLev, *servedVrm;
 		if (!pkg) return 0;
 		ap_content_package_index = packageIndex;
+		scan.relic = scan.relic && pkg->has_relic_files;
 		// Locate and measure again: a file swapped since connect is refused here.
-		if (!AP_ContentScanPackage(packageIndex, 0, &ap_custom_content_status))
+		if (!AP_ContentScanPackage(packageIndex, 0, &ap_custom_content_status, &scan))
 		{
 			ap_content_package_ready[packageIndex] = 0;
 			ap_custom_content_required = 1;
@@ -664,10 +689,21 @@ static int AP_ContentArmTrack(int cortex, int packageIndex, struct CustomTrackRa
 		snprintf(race->packageUuid, sizeof race->packageUuid, "%s", ap_content_files[packageIndex].packageUuid);
 		snprintf(race->levSha256, sizeof race->levSha256, "%s", servedLev);
 		snprintf(race->vrmSha256, sizeof race->vrmSha256, "%s", servedVrm);
-		if (!CustomTrack_ApplySeedDescriptor(&d))
+		if (!CustomTrack_StageMeasuredRace(&d, race, pair))
 			return AP_ContentLoadRefused(0, packageIndex, AP_ContentDescriptorRefusal(&d));
 		return 1;
 	}
+}
+
+static int AP_ContentArmTrack(int cortex, int packageIndex, struct CustomTrackRaceContext *race)
+{
+	struct CustomContentOwnedPair pair = {0};
+	race->roomIdentity = ap_content_plan_room_identity();
+	if (race->retail)
+		return race->leg ? CustomTrack_StageCupLeg(race) : CustomTrack_StageStandaloneRace(race);
+	const int staged = AP_ContentStageCustom(cortex, packageIndex, race, &pair);
+	CustomContentVerify_FreePair(&pair); // also safe after ownership passed to the latch
+	return staged;
 }
 
 // The race context of one leg of a cup pad (#133 PR 5), not yet armed.
@@ -697,8 +733,7 @@ int AP_ContentPreparePad(int physicalPad, int mode)
 	if (pad->cup)
 	{
 		AP_ContentLegContext(pad, 0, &race);
-		if (!AP_ContentArmTrack(pad->legs[0].cortex, pad->legs[0].package_index, &race) ||
-		    !CustomTrack_StageStandaloneRace(&race)) return -1;
+		if (!AP_ContentArmTrack(pad->legs[0].cortex, pad->legs[0].package_index, &race)) return -1;
 		CustomTrack_CortexTrackSelectNextLoad(0);
 		return race.hostLevelID;
 	}
@@ -709,6 +744,11 @@ int AP_ContentPreparePad(int physicalPad, int mode)
 	if (mode == AP_CONTENT_MODE_CTR && pad->placed_letters && !AP_TrialLetters_Prepare())
 	{
 		AP_FeedNoticeLine("LETTER ASSETS NOT FOUND");
+		return -1;
+	}
+	if (mode == AP_CONTENT_MODE_RELIC && !AP_RelicRuntimePrepare())
+	{
+		AP_FeedNoticeLine("RELIC BOXES REQUIRE VERIFIED DISC ASSETS");
 		return -1;
 	}
 	memset(&race, 0, sizeof race);
@@ -723,7 +763,6 @@ int AP_ContentPreparePad(int physicalPad, int mode)
 	snprintf(race.entryID, sizeof race.entryID, "%s", pad->entry_id);
 	snprintf(race.trackID, sizeof race.trackID, "%s", pad->track_id);
 	if (!AP_ContentArmTrack(pad->cortex, pad->package_index, &race)) return -1;
-	if (!CustomTrack_StageStandaloneRace(&race)) return -1;
 	CustomTrack_CortexTrackSelectNextLoad(0);
 	return race.hostLevelID;
 }
@@ -891,7 +930,61 @@ static void AP_GarageVenuePreflight(void)
 	}
 }
 
-static void AP_CustomContentPreflightSeed(int autoFinalize)
+#ifdef CTR_CUSTOM_PACKAGES
+// Only this thread can admit a room. The worker borrows its own index, never
+// the plan or room state. Coalesce reconnects while a cancelled read finishes.
+static struct CustomPackageIndex *ap_content_job;
+static uint64_t ap_content_pending_epoch;
+static int ap_content_restart;
+
+static void AP_ContentCancelPreflight(void)
+{
+	CustomPackage_CancelQueued(ap_content_job);
+	if (ap_content_pending_epoch)
+	{
+		// Invalidate the in-progress message as well as the result. A manual
+		// disconnect can retain the plan for offline play until leaving a save.
+		snprintf(ap_custom_content_status.detail, sizeof ap_custom_content_status.detail,
+		         "Track check cancelled. Rescan installed custom tracks.");
+		if (!ap_content_plan_active())
+		{
+			ap_custom_content_required = ap_custom_content_seed_selected = ap_custom_content_scanned = 0;
+			ap_cortex_track_content_required = ap_oxide_final_content_required = 0;
+		}
+	}
+	ap_content_pending_epoch = 0;
+	ap_content_restart = 0;
+}
+
+void AP_ContentShutdownPreflight(void)
+{
+	AP_ContentCancelPreflight();
+	CustomPackage_FreeIndex(ap_content_job);
+	ap_content_job = NULL;
+}
+
+static void AP_ContentAwaitPreflight(uint64_t epoch)
+{
+	ap_content_pending_epoch = epoch;
+	memset(ap_content_package_ready, 0, sizeof ap_content_package_ready);
+	memset(ap_content_package_scan, 0, sizeof ap_content_package_scan);
+	memset(ap_content_descriptor_publication, 0, sizeof ap_content_descriptor_publication);
+	memset(ap_content_files, 0, sizeof ap_content_files);
+	ap_content_cortex_ready = 0;
+	ap_cortex_track_content_required = ap_content_plan_cortex();
+	ap_custom_content_gate_cached = 0;
+	ap_custom_content_required = 1;
+	ap_custom_content_scanned = 1;
+	memset(&ap_custom_content_status, 0, sizeof ap_custom_content_status);
+	ap_custom_content_status.state = CTR_CT_MANAGER_NOT_INSTALLED;
+	snprintf(ap_custom_content_status.detail, sizeof ap_custom_content_status.detail, "Checking installed custom tracks...");
+	CustomTrack_ClearGarageVenueDescriptors();
+	CustomTrack_ClearSeedDescriptor();
+	ap_state_gen++;
+}
+#endif
+
+static void AP_CustomContentScanSeed(int autoFinalize, int background, struct CustomPackageIndex *prepared)
 {
 	if (ap_content_plan_active())
 	{
@@ -900,11 +993,51 @@ static void AP_CustomContentPreflightSeed(int autoFinalize)
 		ap_custom_content_seed_selected = ap_content_plan_package(0) != NULL;
 		ap_custom_content_required = 0;
 		ap_content_package_index = 0;
+		struct AP_ContentScan scan = {0};
+#ifdef CTR_CUSTOM_PACKAGES
+		const uint64_t epoch = ap_content_plan_epoch();
+		const int defer = background && ap_custom_content_seed_selected && epoch &&
+		                  !CustomTrack_StandaloneBusy() && !LOAD_IsOpen_RacingOrBattle();
+		if (defer && ap_content_job)
+		{
+			ap_content_restart = 1;
+			AP_ContentAwaitPreflight(epoch);
+			return;
+		}
+		if (prepared)
+			scan.store = prepared;
+		else if (ap_custom_content_seed_selected)
+			scan.store = CustomPackage_IndexStore(NativeAssets_GetAssetDir());
+		if (scan.store && !prepared)
+		{
+			for (i = 0; i < AP_CONTENT_MAX_PACKAGES; ++i)
+			{
+				const ctr_content_package *p = ap_content_plan_package(i);
+				if (!p) continue;
+				CustomPackage_QueuePair(scan.store, p->revision, p->uuid,
+				                        p->lev_sha256, p->lev_bytes, p->vrm_sha256, p->vrm_bytes);
+				if (p->has_relic_files)
+					CustomPackage_QueuePair(scan.store, p->relic_revision[0] ? p->relic_revision : p->revision, p->uuid,
+					                        p->relic_lev_sha256, p->relic_lev_bytes, p->relic_vrm_sha256, p->relic_vrm_bytes);
+			}
+			if (defer && CustomPackage_StartQueued(scan.store))
+			{
+				ap_content_job = scan.store;
+				AP_ContentAwaitPreflight(epoch);
+				return;
+			}
+			// Explicit rescans, live races and worker startup failure.
+			CustomPackage_VerifyQueued(scan.store);
+		}
+#else
+		(void)background;
+		(void)prepared;
+#endif
 		for (i = 0; i < AP_CONTENT_MAX_PACKAGES; ++i)
 		{
 			ap_content_package_ready[i] = 0;
 			if (!ap_content_plan_package(i)) continue;
-			ap_content_package_ready[i] = AP_ContentScanPackage(i, autoFinalize, &status);
+			ap_content_package_ready[i] = AP_ContentScanPackage(i, autoFinalize, &status, &scan);
 			if (i == 0) ap_custom_content_status = status;
 			if (!ap_content_package_ready[i])
 			{
@@ -912,8 +1045,11 @@ static void AP_CustomContentPreflightSeed(int autoFinalize)
 				if (firstMissing < 0) { firstMissing = i; ap_content_package_index = i; ap_custom_content_status = status; }
 			}
 		}
+#ifdef CTR_CUSTOM_PACKAGES
+		CustomPackage_FreeIndex(scan.store);
+#endif
 		// Cortex Vortex (#133 PR 3c): the bundled pair, when the plan races it.
-		ap_content_cortex_ready = ap_content_plan_cortex() ? AP_ContentScanCortex() : 0;
+		ap_content_cortex_ready = ap_content_plan_cortex() ? AP_ContentScanCortex(NULL) : 0;
 		ap_cortex_track_content_required = ap_content_plan_cortex() && !ap_content_cortex_ready;
 		AP_GarageVenuePreflight();
 		ap_custom_content_scanned = 1;
@@ -960,6 +1096,59 @@ static void AP_CustomContentPreflightSeed(int autoFinalize)
 		CustomTrack_ClearSeedDescriptor();
 }
 
+static void AP_CustomContentPreflightSeed(int autoFinalize)
+{
+#ifdef CTR_CUSTOM_PACKAGES
+	AP_ContentCancelPreflight();
+#endif
+	AP_CustomContentScanSeed(autoFinalize, 0, NULL);
+}
+
+static void AP_ContentConnectPreflight(void)
+{
+#ifdef CTR_CUSTOM_PACKAGES
+	AP_ContentCancelPreflight();
+	AP_CustomContentScanSeed(1, 1, NULL);
+	if (ap_content_pending_epoch) return;
+#else
+	AP_CustomContentPreflightSeed(1);
+#endif
+	AP_CustomContentLogStatus("seed preflight");
+}
+
+#ifdef CTR_CUSTOM_PACKAGES
+static void AP_ContentPollPreflight(void)
+{
+	if (!ap_content_job) return;
+	// Any intervening room change, explicit rescan or manual disconnect
+	// invalidates a prepared result even if the package pins happen to match.
+	if (ap_content_pending_epoch && ap_content_pending_epoch != ap_content_plan_epoch())
+		AP_ContentCancelPreflight();
+	// A retail race or standalone start can overtake a pending connect.
+	// Leave all descriptors alone until the race releases the loader.
+	if (ap_content_pending_epoch && (CustomTrack_StandaloneBusy() || LOAD_IsOpen_RacingOrBattle())) return;
+	const int result = CustomPackage_PollQueued(ap_content_job, NativeAssets_GetAssetDir());
+	if (!result) return;
+	struct CustomPackageIndex *finished = ap_content_job;
+	ap_content_job = NULL;
+	const uint64_t epoch = ap_content_pending_epoch;
+	const int restart = ap_content_restart;
+	ap_content_pending_epoch = 0;
+	ap_content_restart = 0;
+	if (!epoch || restart || result < 0)
+	{
+		CustomPackage_FreeIndex(finished);
+		if (!epoch) return;
+		if (restart) { AP_ContentConnectPreflight(); return; }
+		// Metadata changed, verification failed, or the asset root moved.
+		// Do one current synchronous scan, never loop or publish stale data.
+		finished = NULL;
+	}
+	AP_CustomContentScanSeed(1, 0, finished);
+	AP_CustomContentLogStatus("seed preflight");
+}
+#endif
+
 const struct CustomTrackManagerStatus *AP_CustomContentStatus(void)
 {
 	if (!ap_custom_content_scanned)
@@ -974,7 +1163,12 @@ const struct CustomTrackManagerStatus *AP_CustomContentStatus(void)
 
 int AP_CustomContentSeedSelected(void)
 {
-	return ap_custom_content_seed_selected;
+	// A refused replacement can invalidate the previous plan before another
+	// preflight. Never turn its stale selection into the library's default
+	// Baby T Park profile on This Seed.
+	if (!ap_custom_content_seed_selected) return 0;
+	if (ap_content_plan_active()) return ap_content_plan_package(0) != NULL;
+	return ctr_cfg_active() && ctr_cfg.custom_tracks_ok;
 }
 
 int AP_CustomContentRequired(void)
@@ -1063,6 +1257,9 @@ int AP_CustomContentDownloadStatus(char *detail, int detailBytes)
 
 int AP_CustomContentGateEventEntry(int forceVerify)
 {
+#ifdef CTR_CUSTOM_PACKAGES
+	if (ap_content_pending_epoch) return 0;
+#endif
 	unsigned int now = (unsigned int)sdata->gGT->timer;
 	if (!ap_custom_content_seed_selected)
 		return !ap_custom_content_required;
@@ -1095,6 +1292,13 @@ static int AP_CustomContentWarningVisible(void)
 
 void AP_DrawCustomContentWarning(void)
 {
+#ifdef CTR_CUSTOM_PACKAGES
+	if (ap_content_pending_epoch)
+	{
+		DecalFont_DrawLine("CHECKING CUSTOM TRACKS...", AP_FEED_X, AP_FEED_CONTENT_WARNING_Y, FONT_SMALL, WHITE);
+		return;
+	}
+#endif
 	const int planActive = ap_content_plan_active();
 	const int cortexMissing = AP_CustomContentCortexMissing(planActive);
 #if defined(CTR_CUSTOM_PACKAGES) && !defined(CTR_AP_AUTHORING)

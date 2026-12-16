@@ -45,6 +45,7 @@ prelude = r'''
 #include "ap_seed_content_logic.h"
 #include <platform/native_saphi_catalogue.h>
 #include <platform/native_custom_package.h>
+#include <platform/native_custom_content_verify.h>
 #include <platform/native_custom_music.h>
 #include <platform/native_custom_offline.h>
 #include <zlib.h>
@@ -71,6 +72,8 @@ prelude = r'''
 #include "ap_track_consent.h"
 #include "ap_track_registry.h"
 extern "C" void CustomPackage_TestInstallFailure(int checkpoints);
+extern "C" void CustomPackage_TestThreadFailure(int fail);
+extern "C" void CustomPackage_TestAwait(CustomPackageIndex *index);
 // The track author permission check (A4-74): the real resolver is
 // ap/ap_track_consent.cpp (tools/test-track-consent.cpp). Here it allows,
 // unless a case sets g_permission, and records which Saphi track was asked.
@@ -348,6 +351,21 @@ static int repair_library(CustomSaphiCatalogue *catalogue, const std::string &as
 
 int main()
 {
+	for (size_t n : {65535u, 65536u, 65537u, 2484904u})
+	{
+		std::vector<unsigned char> data(n);
+		for (size_t i = 0; i < n; ++i) data[i] = (unsigned char)(i * 13);
+		NativeSha256Ctx reference;
+		unsigned char expected[32], actual[32];
+		char hex[65];
+		NativeSha256_Init(&reference);
+		NativeSha256_Update(&reference, data.data(), data.size());
+		NativeSha256_Final(&reference, expected);
+		NativeSha256_Buffer(data.data(), data.size(), actual);
+		NativeSha256_ToHex(actual, hex);
+		expect(!std::memcmp(expected, actual, sizeof expected) && NativeSha256_HexEquals(sha(data).c_str(), hex),
+		       "package buffer SHA-256 agrees with portable and OpenSSL digests at the threshold and track size");
+	}
 	std::string detail;
 	for (int by_ids = 1; by_ids >= 0; by_ids--)
 	{
@@ -553,14 +571,88 @@ int main()
 		expect(repair_library(catalogue, assets) == 1 && !asked(path),
 		       "already repaired music requests a rescan without another download");
 		const auto levFile = directory + "/original/track.lev";
+		auto *index = CustomPackage_IndexStore(assets.c_str());
+		CustomContentVerification measured{};
+		auto indexed = [&](const char *uuid, const char *version) {
+			return CustomPackage_FindIndexedFiles(index, assets.c_str(), version, uuid,
+			    sha(lev).c_str(), lev.size(), sha(vrm).c_str(), vrm.size(),
+			    levPath, sizeof levPath, vrmPath, sizeof vrmPath, pickedUuid, &measured);
+		};
+		expect(index && indexed(UUID.c_str(), "1.0.0") && UUID == pickedUuid && measured.loadable &&
+		       measured.levSha256 == sha(lev) && measured.vrmSha256 == sha(vrm) &&
+		       levPath == levFile && vrmPath == directory + "/original/track.vrm",
+		       "preflight index resolves the same verified pair");
+		expect(indexed("b1629aa9-efab-4665-8c63-d58a4dbe6073", "1.0.0") && UUID == pickedUuid &&
+		       !indexed(UUID.c_str(), "1.0.1"), "indexed fallback preserves the revision requirement");
 		if (std::rename(levFile.c_str(), (levFile + ".moved").c_str()) == 0)
 		{
+			expect(!indexed(UUID.c_str(), "1.0.0") && !measured.loadable, "a stale index cannot admit a missing file");
 			auto missingLev = find_music_for(assets);
 			expect(!missingLev.ok && !missingLev.refusal.empty(),
 			       "the production lookup rejects a music package whose LEV went missing");
 			expect(std::rename((levFile + ".moved").c_str(), levFile.c_str()) == 0, "restore the test LEV");
 		}
 		else expect(false, "move the test LEV");
+		CustomPackage_FreeIndex(index);
+		// Exercise the real asynchronous store verifier with a completed read
+		// awaiting polling. No sleeps or timing assumptions in these checks.
+		for (int scenario = 0; scenario < 7; ++scenario)
+		{
+			index = CustomPackage_IndexStore(assets.c_str());
+			expect(index && !CustomPackage_StartQueued(index), "empty batch cannot run");
+			expect(CustomPackage_QueuePair(index, "1.0.0", UUID.c_str(), sha(lev).c_str(), lev.size(),
+			       sha(vrm).c_str(), vrm.size()), "one exact package queued");
+			CustomPackage_TestThreadFailure(scenario == 1);
+			const int started = CustomPackage_StartQueued(index);
+			CustomPackage_TestThreadFailure(0);
+			expect(started == (scenario != 1), "worker launch failure uses the serial path");
+			if (scenario == 6) { CustomPackage_FreeIndex(index); continue; } // shutdown
+			if (started)
+			{
+				expect(!CustomPackage_StartQueued(index), "no second launch while awaiting collection");
+				CustomPackage_TestAwait(index);
+				if (scenario == 2) CustomPackage_CancelQueued(index);
+				if (scenario == 3)
+				{
+					expect(!std::rename(levFile.c_str(), (levFile + ".old").c_str()), "keep original");
+					std::ofstream(levFile, std::ios::binary) << std::string(lev.size(), 'x');
+				}
+				const auto revision = store + "/" + std::string(64, 'e');
+				if (scenario == 4) expect(mkdir(revision.c_str(), 0700) == 0, "change revision set");
+				const int result = CustomPackage_PollQueued(index, scenario == 5 ? "/different" : assets.c_str());
+				expect(result == (scenario ? -1 : 1), "discard cancelled, replaced, new-store and changed-root results");
+				if (scenario == 3) expect(!std::rename((levFile + ".old").c_str(), levFile.c_str()), "restore LEV");
+				if (scenario == 4) expect(!rmdir(revision.c_str()), "restore store");
+			}
+			if (scenario <= 1)
+				expect(indexed(UUID.c_str(), "1.0.0") && measured.loadable && measured.levSha256 == sha(lev),
+				       "worker and startup fallback resolve exact bytes");
+			CustomPackage_FreeIndex(index);
+		}
+		// A small LEV/VRM alone cannot qualify a large package for a worker.
+		// Only the manifest is needed for deciding what to queue.
+		{
+			auto big = nlohmann::json::parse(manifest);
+			big["package_uuid"] = "cccccccc-2222-5333-8444-555555555555";
+			big["files"].push_back({{"role","navigation"}, {"path","metadata/nav.bin"},
+			                        {"bytes",3*1024*1024}, {"sha256",std::string(64,'a')}});
+			std::sort(big["files"].begin(), big["files"].end(), [](const auto &a, const auto &b) {
+				return a["role"] < b["role"];
+			});
+			const auto text = big.dump();
+			const auto bigPin = sha(std::vector<unsigned char>(text.begin(), text.end()));
+			const auto folder = store + "/" + bigPin;
+			CustomPackageManifest parsed{};
+			expect(CustomPackage_ParseManifest(text.data(), text.size(), bigPin.c_str(), &parsed, nullptr, 0) &&
+			       mkdir(folder.c_str(), 0700) == 0, "oversize scheduling fixture is valid");
+			std::ofstream(folder + "/manifest.json") << text;
+			auto *large = CustomPackage_IndexStore(assets.c_str());
+			expect(large && !CustomPackage_QueuePair(large, parsed.version, parsed.uuid, sha(lev).c_str(), lev.size(),
+			       sha(vrm).c_str(), vrm.size()), "worker limit counts supplemental files too");
+			CustomPackage_FreeIndex(large);
+			unlink((folder + "/manifest.json").c_str());
+			rmdir(folder.c_str());
+		}
 		if (audio.ok)
 		{
 			std::ofstream broken(audio.path, std::ios::binary | std::ios::trunc);
@@ -695,6 +787,31 @@ int main()
 		Found b = find_music_for(assets, "1.0.0", "bbbbbbbb-2222-5333-8444-555555555555");
 		expect(a.ok && a.sha == sha(music) && b.ok && b.sha == sha(other), "each UUID finds its own music");
 		expect(find_music_for(assets).ok, "no UUID finds one of them");
+		const char *uuids[] = {"aaaaaaaa-2222-5333-8444-555555555555", "bbbbbbbb-2222-5333-8444-555555555555"};
+		for (int failure : {0, 1})
+		{
+			auto *index = CustomPackage_IndexStore(assets.c_str());
+			auto queue = [&](const char *id) {
+				return CustomPackage_QueuePair(index, "1.0.0", id, sha(lev).c_str(), lev.size(), sha(vrm).c_str(), vrm.size());
+			};
+			expect(index && queue(uuids[0]) && queue(uuids[1]) && !queue(uuids[0]),
+			       "two revisions queued once each despite identical geometry");
+			CustomPackage_TestThreadFailure(failure);
+			expect(CustomPackage_VerifyQueued(index) == (failure ? 0 : 2),
+			       "preflight joins both acquisitions or falls back to serial");
+			CustomPackage_TestThreadFailure(0);
+			for (auto uuid : uuids)
+			{
+				CustomContentVerification report{};
+				char lp[1024], vp[1024], id[37];
+				expect(CustomPackage_FindIndexedFiles(index, assets.c_str(), "1.0.0", uuid,
+				       sha(lev).c_str(), lev.size(), sha(vrm).c_str(), vrm.size(), lp, sizeof lp, vp, sizeof vp, id, &report) &&
+				       std::strcmp(id, uuid) == 0 && report.loadable &&
+				       report.levSha256 == sha(lev) && report.vrmSha256 == sha(vrm),
+				       "prepared and serial results both preserve UUID, measurement and pins");
+			}
+			CustomPackage_FreeIndex(index);
+		}
 		seed_uuid = UUID; sca_body_override.clear();
 	}
 
@@ -806,7 +923,8 @@ def build_harness(work, body, extra):
     src.write_text(prelude + part_a + stub + part_b + part_c + extra + body, encoding="utf-8")
     includes = ["-I" + str(root / "ap"), "-I" + str(root / "include"), "-I" + str(root),
                 "-I" + str(root / "ap/vendor/json/include"), "-I" + str(root / "vendor/utf8proc")]
-    defines = ["-DCTR_CUSTOM_TRACKS", "-DCTR_CUSTOM_PACKAGES", "-DCTR_PACKAGE_TESTING", "-DUTF8PROC_STATIC"]
+    defines = ["-DCTR_CUSTOM_TRACKS", "-DCTR_CUSTOM_PACKAGES", "-DCTR_PACKAGE_TESTING", "-DUTF8PROC_STATIC",
+               "-DCTR_PACKAGE_OPENSSL_SHA256"]
     objects = []
     for unit in [src] + [root / u for u in units]:
         obj = work / (unit.stem + ".o")

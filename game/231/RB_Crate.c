@@ -1,4 +1,7 @@
 #include <common.h>
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+#include "../../ap/ap_relic_runtime.h"
+#endif
 
 // add to buildList, overwrite original
 // RB_CrateAny_ThTick_Explode at 800b3d04,
@@ -506,6 +509,14 @@ int RB_CrateTime_ThCollide(struct Thread *crateThread, struct Thread *driverTh, 
 
 			driver->numTimeCrates++;
 
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+			if (AP_RelicRuntimeHit(gGT, driver, crateInst))
+			{
+				if (gGT->timeCrateTypeSmashed >= 3)
+					Voiceline_RequestPlay(0x13, data.characterIDs[driver->driverID], 0x10);
+			}
+			else
+#endif
 			if (modelID == STATIC_TIME_CRATE_01)
 			{
 				gGT->frozenTimeRemaining += 0x3C0;
@@ -526,6 +537,10 @@ int RB_CrateTime_ThCollide(struct Thread *crateThread, struct Thread *driverTh, 
 				Voiceline_RequestPlay(0x13, data.characterIDs[driver->driverID], 0x10);
 			}
 
+#ifdef CTR_AP_RELIC_CALIBRATION
+			if (driver == gGT->drivers[0])
+				AP_CalibrationHit(gGT->timeCrateTypeSmashed);
+#endif
 			driver->PickupTimeboxHUD.cooldown = 10;
 
 			pb = &gGT->pushBuffer[driver->driverID];

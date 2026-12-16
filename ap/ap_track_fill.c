@@ -264,6 +264,8 @@ static void AP_TrackFillRemapTexture(struct TextureLayout *layout, int weapon)
 		}
 }
 
+#include "ap_relic_art_impl.h"
+
 int AP_TrackFillPrepare(void)
 {
 	if (apFillAssetState)
@@ -308,6 +310,8 @@ int AP_TrackFillPrepare(void)
 	    AP_TrialDigest(vrm, size, "17e85a7b561fb2d5574c82152c49e0e79e7a57da09a19eb0cd94439e2382df46") &&
 	    AP_TrackFillDecodeTextures(vrm, size, pixels, 1))
 		texture = NativeRenderer_CreateRGBATextureChecked(AP_FILL_TEXTURE_W, AP_FILL_TEXTURE_H, pixels);
+	if (texture)
+		AP_RelicKeepSamples(pixels);
 	free(vrm);
 	free(pixels);
 	if (!texture)
@@ -389,7 +393,7 @@ void AP_TrackFillSpawn(struct GameTracker *g)
 	for (; count < pkg->fill_crate_count; ++count)
 	{
 		const ctr_content_fill_crate *crate = &pkg->fill_crates[count];
-		struct Instance *inst = INSTANCE_Birth3D(apFillCrateModels[crate->type - 1], "ap-fill-crate", NULL);
+		struct Instance *inst = INSTANCE_Birth3D(apFillCrateModels[crate->type - 1], apRelicFillName, NULL);
 		if (!inst)
 			goto refused;
 		spawned[count] = inst;
@@ -447,8 +451,7 @@ void AP_TrackFillCollide(struct GameTracker *g)
 	// quick load so no process-side pointer or collected bit outlives the save.
 	for (struct Instance *inst = (struct Instance *)g->JitPools.instance.taken.first; inst; inst = inst->next)
 	{
-		if (inst->scale.x != 0x1000 || (inst->model != apFillCrateModels[0] &&
-		    inst->model != apFillCrateModels[1] && inst->model != apFillCrateModels[2]))
+		if (inst->scale.x != 0x1000 || !AP_RelicArtIsFill(inst))
 			continue;
 		const int x = inst->matrix.t[0], y = inst->matrix.t[1], z = inst->matrix.t[2];
 		struct BoundingBox box = {

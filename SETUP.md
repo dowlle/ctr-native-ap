@@ -198,8 +198,15 @@ changing how the opponents drive.
    no eligible lap was saved.
 
 Files are named `navpath-<track-number>-<recording-number>.navlap`. New recordings
-use an unused number and preserve earlier files. Nothing is uploaded. Turning
-recording off during a race discards its unsaved laps.
+use an unused number and preserve earlier files. **Save AI Lap Recordings**
+controls local recording files only. **Auto-share AI laps** can still send
+new qualifying laps to AP-Pie when local recording is off. You can also
+pick recordings yourself with **Upload AI Laps** and confirm each upload.
+
+**Share Relic attempts** is a separate choice. Turning either sharing option
+off clears its waiting submissions. A transfer already underway may finish.
+Manual uploads, automatic laps and Relic attempts use separate identifiers.
+Keep the upload key and consent files private.
 
 ### Use recordings
 
@@ -308,12 +315,20 @@ rely on it. A room made with v0.2.x needs the v0.2.4 client; the 0.3.0
 client refuses it and says so. v0.2.4 stays downloadable on the
 [releases page](https://github.com/dowlle/ctr-native-ap/releases).
 
-### Updating from 0.2.x
+### Trying a beta or moving from 0.2.x
 
-There is no in-game update from 0.2.x. Download the 0.3.0 archive from the
-releases page yourself and set it up with the steps above. Keep your old folder
-until the new one connects. Update the `ctr.apworld` on the generating side to
-the same release.
+Download betas manually. No earlier client will offer Beta 3 in the game.
+Extract the full archive into a new folder and follow the setup steps above.
+Keep your existing client, saves and settings together for rooms in progress.
+Use v0.2.4 for v0.2.x rooms. For a new room, the host should generate with
+the `ctr.apworld` that came with the new client.
+
+The v0.2.4 client can display a newer room version, but cannot install updates.
+Alpha 1 through Alpha 7 also need a manual download for the first stable
+v0.3.0 release. They already compare their version as v0.3.0.
+From Beta 1 onward, with update checks enabled, a signed stable v0.3.0
+can appear on the main menu. You choose whether to download it and when
+to restart to install it.
 
 ### If an in-game update is interrupted
 
@@ -339,7 +354,28 @@ moment the install was cut off, the game does not start because no
 same step by hand works for any file whose `.old` copy is still there (for
 example `ctr.apworld.old` back to `ctr.apworld`, or the `solo-runtime.old`
 folder back to `solo-runtime` after removing the new one). Your `config.ini`,
-saves, solo seeds and the disc image are never touched by an update.
+`controls.ini`, saves, solo seeds and the disc image stay in place during an in-game update.
+
+If options or bindings revert after a restart, check the folder containing the
+executable you actually launched. Make sure your account can write there.
+On Windows, open Properties for the affected `config.ini` or `controls.ini` and
+clear Read-only if you want to save changes. Keep your existing files when
+upgrading manually. Change one option, exit normally and reopen the same copy
+to confirm it stuck.
+
+## Finding checks and reading the Relic clock
+
+On the enlarged Adventure map, use L1/R1 to reach **Received Hints**.
+The server supplies the list, so reopening it costs no hint points. Pending
+hints appear first. For local checks, follow the hub and physical pad shown
+under the check. A cup route also gives the leg number. A route can still
+be locked. Rooms with per-track Wumpa checks have a **Reach 10 Wumpa** tab.
+Use Up/Down to turn pages and Left/Right to see alternate routes.
+
+In a Relic race, **Freeze** shows how many seconds of stopped clock time
+remain. A penalty adds to your race time even while the clock is frozen.
+Cycling crates brighten before a visible change for up to 0.6 seconds,
+limited to half the current interval.
 
 ## Playing solo, without a server
 
@@ -367,6 +403,11 @@ for a save in **Options → Connection**.
   when its files are in `assets/tracks/<track>/original` and the client knows
   its descriptor: from a room that used the track, or a descriptor file in the
   `solo/tracks` folder.
+- In the details of a single-player room you generated, choose **New seed
+  with same settings** to reuse its saved YAML. Random options roll again.
+  The new room opens on its own details page. The old room and its save
+  stay intact. Keep the original custom tracks installed. For imported
+  rooms, use the original YAML instead.
 - **Import YAML file** takes a YAML you made with the YAML Builder.
 - **Import room file** accepts a generated `.archipelago` or `AP_*.zip`
   with one to four players, all playing Crash Team Racing.

@@ -48,7 +48,8 @@ class SoloRuntimeReleaseTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def runtime(self, platform: str, apworld_sha: str | None = None, name: str | None = None) -> Path:
+    def runtime(self, platform: str, apworld_sha: str | None = None, name: str | None = None,
+                *, preview: bool | None = None) -> Path:
         folder = self.root / (name or f"rt-{platform}")
         # Names whose string order differs from path order ("a.b" vs "a/b").
         for rel in (INTERPRETER[platform], "ctr_solo.py", "archipelago/MultiServer.py", "presets/standard.yaml",
@@ -57,6 +58,10 @@ class SoloRuntimeReleaseTests(unittest.TestCase):
             path = folder / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(rel.encode())
+        if preview is not None:
+            (folder / "ctr_solo.py").write_bytes(b"preview-pads")
+            if preview:
+                (folder / "pad_preview.py").write_bytes(b"preview helper")
         files = [(p.relative_to(folder).as_posix(), sha(p.read_bytes())) for p in folder.rglob("*") if p.is_file()]
         (folder / "RUNTIME.txt").write_text(
             "# test\nschema: 1\n"
@@ -140,6 +145,30 @@ class SoloRuntimeReleaseTests(unittest.TestCase):
     def test_verifier_accepts_matching_runtimes(self) -> None:
         release = self.write_release("v0.3.0", self.runtime("windows"), self.runtime("linux"))
         VERIFIER.verify_solo_runtime(release, "v0.3.0")
+
+    def test_preview_requires_helper_even_with_matching_tree_hash(self) -> None:
+        windows = self.runtime("windows", preview=True)
+        linux = self.runtime("linux", preview=False)
+        with self.assertRaisesRegex(ASSEMBLER.AssemblyError, "pad_preview.py"):
+            ASSEMBLER.solo_runtime_entries(linux, "linux", self.apworld)
+        release = self.write_release("v0.3.0", windows, linux)
+        with self.assertRaisesRegex(VERIFIER.PolicyError, "linux.*pad_preview.py"):
+            VERIFIER.verify_solo_runtime(release, "v0.3.0")
+
+    def test_preview_helper_matches_paired_source_on_both_platforms(self) -> None:
+        checkout = self.source_checkout()
+        solo = checkout / "worlds/ctr/tools/solo"
+        (solo / "ctr_solo.py").write_bytes(b"preview-pads")
+        with self.assertRaisesRegex(FileNotFoundError, "pad_preview.py"):
+            BUILDER.solo_source_files(checkout)
+        (solo / "pad_preview.py").write_bytes(b"preview helper")
+        _, sources = BUILDER.solo_source_files(checkout)
+        hashes = {name: sha(path.read_bytes()) for name, path in sources.items()}
+        release = self.write_release("v0.3.0", self.runtime("windows", preview=True), self.runtime("linux", preview=True))
+        VERIFIER.verify_solo_runtime(release, "v0.3.0", hashes)
+        hashes["pad_preview.py"] = sha(b"different helper")
+        with self.assertRaisesRegex(VERIFIER.PolicyError, "pad_preview.py differs"):
+            VERIFIER.verify_solo_runtime(release, "v0.3.0", hashes)
 
     def test_verifier_requires_the_runtime(self) -> None:
         release = self.write_release("v0.3.0", self.runtime("windows"), None)

@@ -6,6 +6,7 @@
 #include <platform/native_custom_finish.h>
 void AP_LapOnCrossing(struct GameTracker *, struct Driver *, int);
 void AP_TrackFillCollide(struct GameTracker *);
+int AP_RelicRuntimeActive(void) { return 0; }
 #include "../game/PlayLevel.c"
 struct sData sdata_static;
 struct Data data;

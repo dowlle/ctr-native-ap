@@ -2268,6 +2268,15 @@ internal int CollMoved_PlayerSearch_RunHitboxLInC(struct ScratchpadStruct *sps, 
 		}
 
 		modelID = instDef->modelID;
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+		// A custom LEV may use the PU_TIME aliases accepted by admission.
+		// Their own LInC is null. A generated face has a retail time model
+		// with the correct collision handler, without modifying the LEV.
+		if ((unsigned)(modelID - PU_TIME_CRATE_1) < 3 && AP_RelicRuntimeActive() &&
+		    linCInstance->model && (linCInstance->model->id == STATIC_TIME_CRATE_01 ||
+		    linCInstance->model->id == STATIC_TIME_CRATE_02 || linCInstance->model->id == STATIC_TIME_CRATE_03))
+			modelID = linCInstance->model->id;
+#endif
 	}
 	else
 	{

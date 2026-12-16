@@ -23,6 +23,10 @@
 #include <string.h>
 
 #include "ap_frame_watch_logic.h"
+#ifndef CTR_AP
+#define CTR_AP
+#endif
+#include "ap_frame_capture.h"
 
 static int g_checks;
 static int g_failures;
@@ -242,8 +246,100 @@ static void test_line_format(void)
 	expect(strlen(line) < 400, "line fits the emit buffer with room to spare");
 }
 
+static int columns(const char *line)
+{
+	int n = 1;
+	while (*line) if (*line++ == ',') n++;
+	return n;
+}
+
+static void test_ring(void)
+{
+	AP_CaptureRow rows[2], row;
+	AP_CaptureRing ring = {0};
+	char line[1024];
+	FILE *f = tmpfile();
+	int n;
+	expect(f != NULL, "capture scratch file");
+	if (!f) return;
+	AP_CaptureBegin(&row);
+	AP_CapturePush(&ring, &row);
+	expect(!ring.count, "disabled capture stores nothing");
+	ring.rows = rows;
+	ring.capacity = 2;
+	AP_CaptureSwap(&ring, &row, 1000.0);
+	expect(!row.interval && row.swaps == 1, "first swap has no predecessor");
+	AP_CapturePush(&ring, &row);
+	AP_CaptureBegin(&row);
+	row.cpu = 9;
+	row.gpu = 12;
+	row.load = AP_FW_LOAD_IDLE;
+	row.detail[AP_PERF_SEC_UNLOCK] = 4;
+	AP_CaptureSwap(&ring, &row, 1045.25);
+	expect(near(row.interval, 45.25), "sub-threshold hitch measured");
+	AP_CapturePush(&ring, &row);
+	AP_CaptureBegin(&row);
+	expect(!row.swaps && !row.interval && !row.detail[AP_PERF_SEC_UNLOCK], "no stale details");
+	AP_CapturePush(&ring, &row);
+	expect(ring.count == 2 && AP_CaptureWrite(f, &ring), "bounded ring writes");
+	rewind(f);
+	expect(fgets(line, sizeof line, f) && strstr(line, "unlock_ms"), "detail header");
+	n = columns(line);
+	expect(fgets(line, sizeof line, f) && columns(line) == n && !strncmp(line, "1,9,12,", 7)
+	       && strstr(line, ",45.250,") && strstr(line, ",4.000,"), "oldest retained row and both indices");
+	expect(fgets(line, sizeof line, f) && columns(line) == n && !strncmp(line, "2,-1,-1,", 8),
+	       "missing CPU and GPU samples explicit");
+	expect(!fgets(line, sizeof line, f), "overwritten row omitted");
+	fclose(f);
+}
+
+static void test_probes(void)
+{
+	AP_ProbeWindow window = {0};
+	char lines[AP_PROBE_LINE * AP_PROBE_ROWS];
+	for (int i = 0; i < 5; i++)
+	{
+		AP_ProbeNext(&window);
+		expect(!AP_ProbeFinish(&window, 30 + i, 0, lines, sizeof lines), "no normal trace");
+	}
+	AP_ProbeFrame *frame = AP_ProbeNext(&window);
+	AP_ProbeMark flip = AP_ProbeBegin(frame, 0);
+	AP_ProbeMark events = AP_ProbeBegin(frame, 2);
+	AP_ProbeMark refresh = AP_ProbeBegin(frame, 4);
+	AP_ProbeEnd(frame, AP_PROBE_REFRESH, refresh, 504);
+	AP_ProbeEnd(frame, AP_PROBE_EVENTS, events, 505);
+	events = AP_ProbeBegin(frame, 506);
+	AP_ProbeEnd(frame, AP_PROBE_EVENTS, events, 507);
+	AP_ProbeEnd(frame, AP_PROBE_FLIP, flip, 510);
+	expect(near(frame->accounted, 510) && near(frame->ms[AP_PROBE_FLIP], 6),
+	       "exclusive nested probes");
+	expect(AP_ProbeFinish(&window, 512, 1, lines, sizeof lines)
+	       && strstr(lines, "#1 frame=-2 total=33.00") && strstr(lines, "#1 frame=-1 total=34.00")
+	       && strstr(lines, "#1 frame=+0 total=512.00")
+	       && strstr(lines, "events=4.00/3.00/2") && strstr(lines, "refresh=500.00/500.00/1"),
+	       "wrapped preceding window, repeated event calls and slow refresh");
+	AP_ProbeNext(&window);
+	expect(!AP_ProbeFinish(&window, 35, 0, lines, sizeof lines), "buffer following frame");
+	AP_ProbeNext(&window);
+	expect(AP_ProbeFinish(&window, 36, 0, lines, sizeof lines)
+	       && strstr(lines, "#1 frame=+1 total=35.00") && strstr(lines, "#1 frame=+2 total=36.00")
+	       && !strstr(lines, "refresh="), "both following frames with cleared counters");
+	AP_ProbeNext(&window);
+	expect(!AP_ProbeFinish(&window, 37, 0, lines, sizeof lines), "return to quiet");
+	memset(&window, 0, sizeof window);
+	AP_ProbeNext(&window);
+	expect(AP_ProbeFinish(&window, 300, 1, lines, sizeof lines)
+	       && !strstr(lines, "frame=-"), "first frame stall");
+	AP_ProbeNext(&window);
+	expect(AP_ProbeFinish(&window, 1200, 1, lines, sizeof lines)
+	       && strstr(lines, "#2 frame=-1 total=300.00") && !strstr(lines, "#1"),
+	       "adjacent stall replaces follow-up");
+}
+
 int main(void)
 {
+	test_probes();
+	test_ring();
 	test_exclusive_accounting();
 	test_unbalanced();
 	test_overflow();

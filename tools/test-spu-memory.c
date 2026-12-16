@@ -51,12 +51,33 @@ void *MEMPACK_ReallocMem(int size) { return size <= (int)sizeof s_mempack ? s_me
 // --- the SPU emulation, with the asset and disc readers it links against ---
 
 int NativeAssets_ResolvePath(const char *relativePath, char *dst, size_t dstSize) { (void)relativePath; (void)dst; (void)dstSize; return 0; }
-int NativeAssets_ReadBytes(const char *path, int readMode, struct NativeAssetsByteBuffer *bytes) { (void)path; (void)readMode; (void)bytes; return 0; }
+static unsigned char indexBytes[0x48];
+static int indexReads, batchReads;
+static const char *discPath = "A";
+const char *NativeAssets_GetAssetDir(void) { return "assets"; }
+const char *NativeDiscImage_GetPath(void) { return discPath; }
+int NativeAssets_ReadBytes(const char *path, int readMode, struct NativeAssetsByteBuffer *bytes)
+{
+	if (readMode != NATIVE_ASSET_READ_DATA_FILE || strcmp(path, "XA/ENG.XNF")) return 0;
+	indexReads++;
+	bytes->data = malloc(sizeof indexBytes);
+	if (!bytes->data) return 0;
+	memcpy(bytes->data, indexBytes, sizeof indexBytes);
+	bytes->size = sizeof indexBytes;
+	return 1;
+}
 int NativeDiscImage_FindFile(const char *path, struct NativeDiscImageFile *fileOut) { (void)path; (void)fileOut; return 0; }
 int NativeDiscImage_ReadRawSectors(const struct NativeDiscImageFile *file, u32 sector, u32 sectorCount, void *dst)
 {
-	(void)file; (void)sector; (void)sectorCount; (void)dst;
-	return 0;
+	(void)file;
+	++batchReads;
+	if (sector + sectorCount > 19) return 0;
+	for (u32 i = 0; i < sectorCount; ++i) {
+		u8 *p = (u8 *)dst + i * 2336;
+		memset(p, 0, 2336);
+		p[0] = 1; p[1] = (sector + i) % 2; p[2] = 4; p[5] = sector + i;
+	}
+	return 1;
 }
 
 #include "platform/native_audio.c"
@@ -191,8 +212,69 @@ static void play_voice_at(u32 addr, s16 *out, int frames)
 	NativeAudio_SpuSetKey(0, SPU_VOICECH(0));
 }
 
+static void check_xa(void)
+{
+	CHECK(NativeAudio_GetXATrackLength(0, 0) == 0);
+	memcpy(indexBytes, "XINF", 4);
+	indexBytes[4] = 102; indexBytes[8] = 3;
+	indexBytes[XA_NUM_TRACKS_TOTAL_OFFSET] = indexBytes[XA_NUM_SONGS_OFFSET] = 1;
+	indexBytes[XA_HEADER_SIZE + 2] = 19;
+	CHECK(NativeAudio_GetXATrackLength(0, 0) == 19);
+	CHECK(NativeAudio_GetXATrackLength(0, 1) == 0);
+	CHECK(NativeAudio_GetXATrackLength(0, 0) == 19 && indexReads == 2);
+	discPath = "B"; indexBytes[XA_HEADER_SIZE + 2] = 8;
+	CHECK(NativeAudio_GetXATrackLength(0, 0) == 8 && indexReads == 3);
+	struct NativeAudioXaSource src = {0};
+	struct NativeAudioXaPreparedStream prepared;
+	src.kind = NATIVE_AUDIO_XA_SOURCE_DISC;
+	src.totalSectors = 19; src.sectorSize = XA_FORM2_SECTOR_SIZE;
+	CHECK(NativeAudio_PrepareXAStream(&src, 1, 19, &prepared));
+	CHECK(prepared.sectorCount == 9 && batchReads == 3);
+	for (int i = 0; i < prepared.sectorCount; ++i)
+		CHECK(prepared.sectors[i * src.sectorSize + 5] == i * 2 + 1);
+	NativeAudio_XaPreparedStreamClose(&prepared);
+	CHECK(NativeAudio_PrepareVoice(&src, 1, 19, &prepared));
+	CHECK(batchReads == 6 && prepared.sectorCount == 9);
+	prepared.sectors[5] = 123;
+	NativeAudio_XaPreparedStreamClose(&prepared);
+	for (int i = 0; i < 100; ++i)
+	{
+		CHECK(NativeAudio_PrepareVoice(&src, 1, 19, &prepared));
+		CHECK(prepared.sectors[5] == 1 && batchReads == 6);
+		NativeAudio_XaPreparedStreamClose(&prepared);
+	}
+	CHECK(NativeAudio_PrepareVoice(&src, 0, 19, &prepared));
+	CHECK(batchReads == 9 && prepared.sectorCount == 10);
+	NativeAudio_XaPreparedStreamClose(&prepared);
+	CHECK(NativeAudio_PrepareVoice(&src, 1, 8, &prepared));
+	CHECK(batchReads == 10 && prepared.sectorCount == 4);
+	NativeAudio_XaPreparedStreamClose(&prepared);
+	discPath = "C";
+	CHECK(NativeAudio_GetXATrackLength(0, 0) == 8 && !s_xaRecent[0].stream.sectors);
+	NativeAudio_FreeByteBuffer(&s_xaIndex);
+	src.totalSectors = 20;
+	CHECK(!NativeAudio_PrepareXAStream(&src, 1, 20, &prepared) && !prepared.sectors);
+
+	src.kind = NATIVE_AUDIO_XA_SOURCE_HOST_FILE;
+	src.file = tmpfile();
+	CHECK(src.file != NULL);
+	if (!src.file) return;
+	u8 raw[2336];
+	for (int i = 0; i < 19; ++i) {
+		NativeDiscImage_ReadRawSectors(NULL, i, 1, raw);
+		CHECK(fwrite(raw, 1, sizeof raw, src.file) == sizeof raw);
+	}
+	CHECK(NativeAudio_PrepareXAStream(&src, 0, 17, &prepared));
+	CHECK(prepared.sectorCount == 9);
+	for (int i = 0; i < prepared.sectorCount; ++i)
+		CHECK(prepared.sectors[i * src.sectorSize + 5] == i * 2);
+	NativeAudio_XaPreparedStreamClose(&prepared);
+	NativeAudio_XaSourceClose(&src);
+}
+
 int main(void)
 {
+	check_xa();
 	static s16 low[2 * 512], high[2 * 512];
 	static unsigned char snap[sizeof(struct NativeAudioSnapshot)];
 	u32 expect;

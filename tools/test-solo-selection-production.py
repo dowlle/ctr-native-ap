@@ -19,6 +19,10 @@ fixture = r'''
 #include <fstream>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <future>
+#include <thread>
+#include "include/platform/native_custom_package.h"
 #include "ap/ap_solo.h"
 #include "ap/ap_solo_logic.hpp"
 static std::vector<APSoloTrackInfo> g_tracks;
@@ -28,12 +32,12 @@ static Lists g_lists;
 static std::vector<APSoloOption> g_options;
 namespace fs = std::filesystem;
 static std::string g_optionOverridesFile, g_playersFile;
-static struct { int state = AP_SOLO_JOB_IDLE; } g_job;
+static struct { int state = AP_SOLO_JOB_IDLE, kind = -1; nlohmann::json result; } g_job;
 static bool TrackPublicationBusy() { return false; }
 static bool StorePublicationBusy() { return false; }
 static bool SoloRootIsLink() { return false; }
 static void JobFail(const char*, const char*, const char*) { assert(false); }
-enum JobKind { JOB_GENERATE, JOB_SAVE_ROOM_YAML };
+enum JobKind { JOB_GENERATE, JOB_SAVE_ROOM_YAML, JOB_PAD_PREVIEW };
 static const int kGenerateLimitMs = 120000, kQuickLimitMs = 60000;
 static std::string g_sessionPassword;
 static bool active;
@@ -57,21 +61,67 @@ static int AP_SaveRoom_FindSolo(const char *room, const char *player) {
 static int SDL_GetTicks() { return 42; }
 static std::string SoloPath(const std::string& s) { return s; }
 '''
-for signature in ('bool CopyText(', 'static int ReadRoomPlayers(', 'void ParseList(', 'extern "C" int AP_Solo_CachedRoomLabel(',
+for signature in ('bool CopyText(', 'std::string PairPinsKey(const CustomPackageManifest &m)\n{', 'std::string ReadSmallPlainFile(', 'static int ReadRoomPlayers(', 'void ParseList(', 'extern "C" int AP_Solo_CachedRoomLabel(',
                   'int WriteNewFile(', 'void ClearOptionOverrides()', 'bool WriteJobSidecar(', 'bool AddJobFile(', 'bool AddOptionOverrides(',
                   'static bool SameTrackForPicks(',  # PS2: one copy of a track per seed
                   'extern "C" void AP_Solo_TrackCycle(int index)',
-                  'static int StartSetupJob(', 'static int StartSoloSetupJob(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_SaveRoomYamlStart(', 'extern "C" int AP_Solo_PlayersStart(',
+                  'static int StartSetupJob(', 'static int StartSoloSetupJob(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_SaveRoomYamlStart(',
+                  'extern "C" int AP_Solo_RegenerateStart(', 'static int StartPlayersJob(', 'extern "C" int AP_Solo_PlayersStart(',
+                  'extern "C" int AP_Solo_PadPreviewStart(', 'extern "C" void AP_Solo_PadPreviewResult(',
                   'extern "C" int AP_Solo_SetPassword(const char *password)',
                   'extern "C" int AP_Solo_RecipientSave(',
                   'bool SessionSpawn()'):
     fixture += function(signature)
 fixture += r'''
+#define CTR_CUSTOM_PACKAGES
+#include "ap/ap_solo_track_preview.hpp"
+static bool includeRelic;
+extern "C" int CustomPackage_ScanStoreMatching(const char *, CustomPackageStoreFilter want,
+    CustomPackageStoreVisitor visit, void *ctx, char *,size_t) {
+    for (int i=0;i<3;i++) {
+        CustomPackageStoreEntry e = {};
+        auto &m=e.manifest;
+        m.count=2;
+        strcpy(m.version,i ? "1.3.1" : "1.3.0");
+        strcpy(m.files[0].role,"lev"); strcpy(m.files[1].role,"vrm");
+        for(auto *f : {&m.files[0],&m.files[1]}) {
+            f->bytes=100;
+            strcpy(f->sha256,std::string(64,i==1?'b':'a').c_str());
+        }
+        e.verified = i!=1 || includeRelic;
+        if (want("",&m,ctx)) visit(&e,ctx);
+    }
+    return 1;
+}
+static void checkPreview() {
+    using J=nlohmann::json;
+    const char *id="1234567890abcdef";
+    fs::create_directories(fs::path("rooms")/id);
+    const auto path=fs::path("rooms")/id/"room.json";
+    auto pair=[](char c){ return J::array({J{{"role","lev"},{"bytes",100},{"sha256",std::string(64,c)}},
+                                          J{{"role","vrm"},{"bytes",100},{"sha256",std::string(64,c)}}}); };
+    J track={{"revision","1.3.0"},{"files",pair('a')},{"display_name","Single"}};
+    J split=track;split["display_name"]="Split";split["relic_revision"]="1.3.1";split["relic_files"]=pair('b');
+    J meta={{"origin","generated"},{"room_id",id},{"custom_tracks",J::array({track,split})}};
+    std::ofstream(path)<<meta.dump();
+    assert(!AP_Solo_PreviewStart("../oops"));
+    assert(AP_Solo_PreviewStart(id));
+    APSoloPreview report = {};
+    int status;
+    while (!(status=AP_Solo_PreviewPoll(&report))) std::this_thread::yield();
+    assert(status==1 && report.count==2 && report.verified==1);
+    assert(report.rows[0].relicMissing && !report.rows[0].mainMissing && !strcmp(report.rows[0].name,"Split"));
+    includeRelic=true;
+    assert(PreviewFiles("rooms",id,"assets").verified==2);
+    meta["origin"]="imported"; std::ofstream(path)<<meta.dump();
+    assert(PreviewFiles("rooms",id,"assets").count==-1);
+}
 static APSoloTrackInfo track(const char *id) {
     APSoloTrackInfo t = {};
     strcpy(t.id, id); strcpy(t.modes, "Trophy"); return t;
 }
 int main() {
+    checkPreview();
     g_tracks = {track("package/baby-t/1.0"), track("package/baby-t/1.1"),
                 track("package/baby-t-remix/1.0"), track("retail/1")};
     AP_Solo_TrackCycle(0);
@@ -131,8 +181,15 @@ int main() {
     assert(childArgs.size() == 9 && childArgs[7] == "--set" && childArgs[8] == "goal_wumpa=200");
     // Explicitly turning off a track still sends the track page, even empty.
     g_tracks[0].pick = AP_SOLO_TRACK_OFF;
+    assert(!AP_Solo_RegenerateStart("../oops"));
+    assert(AP_Solo_RegenerateStart("1234567890abcdef"));
+    assert((childArgs == std::vector<std::string>{"regenerate", "--room", "1234567890abcdef", "--assets", "assets"}));
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.back() == "--tracks-page");
+    const char *one[] = {"imported.yaml"}, *slot[] = {"ImportedPlayer"};
+    auto expected = childArgs;
+    expected[0] = "preview-pads";
+    assert(AP_Solo_PadPreviewStart(one, slot, 1, "", 1) && childArgs == expected);
     assert(AP_Solo_SaveRoomYamlStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.front() == "export-room-yaml" && childArgs.back() == "--tracks-page");
     assert(childArgs[7] == "goal_wumpa=200");
@@ -141,6 +198,10 @@ int main() {
     g_options[0].value = g_options[0].initial;
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert(childArgs.size() == 7);
+    assert(AP_Solo_GenerateStart(one[0], slot[0], "preset-a", 1));
+    expected = childArgs;
+    expected[0] = "preview-pads";
+    assert(AP_Solo_PadPreviewStart(one, slot, 1, "preset-a", 1) && childArgs == expected);
     assert(AP_Solo_SaveRoomYamlStart("imported.yaml", "-Name", "", 1));
     assert((childArgs == std::vector<std::string>{"export-room-yaml", "--yaml", "imported.yaml",
         "--assets", "assets", "--name=-Name", "--track", "package/baby-t/1.0"}));
@@ -165,6 +226,31 @@ int main() {
     assert(saved.size() == 2 && saved[1]["name"] == names[1] && saved[1]["yaml"] == fs::absolute(yamls[1]).string());
     ClearOptionOverrides();
     assert(!fs::exists(childArgs[4]) && !fs::exists(childArgs[6]));
+    assert(AP_Solo_PadPreviewStart(yamls, names, 2, "", 1));
+    assert(childArgs.front() == "preview-pads" && childArgs[3] == "--players-file" && childArgs[5] == "--set-file");
+    std::ifstream previewInput(childArgs[4]);
+    assert(nlohmann::json::parse(previewInput) == saved);
+    assert(std::find(childArgs.begin(), childArgs.end(), "--tracks-page") != childArgs.end());
+    ClearOptionOverrides();
+    char preview[768];
+    g_job.kind = JOB_PAD_PREVIEW;
+    g_job.state = AP_SOLO_JOB_DONE;
+    g_job.result = nlohmann::json::parse(R"({"players":[{"schema":1,"capacity":27,"ok":true,"weighted":true,
+        "guaranteed_tracks":{"retail":0,"custom":0,"cortex_vortex":1},"allocated":{"cups":23,"crystals":3},
+        "requested":{"cups":27,"crystals":4},"remaining_track_slots":0,"optional_track_pool":18},
+        {"ok":false,"error":"Decided at generation."}]})");
+    AP_Solo_PadPreviewResult(0, 2, preview, sizeof preview);
+    assert(strstr(preview, "23 of 27 requested") && strstr(preview, "by weight") && strstr(preview, "Cortex Vortex   1"));
+    AP_Solo_PadPreviewResult(1, 2, preview, sizeof preview);
+    assert(!strcmp(preview, "Decided at generation."));
+    g_job.result["players"][0]["remaining_track_slots"] = 1;
+    AP_Solo_PadPreviewResult(0, 2, preview, sizeof preview);
+    assert(strstr(preview, "unavailable"));
+    AP_Solo_PadPreviewResult(1, 3, preview, sizeof preview);
+    assert(strstr(preview, "unavailable"));
+    g_job.state = AP_SOLO_JOB_IDLE;
+    AP_Solo_PadPreviewResult(1, 2, preview, sizeof preview);
+    assert(strstr(preview, "unavailable"));
     assert(AP_Solo_PlayersStart(1, yamls, names, 2, 1));
     assert(childArgs.front() == "export-room-yaml" && childArgs[3] == "--players-file");
     assert(std::find(childArgs.begin(), childArgs.end(), "--tracks-page") != childArgs.end());

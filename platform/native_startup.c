@@ -157,6 +157,9 @@ NativeStartupStatus NativeStartup_ResolveDisc(const NativeStartupArgs *args, con
 	// then the disc is resolved, and only after the chosen disc validated is
 	// anything persisted.
 	NativeConfig_Load();
+#ifdef CTR_AP_LAP_UPLOAD
+	AP_ContributionInit();
+#endif
 
 	// The remembered disc path lives in its own file next to config.ini. A
 	// missing, empty or unusable store just means "no remembered disc" and the

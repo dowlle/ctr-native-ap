@@ -62,8 +62,7 @@ int AP_ContentGarageCupPrepare(int g)
 	if (!pad) return -2;
 	if (CustomTrack_StandaloneBusy() || AP_ContentGarageCupReady(g) != 1) return -1;
 	AP_ContentLegContext(pad, 0, &race);
-	if (!AP_ContentArmTrack(pad->legs[0].cortex, pad->legs[0].package_index, &race) ||
-	    !CustomTrack_StageStandaloneRace(&race)) return -1;
+	if (!AP_ContentArmTrack(pad->legs[0].cortex, pad->legs[0].package_index, &race)) return -1;
 	CustomTrack_CortexTrackSelectNextLoad(0);
 	return race.hostLevelID;
 }
@@ -224,8 +223,7 @@ int AP_ContentCupNextLeg(int leg, int *outLaps)
 	if (!pad || leg < 1 || leg >= AP_CONTENT_CUP_LEGS || leg != AP_ContentCupLeg() + 1) return -1;
 	AP_ContentLegContext(pad, leg, &race);
 	if (!CustomTrack_BeginCupLegSwitch()) return -1;
-	ok = AP_ContentArmTrack(pad->legs[leg].cortex, pad->legs[leg].package_index, &race) &&
-	     CustomTrack_StageCupLeg(&race);
+	ok = AP_ContentArmTrack(pad->legs[leg].cortex, pad->legs[leg].package_index, &race);
 	CustomTrack_EndCupLegSwitch();
 	snprintf(line, sizeof line, "[CustomTracks] cup %s leg %d: %s on host %d, %d laps%s\n",
 	         pad->entry_id, leg + 1, pad->legs[leg].track_id, race.hostLevelID, race.laps,

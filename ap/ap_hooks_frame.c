@@ -478,6 +478,7 @@ static void ap_onframe_body(struct GameTracker *gGT)
 	// and for the same reason: modelPtr[] is refilled per level, so a single
 	// well-timed call would not survive a hub swap or a savestate restore. The
 	// harvest itself runs at most once, on the first frame with no load in flight.
+	AP_PerfSectionBegin(AP_PERF_SEC_ASSETS);
 	AP_RetailCrystal_Register(gGT);
 	// Park the #222 Wumpa Fruit model in PU_WUMPA_FRUIT wherever the level left
 	// that slot empty. Same idempotent every-frame contract as the crystal above,
@@ -489,6 +490,7 @@ static void ap_onframe_body(struct GameTracker *gGT)
 	// The AP box's wood border and crate face: one read from the player's
 	// disc on the first idle frame. Sticky either way.
 	AP_BoxTexture_Prepare();
+	AP_PerfSectionEnd(AP_PERF_SEC_ASSETS);
 	// Box placement author mode (#182) and the additive model loader it draws
 	// through (#109 / #124 groundwork). Author first, loader second, so a
 	// placement dropped this frame gets its marker in the same frame instead of
@@ -500,7 +502,9 @@ static void ap_onframe_body(struct GameTracker *gGT)
 	// it does), and the loader has not run yet, so a box added this frame is born
 	// this frame rather than next.
 	AP_Boxes_OnFrame(gGT);
+	AP_PerfSectionBegin(AP_PERF_SEC_SANITY);
 	AP_SanityTick(gGT);
+	AP_PerfSectionEnd(AP_PERF_SEC_SANITY);
 	AP_Spawn_OnFrame(gGT);
 	// Seed completability verification: recomputes only when the AP state
 	// generation moved (connect / received item / location check), so this is a
@@ -702,6 +706,9 @@ static void ap_onframe_body(struct GameTracker *gGT)
 	// Arcade page too ("everywhere").
 	AP_TiziMadnessTick(gGT);
 	AP_ShortcutKeys();
+#ifdef CTR_AP_LAP_UPLOAD
+	AP_ContributionTick(gGT && (gGT->gameMode1 & (END_OF_RACE | ADVENTURE_ARENA | MAIN_MENU)) != 0);
+#endif
 	AP_NavRec_Tick(gGT);      // AI lap recorder; inert unless nav_record is on
 	AP_ShortcutSkipTick(gGT); // layer-2 checkpoint-% gap-skip detector (Shortcutless)
 	AP_RelicTargetTick(gGT);  // issue #21: relic-race live target ladder (steps the

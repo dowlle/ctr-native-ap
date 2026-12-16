@@ -50,9 +50,13 @@ static const FillIndexEntry *bundled_fill(const char *lev_sha, const char *vrm_s
     return nullptr;
 }
 struct State {
+    ctr_relic_config relic_boxes{};
     bool parsed = false, bound = false;
     uint64_t room_identity = 0;
     std::array<ctr_content_pad, 27> pads{};
+    // Physical IDs are sparse. Store row+1, not pointers into the parser's
+    // temporary candidate, so moving or clearing a plan keeps this coherent.
+    std::array<unsigned char, 111> pad_by_physical{};
     std::array<ctr_content_package, AP_CONTENT_MAX_PACKAGES> packages{};
     std::array<std::vector<ctr_content_fill_crate>, AP_CONTENT_MAX_PACKAGES> fill_crates{};
     std::array<std::vector<ctr_content_fill_weapon>, AP_CONTENT_MAX_PACKAGES> fill_weapons{};
@@ -79,6 +83,9 @@ struct State {
     std::map<int64_t, int> boosts, starts;
     std::set<int64_t> checks;
     std::map<int, std::vector<int64_t>> tracker_locations;
+    std::map<int64_t, std::string> tracker_titles;
+    std::map<int64_t, std::vector<ctr_tracker_route>> tracker_routes;
+    std::vector<int64_t> tracker_wumpa;
     std::map<std::string, ctr_content_sanity> sanity;
     std::map<int, std::array<std::set<int64_t>, 3>> sanity_pads;
     std::array<std::string, 6> sanity_boss_tracks;
@@ -88,6 +95,7 @@ struct State {
     // checks that carry the hard-tier stat term (`stats`).
     ctr_content_item_boxes item_boxes{};
     std::set<int64_t> stat_checks;
+    std::map<int64_t, int> relic_stat_profiles;
     // Hand-placed box spots (A3-14): `item_boxes.spot_sets` by track id, and
     // each spot box's number and position by location code (`spot`).
     // `capped` (WF1): fallback seats on filled weapon crates pick at most 15.
@@ -737,6 +745,7 @@ static void capability_settings(const J &t, State &out) {
     J shape = t;
     shape.erase("finish_floors");
     shape.erase("finish_free");
+    if (shape.erase("relic_ranks")) number(t["relic_ranks"], 1, 1);
     fields(shape, {"boost_mode", "boost_blue_fire", "stats_mode", "logic_difficulty", "shortcut_knowledge"});
     if (t.contains("finish_floors")) {
         // Reviewed finish floors (Royal Raceway 1.0.0): a sorted, unique, nonempty list of track ids.
@@ -1414,6 +1423,37 @@ static void cortex_lap_fields(J &held, int &standalone, int &relic) {
     }
 }
 
+static ctr_relic_config relic_box_settings(const J &row) {
+    fields(row, {"mode", "behavior", "interval_ms", "min_ms", "max_ms", "seed", "track_balanced", "weights"});
+    ctr_relic_config cfg{};
+    need(row["mode"] == "static" || row["mode"] == "cycling", "unsupported relic box mode");
+    cfg.mode = row["mode"] == "static" ? CTR_RELIC_STATIC : CTR_RELIC_CYCLING;
+    const auto &behavior = row["behavior"];
+    if (behavior == "staggered") cfg.behavior = CTR_RELIC_STAGGERED;
+    else if (behavior == "simultaneous_individual") cfg.behavior = CTR_RELIC_SIMULTANEOUS_INDIVIDUAL;
+    else if (behavior == "simultaneous_shared") cfg.behavior = CTR_RELIC_SIMULTANEOUS_SHARED;
+    else if (behavior == "random_intervals") cfg.behavior = CTR_RELIC_RANDOM_INTERVALS;
+    else need(false, "unknown relic box timing behavior");
+    cfg.interval_ms = number(row["interval_ms"], 500, 10000);
+    cfg.min_ms = number(row["min_ms"], 500, 10000);
+    cfg.max_ms = number(row["max_ms"], cfg.min_ms, 10000);
+    need(row["seed"].is_number_integer() && row["seed"] >= 0 && row["seed"].get<uint64_t>() <= UINT32_MAX,
+         "invalid relic box seed");
+    cfg.seed = row["seed"].get<uint32_t>();
+    need(row["track_balanced"].is_boolean(), "invalid relic box balance flag");
+    cfg.track_balanced = row["track_balanced"].get<bool>();
+    const auto &weights = row["weights"];
+    need(weights.is_array() && weights.size() == 21, "expected 21 relic box weights");
+    bool available = false;
+    for (int i = 0; i < 21; ++i) {
+        int w = number(weights[i], cfg.track_balanced ? -1 : 0, 100000);
+        cfg.weights[i] = w;
+        if (w > 0 || (w == -1 && i >= 11 && i <= 13)) available = true;
+    }
+    need(available, "no enabled relic box values");
+    return cfg;
+}
+
 static void validate(const J &p, State &out) {
     size_t nodes = 0, bytes = 0;
     budget(p, 0, nodes, bytes);
@@ -1422,6 +1462,8 @@ static void validate(const J &p, State &out) {
     // `track_checks` (#133 PR 3b) is optional: absent when the seed has no
     // podium rungs, Wumpa checks or Lettersanity.
     const bool has_families = p.is_object() && p.contains("track_checks");
+    const bool has_relic_boxes = p.is_object() && p.contains("relic_boxes");
+    const bool upgrades = p.is_object() && p.contains("progressive_time_crates");
     const bool has_packs = p.is_object() && p.contains("item_packs");
     const bool has_racers = p.is_object() && p.contains("racers");
     const bool has_capability = p.is_object() && p.contains("capability");
@@ -1447,7 +1489,8 @@ static void validate(const J &p, State &out) {
                                          (has_capability ? 1u : 0u) + (has_global ? 1u : 0u) + (has_boxes ? 1u : 0u) +
                                          (has_bosses ? 1u : 0u) + (has_pad_requirements ? 1u : 0u) + (has_fixed ? 1u : 0u) +
                                          (has_structure ? 1u : 0u) + (has_shop ? 1u : 0u) + (has_pad_client ? 1u : 0u) +
-                                         (has_sanity ? 1u : 0u) + (has_compatibility ? 1u : 0u) + (has_ruling_sources ? 1u : 0u),
+                                         (has_sanity ? 1u : 0u) + (has_compatibility ? 1u : 0u) + (has_ruling_sources ? 1u : 0u) +
+                                         (has_relic_boxes ? 1u : 0u) + (upgrades ? 1u : 0u),
          "unsupported or incomplete record fields");
     if (has_compatibility)
         need(p["room_compatibility"].is_number_integer() && p["room_compatibility"] == 1,
@@ -1512,7 +1555,14 @@ static void validate(const J &p, State &out) {
     }
     // Capability packs (#133 PR 4c): the boost and stat chain rows.
     if (has_capability) capability_settings(p["capability"], out);
-    const std::map<int64_t, int> cap_rows = has_capability ? capability_rows(out.capability) : std::map<int64_t, int>{};
+    auto cap_rows = has_capability ? capability_rows(out.capability) : std::map<int64_t, int>{};
+    if (upgrades) {
+        const auto &u = p.at("progressive_time_crates");
+        fields(u, {"levels", "seed"});
+        cap_rows.emplace(35010216, number(u["levels"], 1, 5));
+        need(u["seed"].is_number_integer() && u["seed"] >= 0 && u["seed"].get<uint64_t>() <= UINT32_MAX,
+             "invalid time crate upgrade seed");
+    }
     // Itemsanity and Hit Character (#133 PR 4d): one row per weapon item.
     if (has_global) global_settings(p["global_checks"], out);
     // Item Box Locations (#133 PR 4e): one Shortcut Knowledge tier per plan.
@@ -1667,6 +1717,8 @@ static void validate(const J &p, State &out) {
     if(!packs.empty())features.push_back("item_packs_v1");
     if(has_racers)features.push_back("character_unlocks_v1");
     if(has_capability)features.push_back("capability_packs_v1");
+    const bool ranked = has_capability && p["capability"].contains("relic_ranks");
+    if (ranked) features.push_back("relic_ranks_v1");
     if(has_global)features.push_back("global_checks_v1");
     if(has_boxes)features.push_back("item_boxes_v1"); // #133 PR 4e
     if(has_boxes&&p["item_boxes"].is_object()&&p["item_boxes"].contains("spot_sets"))features.push_back("box_spots_v1"); // A3-14
@@ -1722,6 +1774,15 @@ static void validate(const J &p, State &out) {
     if (std::any_of(p.at("packages").begin(), p.at("packages").end(),
                     [](const J &pkg) { return pkg.contains("fill"); }))
         features.push_back(kTrackFill);
+    if (has_relic_boxes) {
+        features.push_back("relic_boxes_v1");
+        out.relic_boxes = relic_box_settings(p.at("relic_boxes"));
+    }
+    if (upgrades) {
+        features.push_back("progressive_time_crates_v1");
+        out.relic_boxes.levels = cap_rows.at(35010216);
+        out.relic_boxes.upgrade_seed = p.at("progressive_time_crates").at("seed").get<uint32_t>();
+    }
     need(p.at("required_features") == features,
          "unsupported or inconsistent required content-plan features");
     for (int i = 0; i <= 4; ++i) {
@@ -1954,6 +2015,8 @@ static void validate(const J &p, State &out) {
         ctr_content_pad scratch{};
         auto &dest = garage ? scratch : out.pads[pi];
         dest.physical = physical; dest.hub = hub; dest.keys = keys;
+        if (!garage)
+            out.pad_by_physical.at(physical) = static_cast<unsigned char>(pi + 1);
         dest.retail_id = -1; dest.package_index = -1; dest.named_block = -1;
         // Racer lock (#133 PR 4b): an engine character id, never the starting
         // racer or a removed Oxide, and only with the `racers` record. Whether
@@ -3225,6 +3288,14 @@ static void validate(const J &p, State &out) {
     // checks its range and that the plan has Progressive Boost on, and reads
     // it; it does not re-derive which ranks a race needs (the win_logic rule).
     const int boost_ceiling = out.capability.boost_mode ? (out.capability.boost_blue_fire ? 3 : 2) : 0;
+    // Resolve only the validated legs. Route lookups never infer a leg from a track name.
+    std::map<std::string, int> leg_numbers;
+    auto index_legs = [&](const ctr_content_pad &cup) {
+        if (cup.cup) for (int i = 0; i < AP_CONTENT_CUP_LEGS; ++i)
+            leg_numbers.emplace(cup.legs[i].leg_id, i + 1);
+    };
+    for (const auto &cup : out.pads) index_legs(cup);
+    for (const auto &cup : out.garage_cups) index_legs(cup);
     // The shop slots close the check list, in hub order then slot order.
     need(p["checks"].size() >= shop_codes.size(), "check registry size mismatch");
     for (size_t i = 0; i < shop_codes.size(); ++i)
@@ -3294,22 +3365,40 @@ static void validate(const J &p, State &out) {
             found->second.seen = true;
             bare.erase("spot");
         }
-        // An Item Box check's stat term (#133 PR 4e): true only, only on a box
-        // check, only with Progressive Stats on. Read as given, like `boost`.
+        const bool ranked_relic = ranked && out.capability.stats_mode && bare.contains("kind") &&
+                                  (bare["kind"] == "relic" || bare["kind"] == "perfect");
+        if (ranked_relic) {
+            need(bare.contains("stats"), "missing Relic stat gate");
+            const auto &award = bare.at("routes").at(0).at("award");
+            out.relic_stat_profiles[id] = award == "sapphire" ? 2 : award == "gold" ? 3 :
+                                          award == "platinum" ? 4 : 5;
+        }
         if (bare.is_object() && bare.contains("stats")) {
             need(bare["stats"] == true && out.capability.stats_mode && bare.contains("kind") &&
-                 (bare["kind"] == "box" || bare["kind"] == "weapon_crate" || bare["kind"] == "wumpa_crate" || bare["kind"] == "wumpa_fruit"),
-                 "a check stat term must be true, on an Item Box check, with Progressive Stats on");
+                 (ranked_relic || bare["kind"] == "box" || bare["kind"] == "weapon_crate" || bare["kind"] == "wumpa_crate" || bare["kind"] == "wumpa_fruit"),
+                 "invalid stat term on check");
             out.stat_checks.insert(id);
             bare.erase("stats");
         }
         need(out.checks.insert(id).second && expected_checks.count(id) && bare == expected_checks.at(id), "check identity or route ownership mismatch");
+        out.tracker_titles.emplace(id, bare.at("display_name").get<std::string>());
+        if (bare.at("kind") == "wumpa" && fam.wumpa != 1) out.tracker_wumpa.push_back(id);
         std::set<int> nodes;
-        for (const auto &route : bare.at("routes"))
-            nodes.insert(tracker_nodes.at(route.at("own_pad_id").get<std::string>()));
+        std::set<std::pair<int, int>> seen_routes;
+        for (const auto &route : bare.at("routes")) {
+            int node = tracker_nodes.at(route.at("own_pad_id").get<std::string>());
+            nodes.insert(node);
+            auto leg = route.at("leg_id").is_string() ? leg_numbers.find(route.at("leg_id").get<std::string>()) : leg_numbers.end();
+            int number = leg == leg_numbers.end() ? 0 : leg->second;
+            if (seen_routes.emplace(node, number).second)
+                out.tracker_routes[id].push_back({node, number});
+        }
         for (int node : nodes)
             out.tracker_locations[node].push_back(id);
     }
+    std::sort(out.tracker_wumpa.begin(), out.tracker_wumpa.end(), [&](int64_t a, int64_t b) {
+        return fold(out.tracker_titles.at(a)) < fold(out.tracker_titles.at(b));
+    });
     // Cup pages also show the boxes their legs can award. The plan keeps the
     // box's logic on its standalone pad because the leg uses the same check.
     auto tracker_cup_boxes = [&](const ctr_content_pad &cup) {
@@ -3321,8 +3410,12 @@ static void validate(const J &p, State &out) {
                 return pad.physical == leg.track_pad;
             });
             if (track == out.pads.end()) continue;
-            for (int i = 0; i < track->box_count; ++i)
-                if (track->box_locations[i] > 0) node.push_back(track->box_locations[i]);
+            for (int i = 0; i < track->box_count; ++i) {
+                int64_t code = track->box_locations[i];
+                if (code <= 0) continue;
+                node.push_back(code);
+                out.tracker_routes[code].push_back({cup.physical, leg_numbers.at(leg.leg_id)});
+            }
         }
         std::sort(node.begin(), node.end());
         node.erase(std::unique(node.begin(), node.end()), node.end());
@@ -3744,6 +3837,10 @@ static void validate(const J &p, State &out) {
             need(requirements.count(pair.first) && *requirements.at(pair.first) == J{{"id", pair.first}, {"predicate", pair.second}},
                  "boss requirement records do not match the encounters");
     }
+    if (has_relic_boxes || upgrades)
+        need(std::any_of(out.pads.begin(), out.pads.end(), [](const ctr_content_pad &pad) {
+            return pad.occupied && pad.relic_route;
+        }), "relic box settings without a Relic Race");
     out.parsed = true;
 }
 } // namespace content_plan
@@ -4081,6 +4178,7 @@ static int parse_content_plan(const nlohmann::json &j) {
         }
         state = std::move(candidate);
         if (traps) ap_seedcfg_parse_trap_identities(j, 18);
+        ctr_cfg.relic_boxes = state.relic_boxes;
         ctr_cfg.schema_version = schema_version; // commit after complete validation
         return 2;
     } catch (const std::exception &e) {
@@ -4167,10 +4265,34 @@ extern "C" const ctr_content_pad *ap_content_plan_pad(int physical) {
         const int g = physical - AP_CONTENT_GARAGE_CUP_PAD;
         return content_plan::state.bosses.cup[g] ? &content_plan::state.garage_cups[g] : nullptr;
     }
-    if (ap_content_plan_active()) for (const auto &p : content_plan::state.pads) if (p.physical == physical) return &p;
+    if (ap_content_plan_active() && physical >= 0 &&
+        static_cast<size_t>(physical) < content_plan::state.pad_by_physical.size()) {
+        const auto row = content_plan::state.pad_by_physical[physical];
+        if (row) return &content_plan::state.pads[row - 1];
+    }
     return nullptr;
 }
 extern "C" int ap_content_plan_cortex(void) { return ap_content_plan_active() && content_plan::state.cortex; }
+extern "C" const char *ap_content_plan_check_title(int64_t code) {
+    if (!ap_content_plan_active()) return nullptr;
+    const auto &titles = content_plan::state.tracker_titles;
+    const auto it = titles.find(code);
+    return it == titles.end() ? nullptr : it->second.c_str();
+}
+extern "C" const ctr_tracker_route *ap_content_plan_routes(int64_t code, int *count) {
+    *count = 0;
+    if (!ap_content_plan_active()) return nullptr;
+    const auto &routes = content_plan::state.tracker_routes;
+    const auto it = routes.find(code);
+    if (it == routes.end()) return nullptr;
+    *count = (int)it->second.size();
+    return it->second.data();
+}
+extern "C" const int64_t *ap_content_plan_wumpa_checks(int *count) {
+    const auto &checks = content_plan::state.tracker_wumpa;
+    *count = ap_content_plan_active() ? (int)checks.size() : 0;
+    return *count ? checks.data() : nullptr;
+}
 extern "C" const int64_t *ap_content_plan_tracker_locations(int node, int *count) {
     *count = 0;
     if (!ap_content_plan_active()) return nullptr;

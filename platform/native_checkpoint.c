@@ -2308,8 +2308,8 @@ int NativeCheckpoint_Capture(void *dst, int dstSize)
 	header.psxRandSeed = PSX_BIOS_GetRandSeed();
 	header.activeMempackIndex = NativeCheckpoint_GetActiveMempackIndex();
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
-	// Time and weapon fills both own process-side model imports (WF1).
-	if (AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT))
+	// Filled and weighted boxes reference process-side model imports.
+	if (AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT) || AP_RelicRuntimeActive())
 		header.activeMempackIndex |= NATIVE_CHECKPOINT_FILL_INDEX_FLAG;
 #endif
 
@@ -2410,7 +2410,7 @@ int NativeCheckpoint_Restore(const void *src, int srcSize, int allowFillCheckpoi
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
 	if ((header->activeMempackIndex & NATIVE_CHECKPOINT_FILL_INDEX_FLAG) &&
 	    (!allowFillCheckpoint || header->codeAnchor != liveHeader.codeAnchor ||
-	     !(AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT))))
+	     !(AP_TrackFillRaceActive(sdata->gGT) || AP_TrackFillWeaponRaceActive(sdata->gGT) || AP_RelicRuntimeActive())))
 	{
 		Platform_Log("[CTR State] restore refused: a fill race requires its original client session\n");
 		return 0;

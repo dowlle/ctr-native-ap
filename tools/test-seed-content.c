@@ -192,7 +192,7 @@ int main(void)
 	ap_seed_instruction(&rows[0], text, sizeof text);
 	expect(!strcmp(text, "Files verified."), "ready instruction");
 	ap_seed_instruction(&rows[1], text, sizeof text);
-	expect(strstr(text, "Project Saphi") && strstr(text, "Install missing content"), "Saphi row instruction");
+	expect(strstr(text, "Project Saphi") && strstr(text, "Review download"), "Saphi row instruction");
 	ap_seed_instruction(&rows[2], text, sizeof text);
 	expect(strstr(text, "No download") && strstr(text, "tracks/baby-t-park/original") && strstr(text, "v1.0.2"),
 	       "manual row names its folder and revision");
@@ -220,7 +220,7 @@ int main(void)
 		r.source = AP_SEED_SOURCE_SAPHI;
 		r.registry = AP_SEED_REGISTRY_LIVE;
 		ap_seed_instruction(&r, text, sizeof text);
-		expect(!strcmp(ap_seed_source_text(&r), "Project Saphi (registry)") && strstr(text, "Install missing content"),
+		expect(!strcmp(ap_seed_source_text(&r), "Project Saphi (registry)") && strstr(text, "Review download"),
 		       "a live registry match downloads");
 		r.registry = AP_SEED_REGISTRY_CACHED;
 		expect(!strcmp(ap_seed_source_text(&r), "Project Saphi (cached registry)"), "a cached-copy match says so");
@@ -228,6 +228,13 @@ int main(void)
 	}
 	{
 		struct AP_SeedContentRow r = rows[2];
+		r.main_present = 1;
+		strcpy(r.relic_revision, "2.0");
+		strcpy(r.locator.patch_sha256, "main-patch");
+		ap_seed_instruction(&r, text, sizeof text);
+		expect(strstr(text, "v2.0") && !strstr(text, "v1.0.2"), "manual Relic repair names the required Relic revision");
+		r.main_present = 0;
+		r.locator.patch_sha256[0] = r.relic_revision[0] = 0;
 		r.scan = AP_SEED_SCAN_MISMATCH;
 		ap_seed_instruction(&r, text, sizeof text);
 		expect(strstr(text, "has other files") && strstr(text, "Add the v1.0.2"), "a manual folder keeps its other revisions");

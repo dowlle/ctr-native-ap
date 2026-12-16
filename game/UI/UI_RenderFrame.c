@@ -349,7 +349,13 @@ void UI_RenderFrame_Racing()
 
 					// Make string with number of time crate
 					// print "-x" where x is the amount of seconds
-					sprintf(&string[0], &sdata->s_subtractLongInt[0], gGT->timeCrateTypeSmashed);
+					int pickupColor = PERIWINKLE;
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+					if (AP_RelicRuntimeActive())
+						pickupColor = AP_RelicPickupLabel(string, sizeof string, gGT->timeCrateTypeSmashed);
+					else
+#endif
+						sprintf(&string[0], &sdata->s_subtractLongInt[0], gGT->timeCrateTypeSmashed);
 
 					// 4b4 and 4b6 are WindowStartPos(x,y) from PushBuffer, inside Driver
 					UI_Lerp2D_HUD(wumpaModelPos.v, playerStruct->PickupTimeboxHUD.startX, playerStruct->PickupTimeboxHUD.startY, 0x14, 8,
@@ -360,7 +366,7 @@ void UI_RenderFrame_Racing()
 
 					// Put string on the screen
 					// This happens for 10 frames
-					DecalFont_DrawLine(&string[0], (int)wumpaModelPos.x, (int)wumpaModelPos.y, FONT_BIG, PERIWINKLE);
+					DecalFont_DrawLine(&string[0], (int)wumpaModelPos.x, (int)wumpaModelPos.y, FONT_BIG, pickupColor);
 				}
 			}
 
@@ -567,6 +573,13 @@ void UI_RenderFrame_Racing()
 		playerStruct = gGT->drivers[0];
 
 		UI_DrawRaceClock(0x14, 8, 0, playerStruct);
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+		if ((gameMode1 & RELIC_RACE) && playerStruct &&
+		    !(playerStruct->actionsFlagSet & ACTION_RACE_FINISHED) &&
+		    ctr_cfg_active() && !gGT->boolDemoMode &&
+		    AP_RelicFreezeLabel(string, sizeof string, gGT->frozenTimeRemaining))
+			DecalFont_DrawLine(string, 124, 16, FONT_SMALL, PERIWINKLE);
+#endif
 
 		turboThread = 0;
 		turboThreadObject = 0;

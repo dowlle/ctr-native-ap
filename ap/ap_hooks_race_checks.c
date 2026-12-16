@@ -179,9 +179,8 @@ static void AP_SendHeldChecks(int track, int position)
 
 // Connect-time backstop: any trophy race whose trophy LOCATION is already
 // checked was, by the engine's win-only rule (a trophy is awarded ONLY on 1st),
-// finished 1st -- so every podium rung for that track is earned. Sweep all 16
-// trophy tracks and fan out (deduped) from that durable signal. Idempotent, so
-// running it each connect/tick just no-ops once the rungs are checked. Covers
+// finished 1st -- so every podium rung for that track is earned. Sweep the
+// plan on admission and checked-set changes, including cup legs. Covers
 // races won in a prior session and finishes whose live capture was lost.
 static void AP_ReconcilePodiumFromTrophies(void)
 {

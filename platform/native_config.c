@@ -1,9 +1,13 @@
+#ifdef CTR_AP_LAP_UPLOAD
+#include "../ap/ap_lap_upload.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdbool.h>
 #include <platform/native_config.h>
+#include <platform/native_settings_io.h>
 #include <platform/native_render_scale.h>
 #include <platform/native_window_geometry.h>
 
@@ -232,6 +236,12 @@ const ConfigEntry g_configEntries[] = {
 	// "Save" is in the label deliberately. The one option in this build that
 	// writes to the player's disk should say so on the row itself, not only in a
 	// manual nobody reads.
+#ifdef CTR_AP_LAP_UPLOAD
+	{"Authoring", "share_ai", "Auto-share AI laps", CFG_BOOL, &apShareAI},
+#ifdef CTR_AP_RELIC_CALIBRATION
+	{"Authoring", "share_relics", "Share Relic attempts", CFG_BOOL, &apShareRelics},
+#endif
+#endif
 	{"Authoring",   "nav_record",               "Save AI Lap Recordings",       CFG_BOOL, &g_config.navRecord},
 	{"Authoring",   "nav_use_recorded",         "Use Recorded AI Laps",         CFG_BOOL, &g_config.navUseRecorded},
 	{"Authoring",   "nav_repeat_laps",          "Several Laps Per Driver",      CFG_BOOL, &g_config.navRepeatLaps},
@@ -412,7 +422,7 @@ static void WriteEntryLine(FILE *f, const ConfigEntry *e)
 
 void NativeConfig_Save(void)
 {
-	// Read the existing file first (before truncating it): NativeConfig_Save must
+	// Read the existing file first. NativeConfig_Save must
 	// carry through any section or key this build's entry table does not own.
 	// Otherwise saving from a build with a smaller table -- e.g. the vanilla build,
 	// which has no [Connection]/[Archipelago] rows -- would silently drop the AP
@@ -422,32 +432,44 @@ void NativeConfig_Save(void)
 	FILE *rf = fopen("config.ini", "r");
 	if (rf)
 	{
-		fseek(rf, 0, SEEK_END);
-		long len = ftell(rf);
-		fseek(rf, 0, SEEK_SET);
-		if (len > 0)
+		long len = fseek(rf, 0, SEEK_END) == 0 ? ftell(rf) : -1;
+		bool readOK = len >= 0 && fseek(rf, 0, SEEK_SET) == 0;
+		if (readOK && len > 0)
 		{
 			existing = (char *)malloc((size_t)len + 1);
+			readOK = existing != NULL;
 			if (existing)
 			{
 				size_t got = fread(existing, 1, (size_t)len, rf);
+				readOK = !ferror(rf);
 				existing[got] = '\0';
 			}
 		}
-		fclose(rf);
+		if (fclose(rf) != 0) readOK = false;
+		if (!readOK)
+		{
+			free(existing);
+			NativeSettings_Result("config.ini", false);
+			return;
+		}
+	}
+	else if (errno != ENOENT)
+	{
+		NativeSettings_Result("config.ini", false);
+		return;
 	}
 
-	FILE *f = fopen("config.ini", "w");
+	NativeSettingsWrite save;
+	FILE *f = NativeSettings_Begin(&save, "config.ini");
 	if (!f)
 	{
 		free(existing);
+		NativeSettings_Result("config.ini", false);
 		return;
 	}
 
 	// Writing the file marks config.ini as authoritative from here on, so the AP
 	// layer's config.ini-over-ap-config.txt precedence takes effect immediately.
-	g_configIniPresent = true;
-
 	if (!existing)
 	{
 		// No prior file (or empty): write the entry table straight out.
@@ -464,7 +486,8 @@ void NativeConfig_Save(void)
 			}
 			WriteEntryLine(f, e);
 		}
-		fclose(f);
+		if (NativeSettings_Commit(&save, f))
+			g_configIniPresent = true;
 		return;
 	}
 
@@ -478,13 +501,11 @@ void NativeConfig_Save(void)
 		char *nl = strchr(cursor, '\n');
 		size_t lineLen = nl ? (size_t)(nl - cursor) : strlen(cursor);
 
-		char raw[256];
-		size_t copyLen = lineLen < sizeof(raw) - 1 ? lineLen : sizeof(raw) - 1;
-		memcpy(raw, cursor, copyLen);
-		raw[copyLen] = '\0';
-		if (copyLen > 0 && raw[copyLen - 1] == '\r') // tolerate CRLF
-			raw[copyLen - 1] = '\0';
-
+		// Limit parsing only. Keep the entire original line for unknown keys,
+		// including comments or settings written by a different build.
+		char *raw = cursor;
+		if (lineLen && raw[lineLen - 1] == '\r') --lineLen;
+		raw[lineLen] = '\0';
 		char parse[256];
 		strncpy(parse, raw, sizeof(parse) - 1);
 		parse[sizeof(parse) - 1] = '\0';
@@ -555,5 +576,6 @@ void NativeConfig_Save(void)
 		WriteEntryLine(f, e);
 	}
 
-	fclose(f);
+	if (NativeSettings_Commit(&save, f))
+		g_configIniPresent = true;
 }

@@ -11,6 +11,8 @@
 static struct InstDef *ap_sanity_defs;
 static int ap_sanity_defs_count, ap_sanity_ready, ap_sanity_size;
 static uint64_t ap_sanity_epoch;
+static uintptr_t ap_sanity_route_id;
+static unsigned ap_sanity_visual_revision;
 static struct {
     struct Instance *inst;
     long code;
@@ -20,6 +22,20 @@ static struct {
     unsigned char ordinal, open;
     unsigned short recolour;
 } ap_sanity_objects[512];
+// Built once per accepted LEV. The draw path sees every model instance, most
+// of which have no pickup check. Zero denotes an empty slot, never a pointer.
+// Twice the object capacity guarantees an empty slot even at the hard limit.
+static unsigned short ap_sanity_index[1024];
+
+static unsigned AP_SanityIndexSlot(const struct Instance *inst)
+{
+    unsigned slot = ((uintptr_t)inst >> 2) & 1023u;
+    while (ap_sanity_index[slot] &&
+           ap_sanity_objects[ap_sanity_index[slot] - 1].inst != inst)
+        slot = (slot + 1) & 1023u;
+    return slot;
+}
+
 static long ap_sanity_sent[16384];
 static int ap_sanity_sent_count;
 
@@ -103,7 +119,12 @@ static int AP_SanityEnsure(struct GameTracker *gt)
     // A LEV without instances (Arabian Heights Day) can still carry filled
     // weapon crates (WF1), so only a nonempty table needs its pointer.
     if (!row || (!ap_sanity_defs && ap_sanity_defs_count) || ap_sanity_defs_count < 0 || ap_sanity_defs_count > 512) return 0;
-    if (ap_sanity_ready) return ap_sanity_ready > 0;
+    // The same engine host can serve a standalone race, a leg or a boss.
+    // A row belongs to one track in the immutable admitted plan. Keep an
+    // integer identity only, never dereference a pointer from an old plan.
+    if (ap_sanity_ready && ap_sanity_route_id == (uintptr_t)row) return ap_sanity_ready > 0;
+    ap_sanity_route_id = (uintptr_t)row;
+    ap_sanity_visual_revision = 0;
     ap_sanity_size = 0;
     for (i = 0; i < ap_sanity_defs_count; ++i) {
         struct InstDef *d = &ap_sanity_defs[i];
@@ -152,6 +173,12 @@ static int AP_SanityEnsure(struct GameTracker *gt)
         AP_AppendLog("[AP SANITY] pickup counts differ from the room; sanity disabled on this track\n");
         ap_sanity_size = 0; ap_sanity_ready = -1; return 0;
     }
+    memset(ap_sanity_index, 0, sizeof ap_sanity_index);
+    for (i = 0; i < ap_sanity_size; ++i) {
+        unsigned slot = AP_SanityIndexSlot(ap_sanity_objects[i].inst);
+        if (!ap_sanity_index[slot]) ap_sanity_index[slot] = (unsigned short)(i + 1);
+        ap_sanity_objects[i].recolour = 0;
+    }
     ap_sanity_ready = 1;
     return 1;
 }
@@ -163,7 +190,8 @@ int AP_SanityPickup(struct Instance *inst, struct Driver *driver)
     struct GameTracker *gt = sdata ? sdata->gGT : 0;
     if (!driver || !AP_SanityEnsure(gt)) return 1;
     bot = (driver->actionsFlagSet & ACTION_BOT) != 0;
-    for (i = 0; i < ap_sanity_size; ++i) if (ap_sanity_objects[i].inst == inst) {
+    i = ap_sanity_index[AP_SanityIndexSlot(inst)] - 1;
+    if (i >= 0) {
         long code = ap_sanity_objects[i].code;
         // The bound plan already verified this code against the room. A
         // stopped socket clears network membership, but offline pickups still
@@ -177,6 +205,7 @@ int AP_SanityPickup(struct Instance *inst, struct Driver *driver)
             ap_sanity_sent[at] = code;
             ++ap_sanity_sent_count;
             ap_sanity_objects[i].open = 0;
+            ap_sanity_visual_revision = 0; // also when the check was held offline
             inst->colorRGBA = ap_sanity_objects[i].color;
             inst->alphaScale = ap_sanity_objects[i].alpha;
             ap_sanity_objects[i].recolour = AP_SanityTag(AP_PAD_LOOK_DONE, AP_SANITY_VISIBILITY);
@@ -189,22 +218,29 @@ int AP_SanityPickup(struct Instance *inst, struct Driver *driver)
 void AP_SanityTick(struct GameTracker *gt)
 {
     int i, active = AP_SanityEnsure(gt);
-    if (active) for (i = 0; i < ap_sanity_size; ++i) {
+    if (!active) return;
+    unsigned revision = AP_PadRedrawGen();
+    if (ap_sanity_visual_revision == revision) return;
+    for (i = 0; i < ap_sanity_size; ++i) {
         int open = !AP_SanityAlreadySent(ap_sanity_objects[i].code);
         ap_sanity_objects[i].open = (unsigned char)open;
-        int look = AP_SanityLook(!open, AP_LocationLogicState(ap_sanity_objects[i].code));
+        int look = open ? AP_SanityLook(0, AP_LocationLogicState(ap_sanity_objects[i].code))
+                        : AP_PAD_LOOK_DONE;
         ap_sanity_objects[i].recolour = AP_SanityTag(look, AP_SANITY_VISIBILITY);
     }
+    ap_sanity_visual_revision = revision;
 }
 
 unsigned AP_SanityRecolourTag(struct Instance *inst)
 {
     int i;
     struct GameTracker *gt = sdata ? sdata->gGT : 0;
-    if (ap_sanity_ready <= 0 || !AP_SanityRoute(gt)) return 0;
-    for (i = 0; i < ap_sanity_size; ++i)
-        if (ap_sanity_objects[i].inst == inst) return ap_sanity_objects[i].recolour;
-    return 0;
+    if (ap_sanity_ready <= 0 || !inst) return 0;
+    i = ap_sanity_index[AP_SanityIndexSlot(inst)] - 1;
+    if (i < 0 || !ap_sanity_objects[i].recolour ||
+        ap_sanity_epoch != ap_content_plan_epoch() ||
+        ap_sanity_route_id != (uintptr_t)AP_SanityRoute(gt)) return 0;
+    return ap_sanity_objects[i].recolour;
 }
 
 #ifdef CTR_NATIVE
@@ -215,7 +251,9 @@ void AP_SanityDrawNumbers(void)
     int i;
     if (!g_config.sanityNumbers || !sdata || !(gt = sdata->gGT) ||
         sdata->Loading.stage != LOAD_IDLE || gt->numPlyrCurrGame != 1 ||
-        (gt->gameMode1 & PAUSE_ALL) || ap_sanity_ready <= 0 || !AP_SanityRoute(gt))
+        (gt->gameMode1 & PAUSE_ALL) || ap_sanity_ready <= 0 ||
+        ap_sanity_epoch != ap_content_plan_epoch() ||
+        ap_sanity_route_id != (uintptr_t)AP_SanityRoute(gt))
         return;
     view = &gt->pushBuffer[0].matrix_ViewProj;
     gte_SetRotMatrix(view);

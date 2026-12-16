@@ -17,6 +17,13 @@ static int mixedAssets;
 static int denyOfflinePackage;
 static int checkpointRefusal;
 static int fillActive;
+static int weighted;
+static unsigned savedId, restoredId;
+int AP_RelicRuntimeActive(void) { return weighted; }
+unsigned AP_RelicQuickSaveId(void) { return weighted ? 42u : 0u; }
+void AP_RelicQuickSaved(unsigned id) { savedId = id; }
+int AP_RelicQuickCanRestore(unsigned id) { return weighted ? id && id == savedId : !id; }
+void AP_RelicQuickRestore(void) { restoredId = savedId; }
 static uint64_t roomIdentity;
 static char refusal[80];
 static struct CustomTrackResidentSource resident;
@@ -44,7 +51,7 @@ int NativeCheckpoint_Restore(const void *src, int size, int allowFillCheckpoint)
 {
 	u32 marker;
 	assert(size == NativeCheckpoint_GetSize());
-	assert(allowFillCheckpoint == fillActive);
+	assert(allowFillCheckpoint == (fillActive || weighted));
 	memcpy(&marker, src, sizeof marker);
 	assert(marker == 42);
 	if (denyOfflinePackage)
@@ -265,6 +272,14 @@ int main(void)
 	save();
 	loadExpect(NULL);
 	fillActive = 0;
+	weighted = 1;
+	save();
+	loadExpect(NULL);
+	assert(restoredId == 42);
+	savedId = 0;
+	loadExpect("STATE NOT LOADED: OTHER ATTEMPT");
+	weighted = 0;
+	loadExpect("STATE NOT LOADED: OTHER ATTEMPT");
 
 	assert(NativeCheckpointFile_WriteSingle(NATIVE_SAVESTATE_QUICK_PATH, &oldCheckpoint,
 	                                        sizeof oldCheckpoint, 0, 0));

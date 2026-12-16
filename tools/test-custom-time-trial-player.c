@@ -20,6 +20,7 @@ void AP_ContentCupOnLoadRequested(int levelID);
 void AP_HubSaveBoxCloseForLoad(void);
 void AP_DeathLinkOnRaceEnd(struct GameTracker *gGT, struct Driver *player);
 int AP_TrackFillOfflineTarget(int tier);
+int AP_RelicRuntimeActive(void) { return 0; }
 #include "test-custom-time-trial.c"
 
 void AP_CupSweepOnLoadRequested(int levelID)

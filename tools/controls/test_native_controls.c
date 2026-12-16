@@ -89,6 +89,7 @@ int NativeText_Active(void)
 
 // native_controls.c comes first: the input layer reads the assignment from it.
 #include <platform/native_controls.c>
+#define AP_PROBE_CALL(id, call) call
 #include <platform/native_input.c>
 
 // Real storage, not pointers into SetupDevices' locals.

@@ -1744,9 +1744,9 @@ int ctr_cfg_warp_stage2_unlocked(int physPadLevelID)
 // ── A3-17: unlock reasons in the AP log feed ────────────────────────────────
 // The engine half of ap_unlock_reasons_logic.h: snapshot what is open (pads,
 // stage 2, hub doors, Wumpa Shop shelves, boss garages), diff against the last
-// snapshot, and queue the unlock reasons. Runs after each
-// drained received item (AP_UnlockReasonsAfterItem, from the drain loop in
-// ap_hooks_net.c) and once per frame after AP_FeedEndDrain
+// snapshot, and queue the unlock reasons. Runs after each live
+// receipt (AP_UnlockReasonsAfterItem, from the drain loop in
+// ap_hooks_net.c) and at batch boundaries
 // (AP_UnlockReasonsEndDrain), so the reason line lands directly behind the
 // receipt line of the item that caused it. Everything the watch reads is a
 // received-item tally (ap_recv_count, the character unlocks, the Wumpa
@@ -1852,7 +1852,7 @@ static const char *AP_UnlockEventName(const AP_UnlockEvent *ev)
 	return "?";
 }
 
-static void AP_UnlockWatchCapture(AP_UnlockWatch *w)
+static void AP_UnlockWatchCapture(AP_UnlockWatch *w, int includeShop)
 {
 	int slot, d, g, h, s;
 	long long lifetime;
@@ -1897,7 +1897,7 @@ static void AP_UnlockWatchCapture(AP_UnlockWatch *w)
 	// The lifetime total lives in room storage; until its Get reply lands the
 	// shop watch stays unknown so the first resolved read becomes the silent
 	// baseline rather than a burst of false "stock open" lines.
-	if (ap_net_wumpa_ready() && AP_WumpaShopUsable(&ctr_wumpa_shop))
+	if (includeShop && ap_net_wumpa_ready() && AP_WumpaShopUsable(&ctr_wumpa_shop))
 	{
 		w->shopKnown = 1;
 		lifetime = ap_net_wumpa_lifetime();
@@ -1917,7 +1917,7 @@ static void AP_UnlockWatchCapture(AP_UnlockWatch *w)
 //   (the batch's fruit credit is committed only after the loop), so a
 //   per-item diff can only contain item-caused transitions.
 //
-//   FRAME_QUIET (before the drain, and after it when nothing was drained):
+//   FRAME_QUIET (before the drain and on feed or room transitions):
 //   reports ordinary shop shelves only (race-finish banking is the one announced
 //   non-item opening) and silently adopts every other change. Running it
 //   right BEFORE the drain rebases whatever the poll or a reconcile resolved
@@ -1942,7 +1942,8 @@ static void AP_UnlockReasonsUpdate(int mode)
 	                  2 * AP_UNLOCK_PAD_COUNT + AP_UNLOCK_SHOP_HUBS];
 	int count;
 
-	AP_UnlockWatchCapture(&now);
+	AP_PerfSectionBegin(AP_PERF_SEC_UNLOCK);
+	AP_UnlockWatchCapture(&now, mode != AP_UNLOCK_MODE_ITEM);
 	if (mode == AP_UNLOCK_MODE_ITEM)
 	{
 		now.shopKnown = ap_unlock_watch.shopKnown;
@@ -2018,6 +2019,7 @@ static void AP_UnlockReasonsUpdate(int mode)
 
 	ap_unlock_watch = now;
 	ap_unlock_watch_valid = 1;
+	AP_PerfSectionEnd(AP_PERF_SEC_UNLOCK);
 }
 
 void AP_UnlockReasonsAfterItem(void)

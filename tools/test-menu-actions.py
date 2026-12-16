@@ -148,6 +148,7 @@ tracker = r'''
 typedef struct { int physical, destination, kind, x,y,cx,cy,cw,ch; } AP_TrackerNode;
 static struct {
     int open,hub,tab,focus,pinned,count,acts_open,acts_cursor,checks_open,checks_page,checks_detail,shop_open;
+    int list_page, route_index;
     float mouse_x,mouse_y; unsigned mouse_buttons;
     ap_padact_list acts; AP_TrackerNode nodes[4];
     AP_TrackerCardPosition cards[4];
@@ -174,15 +175,18 @@ void AP_TrackerBuildNodes(int resetFocus) {
         ap_tracker.focus = first >= 0 ? first : 0;
     }
 }
-void AP_TrackerDraw(void) {}
+void AP_TrackerRender(void) {}
 void AP_TrackerActivitiesBuild(void) {
     ap_tracker.acts.count=1; ap_tracker.acts.reason[0]=AP_PADACT_OPEN;
 }
 int AP_TrackerLaunchEnabled(void) { return launchEnabled; }
 int AP_TrackerLaunchBegin(int h,int p,int d,int a,int m) { launches++; return 1; }
 int AP_TrackerRacersOn(void) { return 0; }
+int AP_TrackerWumpaCount(void) { return 7; }
+int ap_net_hint_count(void) { return 0; }
 int NativeRenderer_DisplayRectToWindow(int x,int y,int w,int h,int *a,int *b,int *c,int *d) { return 0; }
 '''
+tracker += function('ap/ap_tracker.c', '#define AP_TRACKER_LIST_ROWS') + '\n'
 tracker += function('ap/ap_tracker.c', 'int AP_TrackerMenuFrame(void)')
 tracker += r'''
 static void tracker_tests(void) {
@@ -257,6 +261,16 @@ static void tracker_tests(void) {
     assert(AP_TrackerMenuFrame() && !ap_tracker.shop_open && !(sdata->AnyPlayerTap & BTN_START));
     ap_tracker.tab=AP_TRACKER_TAB_ITEMS; sdata->buttonTapPerPlayer[0]=BTN_SQUARE;
     assert(AP_TrackerMenuFrame() && !ap_tracker.checks_open);
+    sdata->buttonTapPerPlayer[0]=BTN_R1;
+    assert(AP_TrackerMenuFrame() && ap_tracker.tab==AP_TRACKER_TAB_WUMPA);
+    sdata->buttonTapPerPlayer[0]=BTN_RIGHT;
+    assert(AP_TrackerMenuFrame() && ap_tracker.route_index==1);
+    sdata->buttonTapPerPlayer[0]=BTN_DOWN;
+    assert(AP_TrackerMenuFrame() && ap_tracker.list_page==1 && ap_tracker.route_index==0);
+    sdata->buttonTapPerPlayer[0]=BTN_R1;
+    assert(AP_TrackerMenuFrame() && ap_tracker.tab==AP_TRACKER_TAB_HINTS && ap_tracker.list_page==0);
+    sdata->buttonTapPerPlayer[0]=BTN_UP;
+    assert(AP_TrackerMenuFrame() && ap_tracker.list_page==0);
     ap_tracker.tab=0; sdata->buttonTapPerPlayer[0]=BTN_R1;
     ap_tracker.count=4;
     ap_tracker.cards[0]=(AP_TrackerCardPosition){1,0};

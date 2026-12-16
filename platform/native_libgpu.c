@@ -38,6 +38,9 @@ int ClearImage2(RECT16 *rect, uint8_t r, uint8_t g, uint8_t b)
 int DrawSync(int mode)
 {
 	(void)mode;
+#ifdef CTR_AP
+	AP_ProbeMark draw = AP_PerfProbeStart();
+#endif
 
 	NativeRenderer_UpdateVRAM();
 	if (NativeGpu_HasPendingSplits())
@@ -53,6 +56,9 @@ int DrawSync(int mode)
 	{
 		drawsync_callback();
 	}
+#ifdef CTR_AP
+	AP_PerfProbeStop(AP_PROBE_DRAW, draw);
+#endif
 
 	return 0;
 }

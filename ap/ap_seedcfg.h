@@ -19,6 +19,7 @@
 // lock needed.
 
 #include "ap_boss_venue.h"
+#include "ap_relic_config.h"
 #include "ap_crystal_checks.h"
 #include "ap_cup_sweeps.h"
 #include "ap_lap_checks.h"
@@ -494,6 +495,7 @@ typedef struct
 typedef struct
 {
 	int schema_version; // 0 = not parsed -> Phase-1 fallback everywhere
+	ctr_relic_config relic_boxes;
 	// Set when the parsed schema_version exceeds CTR_CFG_SCHEMA_KNOWN (issue #8):
 	// the seed is from a newer apworld than this build. Drives the loud on-screen
 	// "update the client" banner. Reset to 0 at the top of every parse.

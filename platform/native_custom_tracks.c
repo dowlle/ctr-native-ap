@@ -1,6 +1,7 @@
 #ifdef CTR_CUSTOM_TRACKS
 
 #include <platform/native_custom_tracks.h>
+#include <platform/native_custom_content_verify.h>
 #include <platform/native_cortex_asset_pins.h>
 #include <platform/native_sha256.h>
 #include <platform/native_custom_finish.h>
@@ -167,7 +168,6 @@ static void CustomTrack_ReleaseStandaloneBytes(void)
 static int CustomTrack_RetainFile(const struct CustomTrackSource *source,
 	                             struct CustomTrackRetainedFile *out)
 {
-	struct NativeSha256Ctx hash;
 	unsigned char digest[NATIVE_SHA256_DIGEST_BYTES];
 	char hex[NATIVE_SHA256_HEX_BYTES];
 	FILE *file;
@@ -184,9 +184,7 @@ static int CustomTrack_RetainFile(const struct CustomTrackSource *source,
 	exact = got == source->verifiedSize && fgetc(file) == EOF && !ferror(file);
 	fclose(file);
 	if (!exact) { free(bytes); return 0; }
-	NativeSha256_Init(&hash);
-	NativeSha256_Update(&hash, bytes, got);
-	NativeSha256_Final(&hash, digest);
+	NativeSha256_Buffer(bytes, got, digest);
 	NativeSha256_ToHex(digest, hex);
 	if (!NativeSha256_HexEquals(hex, source->expectedHash))
 	{
@@ -390,7 +388,6 @@ static int CustomTrack_DescriptorIsCortex(void)
 static unsigned char *CustomTrack_ReadMusicFile(const char *path, unsigned long expectedBytes,
                                                 const char *sha256, size_t *size, const char **error)
 {
-	struct NativeSha256Ctx ctx;
 	unsigned char digest[NATIVE_SHA256_DIGEST_BYTES];
 	char hex[NATIVE_SHA256_HEX_BYTES];
 	long length;
@@ -415,9 +412,7 @@ static unsigned char *CustomTrack_ReadMusicFile(const char *path, unsigned long 
 		return NULL;
 	}
 	fclose(f);
-	NativeSha256_Init(&ctx);
-	NativeSha256_Update(&ctx, bytes, (size_t)length);
-	NativeSha256_Final(&ctx, digest);
+	NativeSha256_Buffer(bytes, (size_t)length, digest);
 	NativeSha256_ToHex(digest, hex);
 	if (!NativeSha256_HexEquals(sha256, hex))
 	{
@@ -1165,7 +1160,19 @@ const char *CustomTrack_ServeFaultReason(void)
 	return s_customTrackServeFault[0] != '\0' ? s_customTrackServeFault : NULL;
 }
 
-int CustomTrack_ApplySeedDescriptor(const struct CustomTrackSeedDescriptor *d)
+// For a loadable pair already in memory, check the exact bytes that will be
+// retained. A caller-supplied digest or a path alone cannot arm the loader.
+static void CustomTrack_VerifyBuffer(struct CustomTrackSource *source, const unsigned char *bytes, size_t size)
+{
+	unsigned char digest[NATIVE_SHA256_DIGEST_BYTES];
+	char hex[NATIVE_SHA256_HEX_BYTES];
+	NativeSha256_Buffer(bytes, size, digest);
+	NativeSha256_ToHex(digest, hex);
+	source->verdict = NativeSha256_HexEquals(hex, source->expectedHash) ? CTR_CT_VERDICT_OK : CTR_CT_VERDICT_HASH_MISMATCH;
+	source->verifiedSize = source->verdict == CTR_CT_VERDICT_OK ? (u32)size : 0;
+}
+
+static int CustomTrack_ApplyDescriptor(const struct CustomTrackSeedDescriptor *d, const struct CustomContentOwnedPair *pair)
 {
 	const char *why = NULL;
 	int cupID;
@@ -1184,7 +1191,7 @@ int CustomTrack_ApplySeedDescriptor(const struct CustomTrackSeedDescriptor *d)
 	// than from a connect callback, because the parse has no hook of its own;
 	// re-hashing a multi-MiB track 60 times a second is not an option, so an
 	// unchanged descriptor must cost a memcmp and nothing else.
-	if (s_haveDescriptor && memcmp(&s_descriptor, d, sizeof(s_descriptor)) == 0)
+	if (!pair && s_haveDescriptor && memcmp(&s_descriptor, d, sizeof(s_descriptor)) == 0)
 		return s_customTrackConfig.contentVerified;
 	if (CustomTrack_LatchHoldsPackage())
 		return 0;
@@ -1274,8 +1281,16 @@ int CustomTrack_ApplySeedDescriptor(const struct CustomTrackSeedDescriptor *d)
 		CustomTrack_Log("[CustomTracks] event race grids %d karts (track reports %d spawn slots, clamped to %d..%d)\n",
 		                s_customTrackConfig.raceFieldSize, d->flagSpawns, CTR_CT_FIELD_MIN, CTR_CT_FIELD_MAX);
 
-	CustomTrack_VerifySource(&s_customTrackVrm, "vrm");
-	CustomTrack_VerifySource(&s_customTrackLev, "lev");
+	if (pair)
+	{
+		CustomTrack_VerifyBuffer(&s_customTrackVrm, pair->vrm, pair->vrmBytes);
+		CustomTrack_VerifyBuffer(&s_customTrackLev, pair->lev, pair->levBytes);
+	}
+	else
+	{
+		CustomTrack_VerifySource(&s_customTrackVrm, "vrm");
+		CustomTrack_VerifySource(&s_customTrackLev, "lev");
+	}
 
 	if (s_customTrackVrm.verdict != CTR_CT_VERDICT_OK || s_customTrackLev.verdict != CTR_CT_VERDICT_OK)
 	{
@@ -1311,6 +1326,40 @@ int CustomTrack_ApplySeedDescriptor(const struct CustomTrackSeedDescriptor *d)
 	CustomTrack_Log("[CustomTracks] host slot %d serves custom bytes ONLY for that race; its retail "
                         "race pad still loads retail bytes\n",
                         d->hostLevelID);
+	return 1;
+}
+
+int CustomTrack_ApplySeedDescriptor(const struct CustomTrackSeedDescriptor *d)
+{
+	return CustomTrack_ApplyDescriptor(d, NULL);
+}
+
+int CustomTrack_StageMeasuredRace(const struct CustomTrackSeedDescriptor *d,
+                                  const struct CustomTrackRaceContext *context,
+                                  struct CustomContentOwnedPair *pair)
+{
+	if (!d || !d->standalone || !CustomRaceContext_Valid(context) || context->retail ||
+	    context->hostLevelID != d->hostLevelID || context->laps != d->laps ||
+	    !NativeSha256_HexEquals(d->levSha256, context->levSha256) ||
+	    !NativeSha256_HexEquals(d->vrmSha256, context->vrmSha256) ||
+	    !pair || !pair->report.loadable || !pair->lev || !pair->vrm || pair->lev == pair->vrm ||
+	    !pair->levBytes || pair->levBytes > CUSTOM_TRACK_RETAINED_FILE_MAX ||
+	    !pair->vrmBytes || pair->vrmBytes > CUSTOM_TRACK_RETAINED_FILE_MAX ||
+	    pair->report.levBytes != pair->levBytes || pair->report.vrmBytes != pair->vrmBytes ||
+	    !NativeSha256_HexEquals(pair->report.levSha256, context->levSha256) ||
+	    !NativeSha256_HexEquals(pair->report.vrmSha256, context->vrmSha256))
+		return 0;
+	// Validate the full transition before replacing the previous leg's bytes.
+	struct CustomTrackRaceLatch next = s_standaloneRace;
+	if (!(s_cupLegSwitch ? CustomRaceLatch_StageNext(&next, context) : CustomRaceLatch_Stage(&next, context)))
+		return 0;
+	if (!CustomTrack_ApplyDescriptor(d, pair)) return 0;
+	s_standaloneLev.bytes = pair->lev;
+	s_standaloneLev.size = (u32)pair->levBytes;
+	s_standaloneVrm.bytes = pair->vrm;
+	s_standaloneVrm.size = (u32)pair->vrmBytes;
+	memset(pair, 0, sizeof *pair);
+	s_standaloneRace = next;
 	return 1;
 }
 

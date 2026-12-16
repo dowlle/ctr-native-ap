@@ -47,6 +47,22 @@ class VersionResourceGateTests(unittest.TestCase):
             PACKAGE.require_version_resource(sample_pe(data_size=0))
 
 
+class ContributionBuildTests(unittest.TestCase):
+    def test_player_requires_each_component(self):
+        parts = PACKAGE.CONTRIBUTION_MARKERS
+        PACKAGE.require_contribution_variant(b'\0'.join(parts), 'ap')
+        for part in parts:
+            with self.subTest(part=part), self.assertRaises(ValueError):
+                PACKAGE.require_contribution_variant(b'\0'.join(p for p in parts if p != part), 'ap')
+
+    def test_other_clients_omit_all_components(self):
+        for variant in ('vanilla', 'authoring', 'authoring-client'):
+            PACKAGE.require_contribution_variant(b'', variant)
+            for part in PACKAGE.CONTRIBUTION_MARKERS:
+                with self.subTest(variant=variant, part=part), self.assertRaises(ValueError):
+                    PACKAGE.require_contribution_variant(part, variant)
+
+
 class ReleaseTitleGateTests(unittest.TestCase):
     def test_plain_title_passes(self):
         PACKAGE.require_release_title(b"\0Crash Team Racing - CTR-AP v0.3.0-alpha2\0")

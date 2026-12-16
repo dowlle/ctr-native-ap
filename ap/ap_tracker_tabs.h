@@ -2,8 +2,8 @@
 #define AP_TRACKER_TABS_H
 
 // Pure tab and racer-row model for the enlarged Adventure tracker. The five hub
-// maps come first, then the RACERS and ITEMS tabs, all on the one L1/R1 cycle.
-// A tab with nothing to show for the seed is skipped rather than drawn empty.
+// maps come first. Hints always reports the server state. The route list
+// appears only when the room has individual Reach 10 Wumpa locations.
 // Kept free of engine types so tools/test-tracker-tabs.c exercises the same
 // rules the tracker draws from.
 
@@ -12,6 +12,8 @@ enum
 {
 	AP_TRACKER_TAB_RACERS = AP_TRACKER_TAB_HUBS,
 	AP_TRACKER_TAB_ITEMS,
+	AP_TRACKER_TAB_WUMPA,
+	AP_TRACKER_TAB_HINTS,
 	AP_TRACKER_TAB_COUNT
 };
 
@@ -29,20 +31,22 @@ static inline int AP_TrackerRacersTabPure(int phasePresent, int characterUnlocks
 	return (phasePresent && (characterUnlocks || racerLocks)) || hitOn ? 1 : 0;
 }
 
-static inline int AP_TrackerTabShownPure(int tab, int racersOn, int itemsOn)
+static inline int AP_TrackerTabShownPure(int tab, int racersOn, int wumpaOn)
 {
 	if (tab >= 0 && tab < AP_TRACKER_TAB_HUBS)
 		return 1;
 	if (tab == AP_TRACKER_TAB_RACERS)
 		return racersOn ? 1 : 0;
-	if (tab == AP_TRACKER_TAB_ITEMS)
-		return itemsOn ? 1 : 0;
+	if (tab == AP_TRACKER_TAB_WUMPA)
+		return wumpaOn ? 1 : 0;
+	if (tab == AP_TRACKER_TAB_ITEMS || tab == AP_TRACKER_TAB_HINTS)
+		return 1;
 	return 0;
 }
 
 // Next shown tab in direction dir (<0 left, otherwise right), wrapping. The hub
 // tabs are always shown, so this always lands on a real tab.
-static inline int AP_TrackerTabStepPure(int tab, int dir, int racersOn, int itemsOn)
+static inline int AP_TrackerTabStepPure(int tab, int dir, int racersOn, int wumpaOn)
 {
 	int i;
 	if (tab < 0 || tab >= AP_TRACKER_TAB_COUNT)
@@ -50,7 +54,7 @@ static inline int AP_TrackerTabStepPure(int tab, int dir, int racersOn, int item
 	for (i = 0; i < AP_TRACKER_TAB_COUNT; i++)
 	{
 		tab = (tab + (dir < 0 ? AP_TRACKER_TAB_COUNT - 1 : 1)) % AP_TRACKER_TAB_COUNT;
-		if (AP_TrackerTabShownPure(tab, racersOn, itemsOn))
+		if (AP_TrackerTabShownPure(tab, racersOn, wumpaOn))
 			return tab;
 	}
 	return 0;
@@ -58,9 +62,9 @@ static inline int AP_TrackerTabStepPure(int tab, int dir, int racersOn, int item
 
 // A tab that stops being shown while the tracker is open (a seed swap) falls
 // back to the hub map the player was last on.
-static inline int AP_TrackerTabSettlePure(int tab, int hub, int racersOn, int itemsOn)
+static inline int AP_TrackerTabSettlePure(int tab, int hub, int racersOn, int wumpaOn)
 {
-	if (AP_TrackerTabShownPure(tab, racersOn, itemsOn))
+	if (AP_TrackerTabShownPure(tab, racersOn, wumpaOn))
 		return tab;
 	return hub >= 0 && hub < AP_TRACKER_TAB_HUBS ? hub : 0;
 }

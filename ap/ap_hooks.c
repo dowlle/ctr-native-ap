@@ -202,14 +202,12 @@ int Platform_InputRawKeyDown(int scancode);
 // One handle for the whole run. Each line used to be its own fopen/fputs/
 // fclose on the game thread, and field logs show that open/close pair costing
 // up to about a second on some Windows hosts (logio= on the PERF lines). The
-// handle is opened once, in append mode like before, and every line is flushed
-// straight away: that is one write call instead of an open and a close, and a
-// line is in the file the moment AP_AppendLog returns, so a crash or a killed
-// process loses nothing and the crash reporter (ap_crash.c), which appends
-// through its own handle, still lands after the last line.
+// handle is opened once. AP_AppendLog immediately flushes live diagnostics.
+// Only silent initial inventory replay groups receipt lines until the last
+// item in the same drain. A crash mid-drain can lose that replay log tail.
 static FILE *ap_log_file = NULL;
 
-static void AP_AppendLog(const char *msg)
+static void AP_WriteLogLine(const char *msg, int flushNow)
 {
 	// [AP PERF] LOG_IO section: the line write on the game thread, summed across
 	// all lines the frame writes.
@@ -241,10 +239,15 @@ static void AP_AppendLog(const char *msg)
 	if (ap_log_file)
 	{
 		fputs(msg, ap_log_file);
-		fflush(ap_log_file);
+		if (flushNow) fflush(ap_log_file);
 	}
 
 	AP_PerfSectionEnd(AP_PERF_SEC_LOG_IO);
+}
+
+static void AP_AppendLog(const char *msg)
+{
+	AP_WriteLogLine(msg, 1);
 }
 
 // Clean exit (Platform_Shutdown): let the background writer finish the last
@@ -253,6 +256,9 @@ static void AP_AppendLog(const char *msg)
 // reopens the handle.
 void AP_ShutdownFiles(void)
 {
+#if defined(CTR_CUSTOM_TRACKS) && defined(CTR_CUSTOM_PACKAGES)
+	AP_ContentShutdownPreflight();
+#endif
 	ap_file_writer_flush(2000);
 	if (ap_log_file != NULL)
 	{

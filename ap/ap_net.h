@@ -26,8 +26,24 @@ void ap_net_poll(void);
 // 1 once the slot handshake has completed.
 int  ap_net_is_connected(void);
 
+// Server-saved hints for this slot. A negative count distinguishes a missing
+// snapshot from a valid empty list. Resolve names only for visible rows.
+typedef struct {
+    int found, local_check, local_item;
+    int64_t location;
+    char item[160], check[224], recipient[80], finder[80];
+} APNetHint;
+enum { AP_HINTS_UNAVAILABLE = -1, AP_HINTS_WAITING = -2 };
+int ap_net_hint_count(void);
+int ap_net_hint(int index, APNetHint *out);
+
 // Game -> server.
 void ap_net_send_location(long long location_code); // LocationChecks([code])
+// Includes attempts suppressed by a temporary hold or transport failure.
+unsigned ap_net_send_attempts(void);
+void ap_net_set_journal_timer(void (*timer)(int begin));
+// Optional measurement only. A response never settles a check via this hook.
+void ap_net_set_response_timer(void (*timer)(double elapsed_ms));
 void ap_net_send_goal(void);                         // StatusUpdate(GOAL)
 // While held, ap_net_send_location and ap_net_send_goal do nothing: a custom
 // Arcade race has no room identity, so nothing it does may reach the room. The

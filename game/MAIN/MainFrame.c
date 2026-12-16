@@ -301,6 +301,11 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
 			}
 		}
 
+#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+		// Commit the next visible face only after physics has applied hits
+		// against the faces the player saw on the previous frame.
+		AP_RelicRuntimeTick(gGT);
+#endif
 #if defined(CTR_NATIVE)
 		BOTS_UpdateGlobals();
 #endif

@@ -37,9 +37,20 @@ int main(void)
 	items[AP_VF_PC_FIRST + 4 * 4 + 3] = 1;
 	items[AP_VF_CHARACTER_FIRST + 4] = 1;
 	OK("per-racer gate rejects split boost/stats", !AP_VerifyCapabilityGate(&o, items, -1, 2, 1));
+	OK("Sapphire rejects split ranks", !AP_VerifyCapabilityGate(&o, items, -1, 2, 2));
 	items[AP_VF_PC_FIRST + 0 * 4 + 1] = 1;
 	items[AP_VF_PC_FIRST + 0 * 4 + 2] = 1;
+	OK("Sapphire allows zero Turning", AP_VerifyCapabilityGate(&o, items, -1, 2, 2));
 	items[AP_VF_PC_FIRST + 0 * 4 + 3] = 1;
+	OK("Gold needs more speed", !AP_VerifyCapabilityGate(&o, items, -1, 2, 3));
+	items[AP_VF_PC_FIRST + 1] = items[AP_VF_PC_FIRST + 2] = 2;
+	OK("Gold opens at 221", AP_VerifyCapabilityGate(&o, items, -1, 2, 3));
+	OK("Perfect requires Turning", !AP_VerifyCapabilityGate(&o, items, -1, 2, 5));
+	items[AP_VF_PC_FIRST + 3] = 2;
+	OK("Perfect opens with Turning", AP_VerifyCapabilityGate(&o, items, -1, 2, 5));
+	OK("Platinum still closed", !AP_VerifyCapabilityGate(&o, items, -1, 2, 4));
+	items[AP_VF_PC_FIRST + 1] = items[AP_VF_PC_FIRST + 2] = 3;
+	OK("Platinum opens at 332", AP_VerifyCapabilityGate(&o, items, -1, 2, 4));
 	OK("one racer satisfying every term opens gate", AP_VerifyCapabilityGate(&o, items, -1, 2, 1));
 	OK("Cortex-locked gate does not borrow Crash ranks", !AP_VerifyCapabilityGate(&o, items, 1, 2, 1));
 

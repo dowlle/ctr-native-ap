@@ -1064,19 +1064,25 @@ struct WlParser
 		}
 		if (tag == "cap")
 		{
-			if (arity != 2 && arity != 3)
+			if (arity < 2 || arity > 4)
 				return fail("cap has wrong arity"), -1;
 			if (!exact_int(t[1], 0, 3, &x))
 				return fail("cap boost is not an integer 0..3"), -1;
 			if (!exact_int(t[2], -1, 15, &y))
 				return fail("cap racer is not an integer -1..15"), -1;
-			if (arity == 3)
+			if (arity >= 3)
 			{
 				if (wl->version < 2)
 					return fail("cap stats requires version 2"), -1;
 				long long stats;
 				if (!exact_int(t[3], 0, 2, &stats))
 					return fail("cap stats mode is not an integer 0..2"), -1;
+				if (arity == 4) {
+					long long profile;
+					if (!stats || !exact_int(t[4], 2, 5, &profile))
+						return fail("invalid Relic stat profile"), -1;
+					stats += (profile - 1) * 4;
+				}
 				return new_node(AP_WL_T_STATCAP, (long)x, (long)y, (long)stats);
 			}
 			return new_node(AP_WL_T_CAP, (long)x, (long)y, 0);
@@ -1483,6 +1489,7 @@ void ap_seedcfg_parse_json(const nlohmann::json &j)
 
 	// Reset to a clean state; identity warp map; type:0 reqs (= native vanilla).
 	ctr_cfg.schema_version = 0;
+	ctr_cfg.relic_boxes = ctr_relic_config{};
 	ctr_cfg.schema_newer = 0;
 	ctr_cfg.box_placement_state = 0;
 	ctr_cfg.box_placement_refused = 0;
@@ -1892,6 +1899,7 @@ extern "C" void ap_seedcfg_reject_late(const char *reason)
 	// rejection leaves: the whole config inactive, no encounter data reachable,
 	// the flag raised and the reason visible.
 	ctr_cfg.schema_version = 0;
+	ctr_cfg.relic_boxes = ctr_relic_config{};
 	ctr_cfg.schema_newer = 0; // a refused room shows its reason, not the update banner
 	ctr_cfg.hit.valid = 0;
 	hit_reject("%s", (reason != NULL && reason[0] != '\0')

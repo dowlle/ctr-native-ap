@@ -26,6 +26,13 @@ static ctr_content_package package;
 static int born, thread_count;
 static int asset_reads;
 static const char *asset_dir;
+#ifndef CTR_TEST_RELIC_RUNTIME
+int AP_RelicRuntimeHit(struct GameTracker *g, struct Driver *d, struct Instance *inst)
+{
+	(void)g; (void)d; (void)inst;
+	return 0;
+}
+#endif
 
 uint64_t ap_content_plan_epoch(void) { return 1; }
 const ctr_content_pad *ap_content_plan_pad(int index) { assert(index == 3); return &pad; }
@@ -95,6 +102,7 @@ struct Instance *INSTANCE_Birth3D(struct Model *model, const char *name, struct 
 	       (!strcmp(name, "ap-fill-crate") || !strcmp(name, "ap-fill-weapon") || !strcmp(name, "ap-fill-fruit")));
 	struct Instance *inst = &instances[born++];
 	memset(inst, 0, sizeof *inst);
+	snprintf(inst->name, sizeof inst->name, "%s", name);
 	memset(inst->matrix.m, 0x7a, sizeof inst->matrix.m);
 	inst->model = model;
 	inst->scale = (SVec3){{0x1000, 0x1000, 0x1000}};
@@ -128,13 +136,83 @@ void LOAD_RunPtrMap(char *body, int *slots, int count)
 	for (int i = 0; i < count; ++i)
 		*(u32 *)(body + (slots[i] & ~3)) += (uintptr_t)body;
 }
+static int uploads, registered;
+static AP_RelicPixel pages[2][256][256];
 TextureID NativeRenderer_CreateRGBATextureChecked(int w, int h, u8 *rgba)
 {
 	assert(w == 256 && h == 256 && rgba[3] == 255 && rgba[4 * (128 * 256) + 3] == 255);
-	static int attempts;
-	return ++attempts == 1 ? 0 : 42;
+	++uploads;
+	if (uploads == 1 || uploads == 4) return 0;
+	if (uploads == 2) return 42;
+	assert(uploads == 3 || uploads == 5);
+	memcpy(pages[registered], rgba, sizeof pages[0]);
+	return 43 + registered;
 }
 void NativeGpu_SetTimeCrateTexture(unsigned id, int w, int h) { assert(id == 42 && w == 256 && h == 256); }
+void NativeGpu_SetRelicTexture(unsigned page, unsigned id)
+{
+	assert(page == registered + 1 && id == registered + 43);
+	++registered;
+}
+
+static void check_relic_digits(void)
+{
+	// No disc required for these checks on the type geometry.
+	unsigned mask_hashes[21];
+	for (int v = -10; v <= 10; ++v) {
+		unsigned h = 1;
+		for (int y = 0; y < 64; ++y)
+			for (int x = 0; x < 64; ++x)
+				h = h * 33u + AP_RelicInk(v, x, y);
+		for (int k = 0; k < v + 10; ++k)
+			assert(h != mask_hashes[k]);
+		mask_hashes[v + 10] = h;
+		if (v < 0) assert(AP_RelicInk(v, 10, 32));
+	}
+}
+
+static void check_relic_pages(void)
+{
+	const int reads = asset_reads;
+	assert(!AP_RelicArtPrepare() && registered == 1);
+	assert(!AP_RelicArtModel(1, 0)); // one missing page blocks the whole set
+	assert(AP_RelicArtPrepare() && registered == 2);
+	assert(AP_RelicArtPrepare() && uploads == 5 && reads == asset_reads);
+	assert(!AP_RelicArtModel(-11, 0) && !AP_RelicArtModel(11, 1));
+	for (int v = -10; v <= 10; v++) {
+		const int p = v < 0, index = p ? -1 - v : v;
+		const int u = 64 * (index % 4), w = 64 * (index / 4);
+		if (v >= 1 && v <= 3) {
+			assert(AP_RelicArtModel(v, 0) == apFillCrateModels[v-1]);
+			for (int y = 0; y < 64; y++)
+				assert(!memcmp(&pages[p][w+y][u],apRelicSource.retail[v-1][y],64*4));
+		}
+		for (int warn = 0; warn < 2; warn++) {
+			struct Model *m = AP_RelicArtModel(v, warn);
+			struct Instance probe = {.model = m};
+			assert(!AP_RelicArtIsFill(&probe)); // exclude HUD instances
+			memcpy(probe.name, apRelicFillName, sizeof probe.name);
+			assert(AP_RelicArtIsFill(&probe) && m->numHeaders == 2);
+			assert(m->id == (v == 3 ? STATIC_TIME_CRATE_03 : v == 2 ? STATIC_TIME_CRATE_02 : STATIC_TIME_CRATE_01));
+			if (!warn && v >= 1 && v <= 3) continue;
+			for (int i = 0; i < 22; ++i) {
+				int far = i >= 20;
+				struct TextureLayout *t = m->headers[far].ptrTexLayout[far ? i-20 : i];
+				assert((t->tpage & (AP_TPAGE_TIME_CRATE_BITS | 31)) == (AP_TPAGE_TIME_CRATE_BITS | (p + 1)));
+				if (t->clut == apFillTiles[6].clut) {
+					assert(t->u0 / 16 == 12 + 2 * (v == 0) + warn && t->v0 / 16 == 15);
+				} else if (far && warn) {
+					assert(t->u0 / 32 == index % 8 && t->v0 / 32 == 6 + index / 8);
+				} else {
+					assert(t->u0 / 64 == index % 4 && t->v0 / 64 == index / 4);
+				}
+				assert(pages[p][t->v0][t->u0].a == 255);
+			}
+			assert(pages[p][240][192+16].b > pages[p][240][192].b);
+		}
+	}
+	puts("PASS: verified disc, all 21 variable time boxes, both LODs, warning frames, upload retry");
+}
 
 // WF1b: the retail leaf tests are what the game runs over the filled crates'
 // hitboxes; here they only capture the leaf AP_TrackFillWeaponSearch passes.
@@ -207,6 +285,7 @@ static int break_with(const struct Instance *inst, int modelID, struct Thread *b
 	return RB_CrateWeapon_LInC(def->ptrInstance, breaker, &sps);
 }
 
+#ifndef CTR_TEST_RELIC_RUNTIME
 int main(void)
 {
 	const ctr_content_fill_crate crates[] = {
@@ -233,13 +312,15 @@ int main(void)
 	package.fill_crates = crates;
 	package.fill_crate_count = 3;
 
-	assert(!AP_TrackFillPrepare());
+	check_relic_digits();
+	assert(!AP_RelicArtPrepare() && !AP_RelicArtModel(5, 0));
 	assert(!AP_TrackFillPrepare() && asset_reads == 2);
 	asset_reads = 0;
 	asset_dir = getenv("CTR_TEST_FILL_ASSETS");
 	if (asset_dir) {
 		assert(!AP_TrackFillPrepare()); // transient atlas upload failure
 		assert(AP_TrackFillPrepare());
+		check_relic_pages();
 		assert(apFillCrateModels[0]->id == STATIC_TIME_CRATE_01);
 		assert(apFillCrateModels[1]->id == STATIC_TIME_CRATE_02);
 		assert(apFillCrateModels[2]->id == STATIC_TIME_CRATE_03);
@@ -289,6 +370,7 @@ int main(void)
 			for (int column = 0; column < 3; ++column)
 				assert(instances[i].matrix.m[row][column] == (row == column ? 0x1000 : 0));
 	}
+	if (asset_dir) instances[0].model = AP_RelicArtModel(1, 1);
 	struct Instance before_hit = instances[0];
 	driver.posPrev.x = driver.posCurr.x = 1000 * 256;
 	tracker.gameMode1 |= START_OF_RACE;
@@ -539,3 +621,4 @@ int main(void)
 	}
 	return 0;
 }
+#endif

@@ -62,7 +62,10 @@ assert "AP_LooksReceiveOwned(idx);" in arm and "AP_FxOffer(items[i], ap_net_recv
 received = text("ap/ap_hooks_received.c")
 assert "else if (CTR_AP_CHARACTER_LOOKS && AP_LookForItem(idx) >= 0)" in received
 assert "AP_LooksReceiveNew(idx);" in received
-assert "AP_LOOK_KOMODO_MOE_ITEM_INDEX + 1" in received
+# Progressive Time Crates follows the last look. Both must fit the tally.
+assert "CTR_STATIC_ASSERT(AP_VERIFY_ITEM_INDEX_COUNT > AP_LOOK_KOMODO_MOE_ITEM_INDEX);" in received
+count = int(received.split("#define AP_VERIFY_ITEM_INDEX_COUNT ", 1)[1].split()[0])
+assert count > 216
 
 # --- the runtime module with host seams ----------------------------------------
 source = "\n".join(line for line in text("ap/ap_looks.c").splitlines()

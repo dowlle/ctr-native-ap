@@ -52,7 +52,11 @@ static int AP_ContentPadRacerMet(const ctr_content_pad *p) { (void)p; return 1; 
 static int AP_GateCount(int idx) { return ap_recv_count[idx]; }
 static int AP_BossGarageOpen(int g) { return bossOwn[g]; }
 static int AP_OxideGarageOpen(void) { return oxideOwn; }
-static int ap_net_wumpa_ready(void) { return 0; }
+static int shopReads, timed;
+static int ap_net_wumpa_ready(void) { ++shopReads; return 0; }
+#define AP_PERF_SEC_UNLOCK 1
+static void AP_PerfSectionBegin(int sec) { assert(sec == AP_PERF_SEC_UNLOCK && !timed); timed = 1; }
+static void AP_PerfSectionEnd(int sec) { assert(sec == AP_PERF_SEC_UNLOCK && timed); timed = 0; }
 static long long ap_net_wumpa_lifetime(void) { return 0; }
 static int AP_ItemFeedMode(void) { return feedMode; }
 static void AP_FeedEnqueueHeld(const char *text, int suffixOffset, int color, int playCue)
@@ -113,6 +117,12 @@ static void show(const char *label)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    fresh();
+    shopReads = 0;
+    for (int i = 0; i < 32; ++i) AP_UnlockReasonsAfterItem();
+    assert(!shopReads && !timed);
+    AP_UnlockReasonsEndDrain(32);
+    assert(shopReads == 1 && !timed);
     // 1. Own requirement first, hub Keys later (the report: Papu Papu's
     //    garage is in The Lost Ruins, behind the one-Key door).
     fresh();

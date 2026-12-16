@@ -119,11 +119,11 @@ int main(void)
 	       "hint instruction");
 	snprintf(r.locator.patch_sha256, sizeof r.locator.patch_sha256, "abcdef");
 	ap_seed_instruction(&r, text, sizeof text);
-	expect(strstr(text, "import the patch below"), "a room's own locator wins over the table");
+	expect(!strcmp(text, "No download. Use Import or drop the patch on this window."), "a room's own locator wins over the table");
 	r.locator.patch_sha256[0] = '\0';
 	r.source = AP_SEED_SOURCE_SAPHI;
 	ap_seed_instruction(&r, text, sizeof text);
-	expect(strstr(text, "Downloads from Project Saphi"), "a Saphi row keeps the download text");
+	expect(!strcmp(text, "Select Review download to check the Project Saphi files."), "a Saphi row keeps the download text");
 	r.scan = AP_SEED_SCAN_READY;
 	r.source = AP_SEED_SOURCE_MANUAL;
 	ap_seed_instruction(&r, text, sizeof text);

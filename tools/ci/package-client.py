@@ -92,6 +92,21 @@ def require_release_title(binary):
         raise ValueError('Release build window title still contains the Internal dev marker')
 
 
+# Catch a player build that silently dropped either recorder or transport.
+# The separate consent files are created only after the player opts in.
+CONTRIBUTION_MARKERS = (
+    b'ctr-ai-consent-v1.dat', b'ctr-relic-consent-v1.dat',
+    b'/api/ctr/lap-uploads/v1', b'/api/ctr/relic-uploads/v1',
+    b'relic-calibration-v1.jsonl',
+)
+
+
+def require_contribution_variant(binary, variant):
+    for marker in CONTRIBUTION_MARKERS:
+        if (marker in binary) != (variant == 'ap'):
+            raise ValueError(f'Unexpected contribution build for {variant}: {marker!r}')
+
+
 def require_no_character_models(root, binary):
     looks = root / 'assets' / 'looks'
     if looks.is_symlink() or any(file.is_file() or file.is_symlink() for file in looks.rglob('*')):
@@ -125,7 +140,9 @@ def verify(platform, exe, variant):
         raise ValueError('Debuglink name/size mismatch')
     if struct.unpack_from('<I', data, crc_at)[0] != zlib.crc32(debug.read_bytes()):
         raise ValueError('Debuglink CRC does not match the exact sidecar')
-    require_release_title(exe.read_bytes())
+    binary = exe.read_bytes()
+    require_release_title(binary)
+    require_contribution_variant(binary, variant)
     result = {}
     if platform == 'windows':
         pe = exe.read_bytes()

@@ -32,4 +32,9 @@ compile_commands.json
 *~
 *.log
 memcards/
+# Local contribution identities, pending submissions and temporary writes
+lap-upload-key*.txt*
+lap-upload-key.lock
+ctr-ai-consent-*.dat*
+ctr-relic-consent-*.dat*
 __pycache__/
