@@ -4345,6 +4345,9 @@ extern "C" int ap_content_plan_start_count(int64_t item) {
     const auto it = content_plan::state.starts.find(item);
     return it == content_plan::state.starts.end() ? 0 : it->second;
 }
+extern "C" int ap_content_plan_ruling_version(void) {
+    return ap_content_plan_active() ? content_plan::state.track_ruling_version : -1;
+}
 extern "C" int ap_content_plan_check_boost(int64_t location) {
     if (!ap_content_plan_active()) return 0;
     const auto it = content_plan::state.boosts.find(location);

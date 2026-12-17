@@ -10,6 +10,10 @@
 
 #ifdef CTR_AP
 
+#ifdef CTR_AP_LAP_UPLOAD
+#include "ap_logic_reports.h"
+#endif
+
 // ---------------------------------------------------------------------------
 // DEBUG poll: log *unmapped* AdvProgress bit changes (non-location state like
 // story/hint flags). Mapped locations + goal bits are owned by the events above
@@ -144,6 +148,31 @@ static int AP_ClassifyRace(struct GameTracker *gGT)
 		return AP_RACE_TOKEN;
 	return AP_RACE_TROPHY;
 }
+
+#ifdef CTR_AP_LAP_UPLOAD
+// Only this game-thread bridge reads engine state. A tracker report in the
+// hub describes the current setup, never an inferred previous race.
+void AP_LogicRuntime(struct APLogicEvidence *out)
+{
+	struct GameTracker *g = sdata ? sdata->gGT : NULL;
+	int race = g && g->levelID >= 0 && g->levelID < 18 && (g->gameMode1 & ADVENTURE_MODE);
+	out->mode = race ? AP_ClassifyRace(g) : -1;
+	out->racer = g ? data.characterIDs[0] : -1;
+	out->boost = AP_CapabilityBoostTier();
+	out->active = AP_CapabilityAppliedBoostTier();
+	out->speed = AP_CapabilityAppliedStatRankFor(AP_CAP_CHAIN_TOP_SPEED);
+	out->accel = AP_CapabilityAppliedStatRankFor(AP_CAP_CHAIN_ACCEL);
+	out->turn = AP_CapabilityAppliedStatRankFor(AP_CAP_CHAIN_TURNING);
+	if (race && g->drivers[0] && AP_TrapWeakenedActive(g->drivers[0]))
+	{
+		out->active = AP_TrapWeakenBoostTier(out->active);
+		if (out->speed > 0) --out->speed;
+		if (out->accel > 0) --out->accel;
+		if (out->turn > 0) --out->turn;
+	}
+	out->mask = !!AP_ItemsanityWeaponAvailable(7); // unlocked, not necessarily in use
+}
+#endif
 
 // A custom track's host levelID is only a byte-serving vehicle. Keep retail
 // podium checks on the retail identity for ordinary loads; while custom bytes
@@ -281,6 +310,11 @@ static int AP_EmitClassCheck(long code,
 	va_end(args);
 	AP_AppendLog(msg);
 
+#ifdef CTR_AP_LAP_UPLOAD
+	// Take the snapshot after eligibility and dedup, before the send can
+	// change inventory. The report resolver rejects non-pickup codes.
+	if (apShareLogic) AP_LogicPickup((int)code);
+#endif
 	ap_net_send_location(code); // LocationChecks([code])
 	AP_PerfNoteCheckSent();
 	if (addToCeremonyLedger)

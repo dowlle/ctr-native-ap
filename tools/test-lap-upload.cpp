@@ -51,7 +51,8 @@ int main(int argc, char **argv)
 	if (argc == 4)
 	{
 		const auto timeout = std::string(argv[3]) == "short" ? std::chrono::milliseconds(350) : std::chrono::seconds(15);
-		std::cout << Post({argv[1], argv[2], std::string(argv[3]) == "relic"}, std::string(64, 'a'), pack.body, timeout) << '\n';
+		const std::string mode(argv[3]);
+		std::cout << Post({argv[1], argv[2], mode == "relic", mode == "logic"}, std::string(64, 'a'), pack.body, timeout) << '\n';
 		return 0;
 	}
 	if (argc == 2)

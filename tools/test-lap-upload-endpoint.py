@@ -18,7 +18,8 @@ class Endpoint(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        version = self.headers.get("X-CTR-Relic-Consent" if self.path.startswith("/api/ctr/relic-") else "X-CTR-Lap-Consent")
+        kind = {"logic-reports": "Logic", "relic-uploads": "Relic", "lap-uploads": "Lap"}[self.path.split("/")[3]]
+        version = self.headers.get(f"X-CTR-{kind}-Consent")
         key = self.headers.get("Authorization")
         media_type = self.headers.get("Content-Type")
         body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -76,6 +77,9 @@ def run():
                 assert post(mode="relic") == 201
                 assert server.received.pop() == ("/api/ctr/relic-uploads/v1", "1", "Bearer " + "a" * 64,
                                                  "application/json", fixture.read_bytes())
+                assert post(mode="logic") == 201
+                assert server.received.pop() == ("/api/ctr/logic-reports/v1", "1", "Bearer " + "a" * 64,
+                                                 "application/json", fixture.read_bytes())
                 server.stall = True
                 started = time.monotonic()
                 assert post(mode="short") == 0
@@ -86,7 +90,7 @@ def run():
                 server.shutdown()
                 thread.join()
         assert post() == 0
-    print("8 fake TLS endpoint cases passed")
+    print("9 fake TLS endpoint cases passed")
 
 
 if __name__ == "__main__":

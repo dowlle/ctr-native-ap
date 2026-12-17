@@ -7,6 +7,11 @@
 static int choice, response;
 static bool learn, sawDetails;
 static Bytes sent;
+extern "C" int AP_LogicEvidence(int location, APLogicEvidence *out) {
+    if (location < 35011000) return 0;
+    *out = {"retail:0", "retail", 1, 1, location % 2, 2, 1, 1, 1, 1, 1, 0, 1, 1, 0, 8, -1};
+    return 1;
+}
 static const std::string root(64, 'a'), oldRoot(64, 'b');
 static bool legacyPresent, storageError;
 extern "C" NativeLapUploadKeyStatus NativeLapUpload_Key(const char *, char out[65]) {
@@ -46,7 +51,8 @@ extern "C" bool SDL_ShowSimpleMessageBox(SDL_MessageBoxFlags flags,const char*,c
     return true;
 }
 int ap_lap_upload::Post(const Endpoint &e, const std::string &key, const Bytes &b, std::chrono::milliseconds) {
-    assert(!e.relic && key == channels[0].key && b[4] == channels[0].sending);
+    if (e.logic) assert(!e.relic && key == reports.key && key != channels[0].key);
+    else assert(!e.relic && key == channels[0].key && b[4] == channels[0].sending);
     sent = b;
     return response;
 }
@@ -196,6 +202,66 @@ int main(int argc, char **argv) {
     AP_ContributionInit();
     assert(!apShareAI && !apShareRelics && rel.pending.empty());
     fs::remove(rel.file());
+    // A copied preference can't grant consent. A one-off report doesn't grant it either.
+    apShareLogic = true;
+    AP_ContributionInit();
+    AP_LogicPickup(35011000);
+    assert(!apShareLogic && pickups.empty() && !fs::exists(reports.file()));
+    assert(!AP_LogicManual(1,1) && !AP_LogicManual(35011000,0));
+    assert(AP_LogicManual(35011000,1));
+    auto first = reports.installation, token = reports.key;
+    AP_ContributionInit();
+    assert(!apShareLogic && reports.pending.size()==1 && reports.installation==first);
+    assert(reports.key==token && token!=manual && token!=ai.key && token!=rel.key);
+    auto transmit = [](int code) {
+        response=code;
+        reports.next={};
+        AP_ContributionTick(1);
+        assert(reports.result);
+        for (int i=0; i<1000 && reports.result->load()<0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        AP_ContributionTick(1);
+        assert(!reports.result);
+        return Json::parse(sent);
+    };
+    auto once = transmit(503);
+    assert(once["reports"][0]["reason"]==1 && once["installation"]==first);
+    assert(transmit(200)==once && reports.pending.empty());
+    choice=0;
+    apShareLogic=true;
+    AP_LogicChange();
+    assert(!apShareLogic);
+    choice=1;
+    apShareLogic=true;
+    AP_LogicChange();
+    AP_ContributionInit();
+    assert(apShareLogic && !apShareAI && !apShareRelics);
+    for (int i : {0,0,1}) AP_LogicPickup(35011000+i);
+    AP_ContributionTick(0);
+    assert(pickups.size()==2 && reports.pending.empty());
+    auto automatic=transmit(201);
+    assert(automatic["reports"].size()==2 && automatic["reports"][0]["count"]==2);
+    assert(automatic["reports"][1]["logic"]==1 && automatic["reports"][0]["logic"]==0);
+    assert(automatic["reports"][0]["reason"]==0 && automatic["installation"]==first);
+    assert(automatic["retry"]!=once["retry"] && automatic.size()==4);
+    if (std::getenv("CTR_LOGIC_FIXTURE"))
+        std::ofstream(original/"logic-fixture.jsonl")<<once.dump()<<"\n"<<automatic.dump()<<"\n";
+    assert(AP_LogicManual(35011002,2));
+    AP_LogicPickup(35011003);
+    apResetLogic=true;
+    AP_LogicChange();
+    AP_ContributionInit();
+    assert(apShareLogic && !apResetLogic && reports.key!=token && first!=reports.installation);
+    assert(reports.pending.empty() && pickups.empty());
+    AP_LogicPickup(35011000);
+    assert(AP_LogicManual(35011001,3));
+    apShareLogic=false;
+    AP_LogicChange();
+    assert(!apShareLogic && pickups.empty() && reports.pending.empty());
+    std::ofstream(reports.file(),std::ios::app)<<"tamper";
+    AP_ContributionInit();
+    assert(!apShareLogic && !reports.enabled);
+    fs::remove(reports.file());
     fs::current_path(original);
     fs::remove(dir);
     std::cout<<"Queue, consent, retry, credit and integrity checks passed\n";

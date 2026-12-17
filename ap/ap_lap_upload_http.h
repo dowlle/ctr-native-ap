@@ -12,6 +12,7 @@ struct Endpoint
 	const char *host;
 	const char *port;
 	bool relic = false;
+	bool logic = false;
 };
 
 inline constexpr char kPath[] = "/api/ctr/lap-uploads/v1";

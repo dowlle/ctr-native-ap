@@ -23,8 +23,12 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
-std::string Headers(const std::string &key, bool relic)
+std::string Headers(const std::string &key, const Endpoint &endpoint)
 {
+	if (endpoint.logic)
+		return "Content-Type: application/json\r\nAuthorization: Bearer " + key +
+		       "\r\nX-CTR-Logic-Consent: 1\r\n";
+	const bool relic = endpoint.relic;
 	return std::string("Content-Type: ") + (relic ? "application/json" : kMediaType) +
 	       "\r\nAuthorization: Bearer " + key + (relic ? "\r\nX-CTR-Relic-Consent: " : "\r\nX-CTR-Lap-Consent: ") + kConsent + "\r\n";
 }
@@ -43,8 +47,8 @@ struct InternetHandle
 
 struct WinReply
 {
-	explicit WinReply(const std::string &key, const std::vector<unsigned char> &bytes, bool relic)
-		: headers(Wide(Headers(key, relic))), body(bytes) {}
+	explicit WinReply(const std::string &key, const std::vector<unsigned char> &bytes, const Endpoint &endpoint)
+		: headers(Wide(Headers(key, endpoint))), body(bytes) {}
 
 	const std::wstring headers;
 	std::vector<unsigned char> body;
@@ -170,7 +174,8 @@ bool RunStage(asio::io_context &io, Clock::time_point deadline, Tcp::socket &soc
 int Post(const Endpoint &endpoint, const std::string &key, const std::vector<unsigned char> &body,
          std::chrono::milliseconds timeout)
 {
-	const char *path = endpoint.relic ? "/api/ctr/relic-uploads/v1" : kPath;
+	const char *path = endpoint.logic ? "/api/ctr/logic-reports/v1" :
+	                   endpoint.relic ? "/api/ctr/relic-uploads/v1" : kPath;
 	const auto deadline = Clock::now() + timeout;
 #ifdef _WIN32
 	const InternetHandle session{WinHttpOpen(L"ctr-native-ap-lap-upload", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -187,7 +192,7 @@ int Post(const Endpoint &endpoint, const std::string &key, const std::vector<uns
 	if (!request.handle || !WinHttpSetOption(request.handle, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled))
 		return 0;
 
-	const std::unique_ptr<WinReply, void (*)(WinReply *)> reply(new WinReply(key, body, endpoint.relic),
+	const std::unique_ptr<WinReply, void (*)(WinReply *)> reply(new WinReply(key, body, endpoint),
 		[](WinReply *value) { value->Release(); });
 	DWORD_PTR context = reinterpret_cast<DWORD_PTR>(reply.get());
 	if (!reply->event || !WinHttpSetOption(request.handle, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof context) ||
@@ -248,7 +253,7 @@ int Post(const Endpoint &endpoint, const std::string &key, const std::vector<uns
 			return 0;
 
 		const std::string head = std::string("POST ") + path + " HTTP/1.1\r\nHost: " + endpoint.host +
-			"\r\n" + Headers(key, endpoint.relic) + "Connection: close\r\nContent-Length: " +
+			"\r\n" + Headers(key, endpoint) + "Connection: close\r\nContent-Length: " +
 			std::to_string(body.size()) + "\r\n\r\n";
 		const std::array<asio::const_buffer, 2> request = {asio::buffer(head), asio::buffer(body)};
 		if (!RunStage(io, deadline, socket, [&](auto complete) {

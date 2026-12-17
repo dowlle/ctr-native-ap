@@ -1,5 +1,6 @@
 #ifdef CTR_AP_LAP_UPLOAD
 #include "../ap/ap_lap_upload.h"
+#include "../ap/ap_logic_reports.h"
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -238,6 +239,8 @@ const ConfigEntry g_configEntries[] = {
 	// manual nobody reads.
 #ifdef CTR_AP_LAP_UPLOAD
 	{"Authoring", "share_ai", "Auto-share AI laps", CFG_BOOL, &apShareAI},
+	{"Authoring", "share_logic", "Share logic reports", CFG_BOOL, &apShareLogic},
+	{"Authoring", "reset_logic", "Reset logic ID", CFG_BOOL, &apResetLogic},
 #ifdef CTR_AP_RELIC_CALIBRATION
 	{"Authoring", "share_relics", "Share Relic attempts", CFG_BOOL, &apShareRelics},
 #endif
