@@ -92,9 +92,9 @@ def require_release_title(binary):
         raise ValueError('Release build window title still contains the Internal dev marker')
 
 
-# Catch a player build that silently dropped either recorder or transport.
-# The separate consent files are created only after the player opts in.
+# Catch a player build that silently dropped a recorder or transport.
 CONTRIBUTION_MARKERS = (
+    b'ctr-logic-consent-v1.dat', b'/api/ctr/logic-reports/v1',
     b'ctr-ai-consent-v1.dat', b'ctr-relic-consent-v1.dat',
     b'/api/ctr/lap-uploads/v1', b'/api/ctr/relic-uploads/v1',
     b'relic-calibration-v1.jsonl',

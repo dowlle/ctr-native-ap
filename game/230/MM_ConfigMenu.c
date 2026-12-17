@@ -9,6 +9,7 @@
 #include <platform/native_controls.h> // the Controls page (MM_ControlsConfig.c)
 #ifdef CTR_AP_LAP_UPLOAD
 #include "../../ap/ap_lap_upload.h"
+#include "../../ap/ap_logic_reports.h"
 #endif
 #ifdef CTR_AP
 // Platform_InputRawGamepadButtons: physical-pad-only button mask, used by the
@@ -1913,6 +1914,8 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 #ifdef CTR_AP_LAP_UPLOAD
 		if (selEntry && (selEntry->valuePtr == &apShareAI || selEntry->valuePtr == &apShareRelics))
 			AP_ContributionChange((bool *)selEntry->valuePtr, g_config.navDriverName);
+		if (selEntry && (selEntry->valuePtr == &apShareLogic || selEntry->valuePtr == &apResetLogic))
+			AP_LogicChange();
 #endif
 		// enum entries: tap left/right to step through the preset ladder
 		{
@@ -2009,6 +2012,10 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
 		else if (selEntry && (selEntry->valuePtr == &apShareAI || selEntry->valuePtr == &apShareRelics))
 			Config_DrawHelpLines(AP_ContributionStatus(selEntry->valuePtr == &apShareRelics),
 			                     "Opt in separately. Off clears pending.", ot);
+		else if (selEntry && selEntry->valuePtr == &apShareLogic)
+			Config_DrawHelpLines(AP_LogicStatus(), "Auto-share new pickup checks.", ot);
+		else if (selEntry && selEntry->valuePtr == &apResetLogic)
+			Config_DrawHelpLines("Change your logic report ID.", "Clears pending logic reports.", ot);
 		else if (uploadRow >= 0 && menu->rowSelected == uploadRow)
 			Config_DrawHelpLines(AP_LapUpload_Status(), "Choose recordings from one track.", ot);
 #endif

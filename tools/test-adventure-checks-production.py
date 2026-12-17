@@ -56,7 +56,8 @@ static int ap_custom_ceremony_bit;
 const ctr_hit_encounters *ap_seedcfg_hit_encounters(void) { return &ctr_cfg.hit; }
 int ctr_cfg_active(void) { return 1; }
 int ap_net_is_connected(void) { return 1; }
-int ap_net_location_checked(long long code) { (void)code; return 0; }
+static int alreadyChecked;
+int ap_net_location_checked(long long code) { (void)code; return alreadyChecked; }
 int ap_net_location_exists(long long code) { return code > 0; }
 void ap_net_send_location(long long code) { assert(code > 0); lastCode=code; sent++; }
 void AP_PerfNoteCheckSent(void) { perf++; }
@@ -108,6 +109,14 @@ if family in ('custom', 'custom_wumpa'):
     fixture = '#define CTR_CUSTOM_TRACKS 1\n' + fixture
 fixture = modes[start:modes.index('};', start)+2] + '\n' + mode_macros + custom_macros + fixture
 fixture += function(hooks, 'int AP_LocationChecksAllowed(void)')
+if family in ('letters', 'boxes'):
+    fixture += '''
+#define CTR_AP_LAP_UPLOAD 1
+#include "ap/ap_logic_reports.h"
+bool apShareLogic = true;
+static int samples, snapshot;
+void AP_LogicPickup(int code) { assert(sent == 0); ++samples; snapshot = code; }
+'''
 fixture += function(hooks, 'static int AP_EmitClassCheck(long code,')
 
 calls = {
@@ -218,6 +227,10 @@ if family == 'shop':
 if family == 'perfect':
     fixture += 'gt.gameMode1|=RELIC_RACE;\n'
 fixture += call + '\nassert(sent>0);\n'
+if family in ('letters', 'boxes'):
+    fixture += 'assert(samples==1 && snapshot==lastCode);alreadyChecked=1;' + call
+    fixture += 'assert(samples==1 && sent==1);alreadyChecked=0;apShareLogic=false;' + call
+    fixture += 'assert(samples==1 && sent==2);\n'
 if family == 'cup':
     # A6-77: a won content-plan cup arms its podium latch with the Win location
     fixture += 'assert(armCode==35000100);\n'

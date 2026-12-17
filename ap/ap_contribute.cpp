@@ -1,5 +1,6 @@
 // Private trial. Only newly produced samples enter these queues.
 #include "ap_lap_upload.h"
+#include "ap_logic_reports.h"
 #include "ap_lap_upload_http.h"
 #include "ap_lap_upload_pack.h"
 #include <SDL3/SDL.h>
@@ -27,6 +28,7 @@
 #endif
 
 bool apShareAI = false, apShareRelics = false;
+bool apShareLogic = false, apResetLogic = false;
 
 namespace {
 using Bytes = std::vector<unsigned char>;
@@ -78,18 +80,29 @@ struct Channel {
     size_t sending = 0, singles = 0;
     Clock::time_point next{};
     std::shared_ptr<std::atomic<int>> result;
-    explicit Channel(bool timing): relic(timing) {}
-    const char *file() const { return relic ? "ctr-relic-consent-v1.dat" : "ctr-ai-consent-v1.dat"; }
+    bool logic, automatic = false;
+    std::string installation;
+    explicit Channel(bool timing, bool reports=false): relic(timing), logic(reports) {}
+    const char *file() const {
+        if (logic) return "ctr-logic-consent-v1.dat";
+        return relic ? "ctr-relic-consent-v1.dat" : "ctr-ai-consent-v1.dat";
+    }
     void identify() {
         const auto root = LocalRoot();
         if (root.empty()) throw std::runtime_error("No installation key");
+        if (logic) {
+            queueKey = Mac(root, "local/logic");
+            key = Mac(root, "upload/logic/" + installation);
+            return;
+        }
         key = Mac(root, relic ? "upload/relic" : "upload/ai/automatic");
         queueKey = Mac(root, relic ? "local/relic" : "local/ai");
     }
     void save() {
         Json q = Json::array();
         for (const auto &row: pending) q.push_back(Json::binary(row));
-        auto bytes = Json::to_cbor(Json::array({credit, q}));
+        auto bytes = Json::to_cbor(logic ? Json::array({installation, q, automatic})
+                                         : Json::array({credit, q}));
         std::string data(bytes.begin(), bytes.end());
         std::string tag = Mac(queueKey, data);
         unsigned char nonce[8];
@@ -132,19 +145,27 @@ struct Channel {
         identify();
         const bool legacy = tag != Mac(queueKey, data);
         if (legacy) {
+            if (logic) throw std::runtime_error("Invalid logic queue signature");
             char old[65];
             if (NativeLapUpload_LegacyKey(old) != NATIVE_LAP_KEY_READY ||
                 tag != Mac(Mac(Mac(old, file()), "local"), data))
                 throw std::runtime_error("Invalid queue signature");
         }
         Json j = Json::from_cbor(data);
-        credit = j.at(0).get<std::string>();
+        if (logic) {
+            installation = j.at(0).get<std::string>();
+            if (installation.size()!=32 || installation.find_first_not_of("0123456789abcdef")!=std::string::npos)
+                throw std::runtime_error("Invalid logic ID");
+            automatic = j.at(2).get<bool>();
+            identify();
+        } else credit = j.at(0).get<std::string>();
         for (auto &row: j.at(1)) pending.push_back(row.get_binary());
         // Migrate each channel independently before enabling any transmission.
         // On write failure the original signed file remains for the next start.
         if (legacy) save();
         enabled = true;
         status = pending.empty() ? "On. Waiting for new attempts." : "Queued for AP-Pie.";
+        if (logic && pending.empty()) status = automatic ? "On. Waiting for pickups." : "Automatic sharing off.";
     }
     void disable() {
         enabled = false;
@@ -211,7 +232,7 @@ struct Channel {
         // Batch consecutive compatible laps using the manual uploader's validator.
         Bytes request = pending.front();
         sending = 1;
-        if (!relic && !singles && pending.size() > 1) {
+        if (!logic && !relic && !singles && pending.size() > 1) {
             LapSet group;
             for (const auto &entry: pending) {
                 if (group.body[4] >= AP_NAVREC_MAX_LAPS || entry.size() < 12 || entry[4] != 1) break;
@@ -223,8 +244,8 @@ struct Channel {
                 request = std::move(group.body);
             }
         }
-        std::thread([done, timing=relic, token=key, body=std::move(request)] {
-            try { done->store(Post({"ap-pie.com", "443", timing}, token, body)); }
+        std::thread([done, timing=relic, reports=logic, token=key, body=std::move(request)] {
+            try { done->store(Post({"ap-pie.com", "443", timing, reports}, token, body)); }
             catch (...) { done->store(0); }
         }).detach();
         result = done;
@@ -233,6 +254,8 @@ struct Channel {
 };
 
 Channel channels[] = {Channel(false), Channel(true)};
+Channel reports(false, true);
+Json pickups = Json::array();
 constexpr const char *failure = "Storage error. Check permissions.";
 
 int Confirm(bool relic, const std::string &alias) {
@@ -279,6 +302,127 @@ int Confirm(bool relic, const std::string &alias) {
 }
 }
 
+namespace {
+std::string RandomId() {
+    unsigned char id[16];
+    if (RAND_bytes(id, sizeof id) != 1) throw std::runtime_error("ID unavailable");
+    return Hex(id, sizeof id);
+}
+
+void StartLogic(Channel &c) {
+    c.installation = RandomId();
+    c.identify();
+    c.enabled = true; // Transport permission for confirmed reports only.
+}
+
+Json Evidence(int location, int reason) {
+    APLogicEvidence e{};
+    if (location <= 0 || !AP_LogicEvidence(location, &e) || (!reason && e.logic < 0))
+        return nullptr;
+    return {{"location", location}, {"reason", reason}, {"track", e.track},
+        {"revision", e.revision}, {"family", e.family}, {"ordinal", e.ordinal},
+        {"logic", e.logic}, {"required", e.required}, {"boost", e.boost},
+        {"active", e.active}, {"speed", e.speed}, {"accel", e.accel}, {"turn", e.turn},
+        {"racer", e.racer}, {"mode", e.mode}, {"difficulty", e.difficulty},
+        {"mask", e.mask}, {"rules", e.rules}, {"seat", e.seat}, {"count", 1}};
+}
+
+bool QueueReports(const Json &rows) {
+    if (!reports.enabled) StartLogic(reports);
+    if (reports.pending.size() >= 32) {
+        reports.status = "Logic queue full. Try later.";
+        return false;
+    }
+    Json payload = {{"schema", 1}, {"installation", reports.installation},
+                    {"retry", RandomId()}, {"reports", rows}};
+    auto text = payload.dump();
+    reports.enqueue(Bytes(text.begin(), text.end()));
+    return true;
+}
+
+bool ConfirmLogic(bool reset) {
+    const char *text = reset ?
+        "Clear pending logic reports and replace this installation's random ID?\n"
+        "Sharing settings stay the same. An upload in progress may finish.\n"
+        "Previous reports stay in private review for up to 30 days." :
+        "Help us check which pickups you can reach with your upgrades.\n"
+        "Automatically send new pickup checks, including ordinary ones,\n"
+        "to AP-Pie for private review for up to 30 days.\n\n"
+        "Reports include the track, location, racer, upgrades and logic.\n"
+        "No player name, seed, inputs or driving line. A random ID links\n"
+        "manual and automatic reports from this installation across sessions.\n"
+        "Use Reset logic ID to change it. Turning sharing off clears pending\n"
+        "reports. An upload in progress may finish.";
+    SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+        {0, 1, reset ? "Reset" : "Share"}};
+    SDL_MessageBoxData dialog = {SDL_MESSAGEBOX_INFORMATION, SDL_GetKeyboardFocus(),
+        reset ? "Reset logic ID?" : "Share logic reports?", text, 2, buttons, nullptr};
+    int choice = 0;
+    return SDL_ShowMessageBox(&dialog, &choice) && choice == 1;
+}
+}
+
+void AP_LogicChange(void) {
+    const bool reset = apResetLogic;
+    apResetLogic = false;
+    const bool enable = reset ? reports.automatic : apShareLogic;
+    apShareLogic = reports.automatic;
+    if (!reset && enable == reports.automatic) return;
+    try {
+        if ((reset || enable) && !ConfirmLogic(reset)) return;
+        // Persist before publishing the new setting. Never re-key queued submissions.
+        Channel next(false, true);
+        if (reset || !reports.enabled) StartLogic(next);
+        else {
+            next.installation = reports.installation;
+            next.identify();
+            next.enabled = true;
+            if (enable) next = reports; // keep previously confirmed manual reports
+        }
+        next.automatic = enable;
+        next.save();
+        next.status = reset ? "Logic ID reset." : enable ? "On. Waiting for pickups." : "Automatic sharing off.";
+        pickups.clear();
+        reports = std::move(next);
+        apShareLogic = enable;
+    } catch (...) {
+        reports.status = failure;
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Logic setting unchanged",
+            "Could not save your change. Check write permissions.", SDL_GetKeyboardFocus());
+    }
+}
+
+const char *AP_LogicStatus(void) { return reports.status; }
+
+int AP_LogicManual(int location, int reason) {
+    if (reason < 1 || reason > 3) return 0;
+    try {
+        auto row = Evidence(location, reason);
+        return !row.is_null() && QueueReports(Json::array({row}));
+    } catch (...) { reports.status = failure; return 0; }
+}
+
+void AP_LogicPickup(int location) {
+    if (!reports.automatic) return;
+    try {
+        auto row = Evidence(location, 0);
+        if (row.is_null()) return;
+        // No disk or network work during driving. Keep normal pickups as a baseline.
+        for (auto &old: pickups) {
+            if (old["location"] != location) continue;
+            row["count"] = old["count"];
+            if (row == old) {
+                old["count"] = std::min(65535, old["count"].get<int>() + 1);
+                return;
+            }
+        }
+        row["count"] = 1;
+        if (pickups.size() < 512) pickups.push_back(std::move(row));
+        else reports.status = "Pickup buffer full. Sample skipped.";
+    } catch (...) { reports.status = failure; }
+}
+
 std::string ap_lap_upload::ManualLapToken() {
     const auto root = LocalRoot();
     return root.empty() ? std::string() : Mac(root, "upload/ai/manual");
@@ -291,6 +435,12 @@ void AP_ContributionInit(void) {
     }
     apShareAI = channels[0].enabled;
     apShareRelics = channels[1].enabled;
+    reports = Channel(false, true);
+    pickups.clear();
+    try { reports.load(); }
+    catch (...) { reports = Channel(false, true); reports.status = failure; }
+    apResetLogic = false;
+    apShareLogic = reports.automatic;
 }
 
 void AP_ContributionChange(bool *option, const char *alias) {
@@ -321,6 +471,16 @@ void AP_ContributionChange(bool *option, const char *alias) {
 }
 
 void AP_ContributionTick(int idle) {
+    if (idle && reports.enabled) {
+        try {
+            if (!pickups.empty() && reports.automatic && reports.pending.size() < 31 &&
+                Clock::now() >= reports.next) {
+                auto end = pickups.begin() + std::min<size_t>(64, pickups.size());
+                if (QueueReports(Json(pickups.begin(), end))) pickups.erase(pickups.begin(), end);
+            }
+            reports.tick(true);
+        } catch (...) { reports.status = failure; reports.next = Clock::now()+std::chrono::minutes(1); }
+    }
     for (auto &c: channels) {
         try { c.tick(idle != 0); } catch (...) { c.status = failure; c.next = Clock::now()+std::chrono::minutes(1); }
     }

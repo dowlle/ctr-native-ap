@@ -1,5 +1,5 @@
 #include <platform/native_menu.h>
-/* Adventure map tracker. A read-only native overlay, drawn after presentation
+/* Adventure map tracker. A native overlay, drawn after presentation
  * so its text and pins are not reduced through the PS1 framebuffer. */
 #include "ap_tracker.h"
 #include "ap_tracker_assets.h"
@@ -8,6 +8,9 @@
 #include "ap_tracker_progress.h"
 #include "ap_tracker_tabs.h"
 #include "ap_tracker_checks.h"
+#ifdef CTR_AP_LAP_UPLOAD
+#include "ap_logic_reports.h"
+#endif
 #include "ap_tracker_requirements.h"
 #include "ap_goal_line.h"
 #include "ap_text_clip.h"
@@ -1222,8 +1225,161 @@ static const char *AP_TrackerChecksGate(const AP_TrackerNode *n, const ctr_conte
 
 static void AP_TrackerRouteText(int node, int leg, char *out, size_t size);
 
+#ifdef CTR_AP_LAP_UPLOAD
+/* Keep the selected check stable through the confirmation. The location code
+ * belongs to this room only and must never be reused after a plan reload. */
+enum { REPORT_CLOSED, REPORT_PICK, REPORT_REASON, REPORT_CONFIRM, REPORT_QUEUED, REPORT_FAILED };
+typedef struct {
+	int code, family, number;
+} AP_ReportPick;
+static struct {
+	int stage, index, count, reason;
+	unsigned revision;
+	AP_ReportPick picks[50 + 3 + 3 * 80];
+	char title[160];
+} tracker_report;
+
+static void AP_TrackerReportAdd(int64_t code, int family, int number)
+{
+	if (code <= 0 || code > INT32_MAX || !ap_net_location_exists(code)) return;
+	if (tracker_report.count >= (int)(sizeof tracker_report.picks / sizeof tracker_report.picks[0])) return;
+	tracker_report.picks[tracker_report.count++] = (AP_ReportPick){(int)code, family, number};
+}
+
+static void AP_TrackerReportOpen(const AP_TrackerNode *n)
+{
+	const ctr_content_pad *track = AP_TrackerChecksPad(n);
+	const ctr_content_sanity *sanity = NULL;
+	int page = ap_tracker.checks_page;
+	memset(&tracker_report, 0, sizeof tracker_report);
+	tracker_report.revision = ctr_cfg_parse_revision();
+	snprintf(tracker_report.title, sizeof tracker_report.title, "%s", n->title);
+	if (track && track->cup) {
+		const ctr_content_leg *leg = &track->legs[page];
+		AP_TrackerChecksLegTitle(leg, tracker_report.title, sizeof tracker_report.title);
+		sanity = ap_content_plan_sanity(leg->track_id);
+		track = leg->track_pad >= 0 ? ap_content_plan_pad(leg->track_pad) : NULL;
+	} else if (track && !track->crystal) {
+		sanity = ap_content_plan_sanity(track->track_id);
+	} else if (!track && n->kind == 3 && ap_content_plan_active()) {
+		sanity = ap_content_plan_sanity_boss(ap_tracker.hub ? ap_tracker.hub - 1 : 4 + page);
+	}
+	if (track && !track->crystal) {
+		for (int i = 0; i < track->box_count && i < 50; ++i)
+			AP_TrackerReportAdd(track->box_locations[i], 0, track->box_spots ? track->box_number[i] : i + 1);
+		for (int i = 0; i < 3; ++i)
+			AP_TrackerReportAdd(track->letter_locations[i], 1, ap_content_letter_glyph(track, i));
+	}
+	if (sanity) for (int family = 0; family < 3; ++family)
+		for (int i = 0; i < 80; ++i)
+			AP_TrackerReportAdd(sanity->locations[family][i], 2 + family, i + 1);
+	tracker_report.stage = REPORT_PICK;
+	tracker_report.reason = 1;
+}
+
+static void AP_TrackerReportInput(int tap)
+{
+	int stage = tracker_report.stage, count = tracker_report.count;
+	if (tracker_report.revision != ctr_cfg_parse_revision()) {
+		tracker_report.stage = REPORT_CLOSED;
+		return;
+	}
+	if (tap & (BTN_TRIANGLE | BTN_START)) {
+		tracker_report.stage = (stage == REPORT_REASON || stage == REPORT_CONFIRM) ? stage - 1 : REPORT_CLOSED;
+		return;
+	}
+	if (!count || stage >= REPORT_QUEUED) return;
+	int confirm = tap & (BTN_CROSS | BTN_CIRCLE);
+	if (stage == REPORT_PICK) {
+		int step = tap & (BTN_UP | BTN_LEFT | BTN_L1) ? -1 : 1;
+		if (tap & (BTN_LEFT | BTN_RIGHT)) {
+			int family = tracker_report.picks[tracker_report.index].family;
+			for (int i = 0; i < count; ++i) {
+				tracker_report.index = (tracker_report.index + step + count) % count;
+				if (tracker_report.picks[tracker_report.index].family != family) break;
+			}
+		} else if (tap & (BTN_UP | BTN_DOWN | BTN_L1 | BTN_R1)) {
+			if (count > 10 && (tap & (BTN_L1 | BTN_R1))) step *= 10;
+			tracker_report.index = (tracker_report.index + step + count) % count;
+		} else if (confirm) tracker_report.stage = REPORT_REASON;
+	} else if (stage == REPORT_REASON) {
+		if (tap & (BTN_UP | BTN_DOWN))
+			tracker_report.reason = 1 + (tracker_report.reason + (tap & BTN_UP ? 1 : 0)) % 3;
+		else if (confirm) tracker_report.stage = REPORT_CONFIRM;
+	} else if (stage == REPORT_CONFIRM && (tap & BTN_SQUARE)) {
+		int code = tracker_report.picks[tracker_report.index].code;
+		tracker_report.stage = ap_net_location_exists(code) && AP_LogicManual(code, tracker_report.reason)
+			? REPORT_QUEUED : REPORT_FAILED;
+	}
+}
+
+static void AP_TrackerReportDraw(void)
+{
+	static const char *const families[] = {"AP ITEM BOX", "LETTER", "WEAPON CRATE", "WUMPA CRATE", "WUMPA FRUIT"};
+	static const char *const reasons[] = {"I CAN'T REACH IT", "EASIER THAN SHOWN", "OTHER LOGIC MISMATCH"};
+	int stage = tracker_report.stage;
+	char line[128];
+	const char *hint = "^ BACK";
+	AP_TrackerRect(90,140,1100,530,AP_TrackerRGBA(10,15,18,255));
+	AP_TrackerBorder(90,140,1100,530,TRACKER_MINT,3);
+	AP_TrackerText("REPORT INCORRECT LOGIC",120,164,28,TRACKER_GOLD,1040);
+	AP_TrackerText(tracker_report.title,120,211,22,TRACKER_WHITE,1040);
+	if (!tracker_report.count) {
+		AP_TrackerText("NO PICKUP CHECKS ON THIS PAGE",120,284,22,TRACKER_WHITE,1040);
+	} else if (stage == REPORT_PICK) {
+		int first = tracker_report.index / 8 * 8;
+		snprintf(line, sizeof line, "CHOOSE A PICKUP   %d / %d", tracker_report.index + 1, tracker_report.count);
+		AP_TrackerText(line,120,250,18,TRACKER_MINT,1040);
+		for (int i = first; i < first + 8 && i < tracker_report.count; ++i) {
+			AP_ReportPick p = tracker_report.picks[i];
+			int y = 290 + (i - first) * 39, selected = i == tracker_report.index;
+			int logic = AP_TrackerChecksLogic(p.code);
+			if (selected) AP_TrackerRect(110,y-6,1060,36,AP_TrackerRGBA(37,71,68,255));
+			snprintf(line,sizeof line,p.family == 1 ? "%s %c" : "%s %d",families[p.family],p.number);
+			AP_TrackerText(line,120,y,21,selected ? TRACKER_GOLD : TRACKER_WHITE,650);
+			AP_TrackerText(AP_ContentCodeChecked(p.code) ? "COLLECTED" : logic == 1 ? "IN LOGIC" :
+				logic == 0 ? "OUT OF LOGIC" : "UNKNOWN",810,y,19,TRACKER_WHITE,345);
+		}
+		hint = tracker_report.count > 10
+			? "UP/DOWN PICKUP   LEFT/RIGHT TYPE   L1/R1 JUMP 10   * SELECT   ^ BACK"
+			: "UP/DOWN PICKUP   LEFT/RIGHT TYPE   * SELECT   ^ BACK";
+	} else {
+		AP_ReportPick p = tracker_report.picks[tracker_report.index];
+		snprintf(line,sizeof line,p.family == 1 ? "%s %c" : "%s %d",families[p.family],p.number);
+		AP_TrackerText(line,120,258,23,TRACKER_MINT,1040);
+		if (stage == REPORT_REASON) {
+			AP_TrackerText("WHAT SEEMS WRONG?",120,320,22,TRACKER_WHITE,1040);
+			for (int i = 0; i < 3; ++i) {
+				int y = 379 + i * 55, selected = i + 1 == tracker_report.reason;
+				if (selected) AP_TrackerRect(110,y-8,1060,42,AP_TrackerRGBA(37,71,68,255));
+				AP_TrackerText(reasons[i],120,y,22,selected ? TRACKER_GOLD : TRACKER_WHITE,1040);
+			}
+			hint = "UP/DOWN REASON   * REVIEW   ^ BACK";
+		} else if (stage == REPORT_CONFIRM) {
+			AP_TrackerText(reasons[tracker_report.reason-1],120,303,21,TRACKER_GOLD,1040);
+			AP_TrackerText("SEND ONE PRIVATE REPORT TO AP-PIE FOR REVIEW?",120,364,21,TRACKER_WHITE,1040);
+			AP_TrackerText("INCLUDES THIS PICKUP, REASON, CURRENT RULES, RACER AND UPGRADES.",120,410,18,TRACKER_WHITE,1040);
+			AP_TrackerText("A RANDOM INSTALLATION ID LINKS YOUR LOGIC REPORTS ACROSS SESSIONS.",120,447,18,TRACKER_WHITE,1040);
+			AP_TrackerText("RESET LOGIC ID IN OPTIONS / AUTHORING. REVIEW LASTS UP TO 30 DAYS.",120,484,18,TRACKER_WHITE,1040);
+			AP_TrackerText("NO NAME OR SEED. AUTOMATIC SHARING STAYS AS SET.",120,542,19,TRACKER_MINT,1040);
+			hint = "[ SEND ONCE   ^ BACK";
+		} else {
+			AP_TrackerText(stage == REPORT_QUEUED ? "REPORT QUEUED FOR AP-PIE" : "REPORT UNAVAILABLE. NOTHING QUEUED.",
+				120,360,22,stage == REPORT_QUEUED ? TRACKER_MINT : TRACKER_GOLD,1040);
+		}
+	}
+	AP_TrackerText(NativeMenu_Labels(hint),120,619,18,TRACKER_WHITE,1040);
+}
+#endif
+
 static void AP_TrackerDrawChecks(void)
 {
+#ifdef CTR_AP_LAP_UPLOAD
+	if (tracker_report.stage) {
+		AP_TrackerReportDraw();
+		return;
+	}
+#endif
 	static const char *const names[] = {
 		"REACH 10 WUMPA", "WEAPON CRATES", "WUMPA CRATES", "WUMPA FRUIT", "ITEMSANITY USE", "HIT CHARACTER"
 	};
@@ -1304,6 +1460,10 @@ static void AP_TrackerDrawChecks(void)
 		extra = next;
 	}
 	snprintf(text,sizeof text,"L1/R1 TRACK %d/%d   UP/DOWN CHECKS %d/%d   ^ BACK",ap_tracker.checks_page+1,AP_TrackerChecksPages(n),ap_tracker.checks_detail+1,reward_pages+1);
+#ifdef CTR_AP_LAP_UPLOAD
+	if (ap_content_plan_active() && n->kind != 4 && (!pad || !pad->crystal))
+		snprintf(text + strlen(text), sizeof text - strlen(text), "   [ REPORT LOGIC");
+#endif
 	AP_TrackerText(NativeMenu_Labels(text),114,140 + height - 33,18,TRACKER_WHITE,1052);
 }
 
@@ -1688,6 +1848,9 @@ int AP_TrackerAvailable(void)
 }
 static void AP_TrackerClose(void)
 {
+#ifdef CTR_AP_LAP_UPLOAD
+	tracker_report.stage = REPORT_CLOSED;
+#endif
 	ap_tracker.open=0; ap_tracker.pinned=0; ap_tracker.acts_open=0; ap_tracker.checks_open=0; ap_tracker.shop_open=0;
 	if(g_window && (SDL_GetWindowFlags(g_window)&SDL_WINDOW_FULLSCREEN)) SDL_HideCursor();
 }
@@ -1723,6 +1886,14 @@ int AP_TrackerMenuFrame(void)
 		/* The detail page owns Back and shoulder buttons, including Start. */
 		int pages=AP_TrackerChecksPages(&ap_tracker.nodes[ap_tracker.focus]);
 		ap_tracker.checks_page%=pages;
+#ifdef CTR_AP_LAP_UPLOAD
+		if (tracker_report.stage) AP_TrackerReportInput(tap);
+		else if (tap & BTN_SQUARE && !(tap & (BTN_TRIANGLE | BTN_START)) && ap_tracker.count && ap_content_plan_active()) {
+			AP_TrackerNode *n = &ap_tracker.nodes[ap_tracker.focus];
+			const ctr_content_pad *pad = AP_TrackerChecksPad(n);
+			if (n->kind != 4 && (!pad || !pad->crystal)) AP_TrackerReportOpen(n);
+		} else
+#endif
 		if(tap&(BTN_TRIANGLE|BTN_START)) ap_tracker.checks_open=0;
 		else if(tap&(BTN_L1|BTN_R1)) {
 			ap_tracker.checks_page=(ap_tracker.checks_page+((tap&BTN_L1)?pages-1:1))%pages;
