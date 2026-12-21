@@ -10136,6 +10136,231 @@ static const char kContentRegistryJSON[] = R"CTRREG(
         "rot_y": -302
       }
     }
+  },
+  "driven_crates": {
+    "20785164f1123ab6ed8b3f5026aaeed781496aabfee4fc5f662847f49cd54a74": {
+      "track": "acropolis",
+      "weapon_crate": [
+        4,
+        6,
+        7,
+        8,
+        11,
+        12,
+        14
+      ],
+      "wumpa_crate": [
+        1,
+        3
+      ]
+    },
+    "27e41e0e9c429c500ec9197fb18f66418e395d8d50731c72ba525547a39c59b6": {
+      "track": "neonstadion",
+      "weapon_crate": [
+        2,
+        5,
+        6,
+        11,
+        14
+      ],
+      "wumpa_crate": [
+        2,
+        3
+      ]
+    },
+    "286d6574d87e158d78cc89986f16b8b51e5b94f1b153574ea9358582e32c6ba1": {
+      "track": "sunken-sprint",
+      "weapon_crate": [
+        21,
+        22
+      ],
+      "wumpa_crate": []
+    },
+    "37f2daddfe7fd988b091b914536737f77a3ac07384e120a25b7e3d69386e3188": {
+      "track": "haven-stadium",
+      "weapon_crate": [
+        13,
+        18
+      ],
+      "wumpa_crate": [
+        3
+      ]
+    },
+    "6598755fd3d9b3172bc7a27af250bcf3cb99dd8b709ee5a6e9a2409ee7ef54ec": {
+      "track": "big-forest",
+      "weapon_crate": [
+        3,
+        6,
+        7,
+        10
+      ],
+      "wumpa_crate": [
+        1,
+        2,
+        3
+      ]
+    },
+    "72bf846cd1932a058f5a379f577dd50624fa94527150a1d6fc3e29cdd73013f8": {
+      "track": "draculas-castle",
+      "weapon_crate": [
+        2,
+        3,
+        6,
+        9
+      ],
+      "wumpa_crate": [
+        1,
+        2,
+        3
+      ]
+    },
+    "7dd312574cda7a61b0dc216b9667a29d9a65d09bde64a18b8830d8b895b8b103": {
+      "track": "tomb-temple",
+      "weapon_crate": [
+        3,
+        5,
+        6,
+        11,
+        14
+      ],
+      "wumpa_crate": []
+    },
+    "7fc42abb12130c546a7b500815a3d3a372c4178f4f063b56460730443f4ea0a0": {
+      "track": "nina-s-nightmare",
+      "weapon_crate": [
+        18
+      ],
+      "wumpa_crate": []
+    },
+    "860d5d340207cdf3ab564cddb8fdad5cc5d171db382b0a74ae15761d9687a3d3": {
+      "track": "redrock-ravine",
+      "weapon_crate": [
+        4,
+        5,
+        6,
+        10,
+        15,
+        18,
+        24
+      ],
+      "wumpa_crate": [
+        1,
+        2
+      ]
+    },
+    "985663bf855f45fd8b71fe23ada322effb738c5fcf55cbd6c2710f95c631b112": {
+      "track": "sid-house",
+      "weapon_crate": [
+        2,
+        7
+      ],
+      "wumpa_crate": [
+        3
+      ]
+    },
+    "9bba2b381dc77f8dbe208ef140446c77f4119b3f9b713916c0e11f5b7ade3d8a": {
+      "track": "chasqui-rally",
+      "weapon_crate": [
+        5
+      ],
+      "wumpa_crate": [
+        1
+      ]
+    },
+    "a4cfe29c0e3fc7e309d7cfb7c2eeb1fb38bf9359b343d236b46b0c2aedd709e2": {
+      "track": "the-dairy-track",
+      "weapon_crate": [
+        4,
+        8,
+        11
+      ],
+      "wumpa_crate": [
+        1,
+        2
+      ]
+    },
+    "add8c2b43aaaadbac84d05d8eb819bbda81670d02baef2a04a4d82157f87cfc4": {
+      "track": "snowy-valley",
+      "weapon_crate": [
+        2,
+        3,
+        6,
+        10,
+        14,
+        19
+      ],
+      "wumpa_crate": [
+        1,
+        2,
+        4
+      ]
+    },
+    "bbebd28a0c61723b632a1535d26a5f90d061f6c918403a851680f64e487f9a1c": {
+      "track": "coco-park-2025",
+      "weapon_crate": [
+        4,
+        8,
+        11,
+        12,
+        13,
+        14,
+        19
+      ],
+      "wumpa_crate": [
+        1,
+        2,
+        3
+      ]
+    },
+    "c3a5a77e754ca7754466d1fc55ced1ebd226e403bb1725eb59398fb45dd387f4": {
+      "track": "pepsi-city",
+      "weapon_crate": [
+        12,
+        15,
+        18,
+        20
+      ],
+      "wumpa_crate": [
+        1
+      ]
+    },
+    "d8863cf0274fc29ac8e2118e666604ddc80ebbe49d5c747dd91acec6a07dfd32": {
+      "track": "inferno-island",
+      "weapon_crate": [
+        2,
+        6,
+        10,
+        15
+      ],
+      "wumpa_crate": [
+        2,
+        3,
+        4
+      ]
+    },
+    "fb7119f056178beff7b48ca13c63a5893b0146ef527973f71b5fc57b3cf80766": {
+      "track": "mario-circuit-1",
+      "weapon_crate": [
+        2,
+        7
+      ],
+      "wumpa_crate": [
+        1,
+        2
+      ]
+    },
+    "fbb293328e461bf8ebcaa2ed15605f584eeb3e4cf805dae29869cc9f85a15e09": {
+      "track": "cubic-circuit",
+      "weapon_crate": [
+        2,
+        5,
+        12
+      ],
+      "wumpa_crate": [
+        1,
+        2
+      ]
+    }
   }
 }
 )CTRREG";
