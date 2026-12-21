@@ -840,6 +840,8 @@ static void SelectProfile_SaveAdvProfile(int slot)
 		if (s_overwriteSaveRow == slot || AP_SaveRoom_Read(s_activeRoomRow, &s_pendingBinding))
 		{
 			s_pendingWriteRow = slot;
+			// Only the successful card-write callback publishes this binding.
+			s_pendingBinding.startAtBeach = 0;
 			AP_SaveRoom_Fingerprint(&memcard->advProgress[slot], sizeof sdata->advProgress, s_pendingBinding.fingerprint);
 		}
 	}
@@ -965,6 +967,8 @@ static void SelectProfile_ApplyRoom(struct RectMenu *menu)
 {
 	if (s_pickedRoom.kind != AP_SAVE_ROOM_NONE)
 	{
+		s_pickedRoom.startAtBeach = AP_SlotStartAtBeach(s_pickedRoom.startAtBeach,
+		    s_pickedRoom.seed, s_roomSeed, s_newAdventure);
 		snprintf(s_pickedRoom.seed, sizeof s_pickedRoom.seed, "%s", s_roomSeed);
 		if (!s_newAdventure)
 			snprintf(s_pickedRoom.fingerprint, sizeof s_pickedRoom.fingerprint, "%s", s_roomFingerprint);
@@ -1010,6 +1014,8 @@ static void SelectProfile_ApplyRoom(struct RectMenu *menu)
 		return;
 	}
 	SelectProfile_LoadAdvProfile(s_roomRow);
+	if (s_pickedRoom.startAtBeach)
+		sdata->advProgress.HubLevYouSavedOn = N_SANITY_BEACH;
 	*SelectProfile_AllProfiles_ActionActive() = 1;
 	*SelectProfile_AllProfiles_ActionDone() = 1;
 	sdata->boolError = 1;

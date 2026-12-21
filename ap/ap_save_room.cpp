@@ -105,11 +105,13 @@ APSaveRoom decode(const Json &value) {
     } else throw std::runtime_error("Unknown save room type");
     copyText(result.seed, value.value("seed_name", ""));
     copyText(result.fingerprint, value.value("fingerprint", ""));
+    result.startAtBeach = value.value("start_at_beach", false);
     return result;
 }
 Json encode(const APSaveRoom &r) {
     if (r.kind == AP_SAVE_ROOM_NONE) return nullptr;
     Json j{{"seed_name",r.seed},{"fingerprint",r.fingerprint}};
+    if (r.startAtBeach) j["start_at_beach"] = true;
     if (r.kind == AP_SAVE_ROOM_HOSTED) {
         j["kind"]="hosted"; j["server"]=r.server; j["slot"]=r.player; j["password"]=r.password;
     } else if (r.kind == AP_SAVE_ROOM_SOLO) {

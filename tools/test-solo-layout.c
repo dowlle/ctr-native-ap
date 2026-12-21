@@ -448,6 +448,19 @@ int main(void)
 	for (int i = 0; i < 4; i++) frame(BTN_DOWN, "home empty nav");
 	rooms = 3;
 	frame(0, "home rooms");
+	CHECK(strstr(drawn, "New solo seed") && strstr(drawn, "Build a YAML on AP-Pie"));
+	frame(BTN_SQUARE, "home action has no details");
+	CHECK(s_soloPage == SOLO_HOME);
+	s_soloSel = SOLO_HOME_ACTIONS + 1;
+	tap(BTN_SQUARE);
+	CHECK(s_soloPage == SOLO_DETAILS && !strcmp(s_soloRoom.roomId, "room1"));
+	MM_Solo_Go(SOLO_HOME);
+	sessionActive = 1;
+	s_soloSel = SOLO_HOME_ACTIONS + 1;
+	tap(BTN_SQUARE);
+	CHECK(s_soloPage == SOLO_DETAILS && !strcmp(s_soloRoom.roomId, "room0"));
+	sessionActive = 0;
+	MM_Solo_Go(SOLO_HOME);
 	for (int i = 0; i < 8; i++) frame(BTN_DOWN, "home rooms nav");
 
 	s_soloRoom.checksDone = 0;
@@ -620,6 +633,7 @@ int main(void)
 	MM_Solo_OpenForSave(3); MM_Solo_StartSession(s_soloRoom.roomId);
 	CHECK(draftPicks==2 && !strcmp(draftPlayer,s_soloRoom.slot) && boundRow==-1 && playRow==-1);
 	MM_Solo_OpenForSave(3); sessionActive=1; MM_Solo_Go(SOLO_HOME);
+	s_soloSel = SOLO_HOME_ACTIONS;
 	frame(BTN_SQUARE,"draft picker cannot open delete or password settings");
 	CHECK(s_soloPage==SOLO_HOME && !strstr(drawn,"Stop the solo session") && !strstr(drawn,"DETAILS"));
 	tap(BTN_CROSS); CHECK(draftPicks==3 && playRow==-1);
@@ -965,7 +979,7 @@ int main(void)
 	CHECK(s_soloPage != SOLO_MESSAGE);
 
 	menuTestLetters = true;
-	MM_Solo_Go(SOLO_HOME); frame(0, "Xbox home hints");
+	MM_Solo_Go(SOLO_HOME); s_soloSel = SOLO_HOME_ACTIONS + sessionActive; frame(0, "Xbox home hints");
 	CHECK(strstr(drawn, "A: PLAY") && strstr(drawn, "X: DETAILS") && strstr(drawn, "Y: BACK"));
 	CHECKM(scrollBars > 0, "the long Play Solo lists draw a scroll bar");
 	printf("%d checks, %d failures\n", checks, failures);

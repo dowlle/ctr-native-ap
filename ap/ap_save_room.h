@@ -11,6 +11,7 @@ typedef struct APSaveRoom {
     int kind;
     char server[128], player[64], password[64], roomId[17];
     char seed[256], fingerprint[17];
+    int startAtBeach; /* Slot still holds the previous seed's saved hub. */
 } APSaveRoom;
 
 /* The row is the Adventure profile number (zero based) on card one. */
