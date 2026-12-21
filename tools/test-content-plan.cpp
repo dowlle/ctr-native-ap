@@ -586,7 +586,7 @@ int main(int argc, char **argv) {
     }
     {
         // Project ruling 2026-12-06: North Pole 1.1.0 Wumpa Crate 2 needs Boost 2 on hard and
-        // Blue Fire Boost 3 on easy/medium, or leaves the pool. Catalog 8 only; version 7 rooms keep it.
+        // Blue Fire Boost 3 on easy/medium, or leaves the pool. From catalog 8; version 7 rooms keep it.
         std::ifstream fixture("tools/fixtures/content-plan/north-pole-crate.jsonl");
         std::string line;
         int rows = 0, older = 0;
@@ -609,7 +609,7 @@ int main(int argc, char **argv) {
                    "North Pole Wumpa Crates 1 and 3 keep no boost rank");
             if (current) {
                 auto bad = room;
-                bad["content_plan"]["track_ruling_sources"]["version"] = 9;
+                bad["content_plan"]["track_ruling_sources"]["version"] = 10;
                 refuse(bad, "a catalog newer than this build refuses");
             } else {
                 ++older;
