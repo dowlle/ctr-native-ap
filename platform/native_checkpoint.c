@@ -7,6 +7,7 @@
 #include "ctr_scratchpad.h"
 #include "platform/native_memory.h"
 #include "platform/native_state.h"
+#include "native_checkpoint_slots.h"
 
 #include <string.h>
 
@@ -30,7 +31,6 @@
 #define NATIVE_CHECKPOINT_VERSION            2u
 #endif
 #define NATIVE_CHECKPOINT_ADDRESS_RANGE_CAP  16u
-#define NATIVE_CHECKPOINT_POINTER_SLOT_CAP   65536u
 #define NATIVE_CHECKPOINT_CREDITS_STRING_CAP 4096u
 #define NATIVE_CHECKPOINT_LNG_STRING_CAP     4096u
 // Mempack indices use 0..3. This bit marks checkpoints that need a live,
@@ -131,8 +131,7 @@ struct NativeCheckpointHeader
 	];
 };
 
-global_variable void *s_nativeCheckpointPointerSlots[NATIVE_CHECKPOINT_POINTER_SLOT_CAP];
-global_variable u32 s_nativeCheckpointPointerSlotCount;
+global_variable struct NativeCheckpointSlots s_nativeCheckpointSlots;
 
 internal int NativeCheckpoint_InitHeader(struct NativeCheckpointHeader *header);
 
@@ -175,28 +174,12 @@ internal void NativeCheckpoint_WriteU32Slot(void *slot, u32 value)
 
 void NativeCheckpoint_OnMempackArenaReset(void)
 {
-	s_nativeCheckpointPointerSlotCount = 0;
+	NativeCheckpointSlots_Reset(&s_nativeCheckpointSlots);
 }
 
 void NativeCheckpoint_RegisterPointerSlot(void *slot)
 {
-	if (slot == NULL)
-	{
-		return;
-	}
-	if (s_nativeCheckpointPointerSlotCount >= NATIVE_CHECKPOINT_POINTER_SLOT_CAP)
-	{
-		return;
-	}
-	for (u32 i = 0; i < s_nativeCheckpointPointerSlotCount; i++)
-	{
-		if (s_nativeCheckpointPointerSlots[i] == slot)
-		{
-			return;
-		}
-	}
-
-	s_nativeCheckpointPointerSlots[s_nativeCheckpointPointerSlotCount++] = slot;
+	NativeCheckpointSlots_Insert(&s_nativeCheckpointSlots, slot);
 }
 
 internal int NativeCheckpoint_GetActiveMempackIndex(void)
@@ -2020,7 +2003,7 @@ internal int NativeCheckpoint_CapturePointerSlotState(void *dst, int dstSize)
 
 	memset(state, 0, sizeof(*state));
 
-	for (u32 i = 0; i < s_nativeCheckpointPointerSlotCount; i++)
+	for (u32 i = 0; i < s_nativeCheckpointSlots.count; i++)
 	{
 		u32 slotAddress;
 		u32 slotOffset;
@@ -2030,7 +2013,7 @@ internal int NativeCheckpoint_CapturePointerSlotState(void *dst, int dstSize)
 		{
 			return 0;
 		}
-		if (!NativeCheckpoint_PtrToU32(s_nativeCheckpointPointerSlots[i], &slotAddress))
+		if (!NativeCheckpoint_PtrToU32(s_nativeCheckpointSlots.ordered[i], &slotAddress))
 		{
 			continue;
 		}
@@ -2064,7 +2047,7 @@ internal int NativeCheckpoint_ApplyPointerSlotState(const struct NativeCheckpoin
 		return 0;
 	}
 
-	s_nativeCheckpointPointerSlotCount = 0;
+	NativeCheckpointSlots_Reset(&s_nativeCheckpointSlots);
 
 	for (u32 i = 0; i < state->count; i++)
 	{

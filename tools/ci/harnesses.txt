@@ -52,6 +52,7 @@ tools/test-character-looks.c
 tools/test-character-looks-production.py
 tools/test-character-persistence.cpp skip build-fail under the generic recipe; give it a build line in its header comment
 tools/test-checkdiag-once.c
+tools/test-checkpoint-slots.c
 tools/test-cup-box-policy.c
 tools/test-cup-name-pool.py
 tools/test-cup-sweeps.cpp
