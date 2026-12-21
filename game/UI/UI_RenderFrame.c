@@ -572,13 +572,18 @@ void UI_RenderFrame_Racing()
 	{
 		playerStruct = gGT->drivers[0];
 
-		UI_DrawRaceClock(0x14, 8, 0, playerStruct);
+		const int clockX = 0x14, clockY = 8;
+		UI_DrawRaceClock(clockX, clockY, 0, playerStruct);
 #if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
 		if ((gameMode1 & RELIC_RACE) && playerStruct &&
 		    !(playerStruct->actionsFlagSet & ACTION_RACE_FINISHED) &&
 		    ctr_cfg_active() && !gGT->boolDemoMode &&
 		    AP_RelicFreezeLabel(string, sizeof string, gGT->frozenTimeRemaining))
-			DecalFont_DrawLine(string, 124, 16, FONT_SMALL, PERIWINKLE);
+		{
+			// Share TIME's label row. The next row holds the clock and crate counter.
+			int labelWidth = DecalFont_GetLineWidthStrlen(sdata->lngStrings[0x12], -1, FONT_SMALL);
+			DecalFont_DrawLine(string, clockX + labelWidth + 8, clockY, FONT_SMALL, PERIWINKLE);
+		}
 #endif
 
 		turboThread = 0;

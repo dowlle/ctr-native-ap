@@ -10,9 +10,9 @@
    CTR_AP_AUTHORING), ahead of MM_ConfigProc_Connection.
 
    Pages:
-     Home     your solo seeds (Cross resumes, Square opens Details), then
-              New solo seed, Import room file, Import YAML file, and the
-              AP-Pie YAML builder. Triangle leaves Play Solo.
+     Home     New solo seed, Import room file, Import YAML file, the AP-Pie
+              YAML builder, optional Stop, then saved rooms (Cross resumes,
+              Square opens Details). Triangle leaves Play Solo.
      New      bundled presets, saved YAMLs, then YAMLs in solo/inbox.
      Options  every option of the world (alpha2), in groups. The first level
               lists the groups with how many options each has changed from
@@ -612,7 +612,8 @@ static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 {
 	const int rooms = AP_Solo_RoomCount();
 	const int stopRow = !s_roomDraftOnly && AP_Solo_SessionActive() ? 1 : 0;
-	const int count = stopRow + rooms + SOLO_HOME_ACTIONS;
+	const int firstRoom = SOLO_HOME_ACTIONS + stopRow;
+	const int count = firstRoom + rooms;
 	char line[160], fit[160];
 	int i;
 
@@ -620,30 +621,30 @@ static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 
 	s_soloRowsShown = rooms == 0 ? SOLO_ROWS - 1 : SOLO_ROWS;
 	MM_Solo_Navigate(pad, count);
+	const int selectedRoom = s_soloSel - firstRoom;
 	if ((pad->buttonsTapped & (BTN_CROSS | BTN_CIRCLE)) != 0)
 	{
-		const int row = s_soloSel - stopRow;
 		OtherFX_Play(1, 1);
-		if (stopRow && s_soloSel == 0)
-			AP_Solo_SessionStop();
-		else if (row < rooms)
+		if (selectedRoom >= 0)
 		{
-			if (AP_Solo_RoomGet(row, &s_soloRoom))
+			if (AP_Solo_RoomGet(selectedRoom, &s_soloRoom))
 				MM_Solo_StartSession(s_soloRoom.roomId);
 		}
-		else if (row == rooms)
+		else if (s_soloSel == SOLO_HOME_ACTIONS)
+			AP_Solo_SessionStop();
+		else if (s_soloSel == 0)
 			MM_Solo_Go(SOLO_NEW);
-		else if (row == rooms + 1)
+		else if (s_soloSel == 1)
 			MM_Solo_Pick(SOLO_JOB_IMPORT_ROOM);
-		else if (row == rooms + 2)
+		else if (s_soloSel == 2)
 			MM_Solo_Pick(SOLO_JOB_IMPORT_YAML);
 		else
 			Platform_OpenURL(SOLO_AP_PIE_URL);
 		return;
 	}
-	if (!s_roomDraftOnly && (pad->buttonsTapped & BTN_SQUARE) != 0 && s_soloSel >= stopRow && s_soloSel - stopRow < rooms)
+	if (!s_roomDraftOnly && (pad->buttonsTapped & BTN_SQUARE) != 0 && selectedRoom >= 0)
 	{
-		if (AP_Solo_RoomGet(s_soloSel - stopRow, &s_soloRoom))
+		if (AP_Solo_RoomGet(selectedRoom, &s_soloRoom))
 		{
 			OtherFX_Play(1, 1);
 			MM_Solo_Go(SOLO_DETAILS);
@@ -657,14 +658,16 @@ static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 	for (i = s_soloTop; i < count && i < s_soloTop + s_soloRowsShown; i++)
 	{
 		const int y = listY + (i - s_soloTop) * SOLO_ROW_H;
-		const int row = i - stopRow;
+		const int row = i - firstRoom;
 		int color = ORANGE;
-		if (stopRow && i == 0)
+		if (i < SOLO_HOME_ACTIONS)
+			snprintf(line, sizeof line, "%s", s_soloHomeActions[i]);
+		else if (row < 0)
 		{
 			snprintf(line, sizeof line, "Stop the solo session");
 			color = WHITE;
 		}
-		else if (row < rooms)
+		else
 		{
 			struct APSoloRoomInfo r;
 			AP_Solo_RoomGet(row, &r);
@@ -689,8 +692,6 @@ static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 			if (AP_Solo_SessionActive() && strcmp(AP_Solo_SessionRoom(), r.roomId) == 0)
 				color = ORANGE;
 		}
-		else
-			snprintf(line, sizeof line, "%s", s_soloHomeActions[row - rooms]);
 		DecalFont_DrawLineBox(line, SOLO_ROW_X, y, SOLO_ROW_W, FONT_SMALL, color,
 		    i == s_soloSel ? TEXT_MARQUEE : TEXT_ELLIPSIS, TEXT_SLOT_SOLO, ot);
 		if (i == s_soloSel)
@@ -703,10 +704,10 @@ static void MM_Solo_PageHome(uint32_t *ot, struct GamepadBuffer *pad)
 		MM_Solo_FitLeft("Inbox: ", AP_Solo_InboxPath(), fit, sizeof fit, SOLO_TEXT_W);
 		DecalFont_DrawLineOT(fit, 0x100, SOLO_HELP_Y + SOLO_ROW_H, FONT_SMALL, JUSTIFY_CENTER | GRAY, ot);
 	}
-	const char *footer = s_roomDraftOnly && s_soloSel < rooms ? "*: CHOOSE   ^: BACK"
-	                   : s_soloSel < stopRow ? "*: STOP   ^: BACK"
-	                   : s_soloSel - stopRow < rooms ? "*: PLAY   [: DETAILS   ^: BACK"
-	                                                : "*: OPEN   ^: BACK";
+	const char *footer = s_soloSel < SOLO_HOME_ACTIONS ? "*: OPEN   ^: BACK"
+	                   : selectedRoom < 0 ? "*: STOP   ^: BACK"
+	                   : s_roomDraftOnly ? "*: CHOOSE   ^: BACK"
+	                                     : "*: PLAY   [: DETAILS   ^: BACK";
 	MM_Solo_Footer(NativeMenu_Labels(footer), ot);
 }
 

@@ -44,6 +44,16 @@ int main()
     assert(AP_SaveRoom_Read(0, &room) && std::string(room.server) == "host:123");
     APSaveRoom choice{};
     assert(AP_SaveRoom_Read(2, &choice));
+    assert(!choice.startAtBeach);
+    choice.startAtBeach = 1;
+    assert(AP_SaveRoom_Write(2, &choice));
+    assert(AP_SaveRoom_Init(directoryName, "different", "ignored", ""));
+    assert(AP_SaveRoom_Read(2, &choice) && choice.startAtBeach);
+    assert(AP_SaveRoom_Read(1, &room) && !room.startAtBeach);
+    choice.startAtBeach = 0;
+    assert(AP_SaveRoom_Write(2, &choice));
+    assert(AP_SaveRoom_Init(directoryName, "different", "ignored", ""));
+    assert(AP_SaveRoom_Read(2, &choice) && !choice.startAtBeach);
     assert(!AP_SaveRoom_CanCommitBinding(0, &choice));
     assert(!AP_SaveRoom_CommitBinding(0, &choice));
     assert(AP_SaveRoom_Read(0, &room) && std::string(room.password)=="secret");

@@ -43,6 +43,7 @@ expected = dict(retail=[dict(id=i, name=n, location=L[n + ": Trophy Race"], ctr=
                               for t in sorted(cp.destinations.NAMED_TRACKS, key=lambda t: t.track_key)])
 expected["sanity"] = cp.sanity.CATALOG
 expected["pickup_ruling_counts"] = cp.sanity.PICKUP_RULING_COUNTS
+expected["driven_crates"] = cp.sanity.DRIVEN_CRATES
 expected["sanity_exclusions"] = cp.sanity.crate_exclusions.EXCLUSIONS
 expected["seat_spots_v2"] = cp.content_item_boxes.box_spots.SEAT_SPOTS
 expected["object_rulings"] = json.loads((args.apworld / "worlds/ctr/data/object_rulings.json").read_text())
@@ -2570,7 +2571,7 @@ for boost in ("off", "shared_global", "per_character"):
                                progressive_boost=boost), seed=3, stop_before="pre_fill").fill_slot_data()
         assert cp.validate(wire["content_plan"])
         cases.append((f"sewer-bridge-{boost}-{tier}", wire, True))
-        for version in (0, 8, True, "1"):
+        for version in (0, 10, True, "1"):
             bad = copy.deepcopy(wire)
             bad["content_plan"]["sanity"]["rules_version"] = version
             cases.append((f"sewer-bridge-version-{boost}-{tier}-{version!r}", bad, False))
@@ -2657,7 +2658,7 @@ for count in (0, 1, 5, 15, 50):
                 bad = copy.deepcopy(wire)
                 plan = bad["content_plan"]
                 if mutation == "version":
-                    plan["sanity"]["rules_version"] = 8
+                    plan["sanity"]["rules_version"] = 10
                 elif mutation == "hash":
                     next(r for r in plan["sanity"]["tracks"]
                          if r["track_id"] == "custom/toasty-terrace/1.3.0")["lev_sha256"] = "0" * 64
@@ -2686,7 +2687,7 @@ for count in (0, 1, 5, 15, 50):
                 bad = copy.deepcopy(wire)
                 plan = bad["content_plan"]
                 if mutation == "version":
-                    plan["sanity"]["rules_version"] = 8
+                    plan["sanity"]["rules_version"] = 10
                 elif mutation == "hash":
                     next(r for r in plan["sanity"]["tracks"]
                          if r["track_id"] == "custom/royal-raceway/1.0.0")["lev_sha256"] = "0" * 64
@@ -2728,7 +2729,7 @@ for count in (0, 1, 5, 15, 50):
                 bad = copy.deepcopy(wire)
                 plan = bad["content_plan"]
                 if mutation == "version":
-                    plan["sanity"]["rules_version"] = 8
+                    plan["sanity"]["rules_version"] = 10
                 elif mutation == "hash":
                     next(r for r in plan["sanity"]["tracks"] if r["track_id"] == GH)["lev_sha256"] = "0" * 64
                 elif mutation == "marker":

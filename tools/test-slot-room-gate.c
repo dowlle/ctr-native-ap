@@ -4,6 +4,11 @@
 
 int main(void)
 {
+	assert(!AP_SlotStartAtBeach(0, "", "first", 0));
+	assert(!AP_SlotStartAtBeach(0, "same", "same", 0));
+	assert(AP_SlotStartAtBeach(0, "old", "new", 0));
+	assert(AP_SlotStartAtBeach(1, "new", "new", 0));
+	assert(!AP_SlotStartAtBeach(1, "old", "new", 1));
 	for (int failed = 0; failed <= 1; ++failed)
 	for (int synced = 0; synced <= 1; ++synced)
 	for (int haveSeed = 0; haveSeed <= 1; ++haveSeed)

@@ -3,7 +3,8 @@ static void sanity_checks(const J &p, State &out, const J &registry, std::map<in
     const J &s = p.at("sanity");
     const int exclusion_version = s.contains("exclusion_version") ? number(s["exclusion_version"], 2, 2) : 1;
     const bool context = s.contains("logic_difficulty");
-    const int rules_version = s.contains("rules_version") ? number(s["rules_version"], 1, 7) : 0;
+    // Version 8 carries the driven Sunken Sprint pickup ranks in the checks.
+    const int rules_version = s.contains("rules_version") ? number(s["rules_version"], 1, 9) : 0;
     J shape = s;
     shape.erase("rules_version");
     shape.erase("exclusion_version");
@@ -220,8 +221,16 @@ static void sanity_checks(const J &p, State &out, const J &registry, std::map<in
             const int filled = f == 0 && pkg && pkg->contains("fill") &&
                 pkg->at("capabilities").value("weapon_crates", -1) == 0
                 ? (int)pkg->at("fill")["families"]["weapon_crates"].size() : 0;
-            if (reviewed_counts && !filled) limit = std::min(limit, reviewed_counts->at(f).get<int>());
+            // Version 9 reviews individual contacts beyond the inherited prefix.
+            // Do not extend the prefix itself or change the fallback AP seats.
+            const int prefix = reviewed_counts && !filled ? reviewed_counts->at(f).get<int>() : limit;
+            std::set<int> driven;
+            if (rules_version >= 9 && f < 2 && pkg && registry.at("driven_crates").contains(lev)) {
+                for (const auto &n : registry.at("driven_crates").at(lev).at(kinds[f]))
+                    driven.insert(n.get<int>());
+            }
             for (int n = 1; n <= limit; ++n) {
+                if (n > prefix && !driven.count(n)) continue;
                 const J row_rule = needs.value(std::to_string(n), J::object());
                 const J rule = row_rule.value("since", 0) <= rules_version ? row_rule : J::object();
                 if (!excluded_by_kind[f].count(n) && rule.value("shortcut", 0) <= tier &&
