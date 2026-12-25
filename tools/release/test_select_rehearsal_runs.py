@@ -17,6 +17,33 @@ spec.loader.exec_module(selector)
 
 
 class CompanionSelectionTests(unittest.TestCase):
+    def test_pr_companion_defaults_to_native_branch(self):
+        self.assertEqual(selector.pr_companion("Review notes", "pair/topic"), ("pair/topic", False))
+
+    def test_pr_can_require_a_different_branch(self):
+        body = "Paired world\r\n\r\nAPWorld-Branch: feature/world\r\n"
+        self.assertEqual(selector.pr_companion(body, "pair/topic"), ("feature/world", True))
+
+    def test_pr_event_requires_the_declared_companion_before_native_lookup(self):
+        with tempfile.TemporaryDirectory() as work:
+            event = Path(work) / "event.json"
+            event.write_text(json.dumps({"pull_request": {"body": "APWorld-Branch: feature/world"}}))
+            env = dict(MODE="rehearsal", GITHUB_EVENT_PATH=str(event), PR_NUMBER="42",
+                       GITHUB_REPOSITORY="owner/native", APWORLD_REPO="owner/world",
+                       APWORLD_BRANCH="main", APWORLD_COMPANION_BRANCH="pair/topic")
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(selector.subprocess, "check_output", return_value="native"), \
+                    patch.object(selector, "choose_apworld", side_effect=RuntimeError("missing")) as choose:
+                with self.assertRaisesRegex(RuntimeError, "missing"):
+                    selector.main()
+                choose.assert_called_once_with("owner/world", "main", "feature/world", True,
+                                               allow_pull_request=True)
+
+    def test_bad_pr_companion_never_falls_back(self):
+        for value in ("", "two words", "../branch", "bad..ref", "one\nAPWorld-Branch: two"):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "APWorld-Branch"):
+                selector.pr_companion("APWorld-Branch: " + value, "pair/topic")
+
     def select(self, response, code=0, candidates=None, required=False,
                *, allow_pull_request=False, missing_artifact_ids=(), lookup_error_ids=()):
         self.query = None

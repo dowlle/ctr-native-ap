@@ -71,13 +71,15 @@ release. The owner signs the exact downloaded `manifest.json` outside CI, then
 a clean download of the published release must pass default-mode verification
 with the committed public key.
 
-Release rehearsal can test paired changes before merging. On a native PR,
-an apworld branch with the same head branch name is preferred when present;
-it must have a successful manual or push CTR world run at its current head
-with an unexpired `ctr.apworld` artifact. A missing companion branch uses the
-normal base branch. An inaccessible branch or stale companion run fails the
-rehearsal. Manual rehearsal also accepts an explicit `apworld_branch` input;
-that branch must exist and have a successful current-head run and artifact.
+Release rehearsal can test paired changes before merging. A native PR looks
+for an apworld branch of the same name and uses the base branch if absent.
+For differently named branches, put a line such as `APWorld-Branch: feature/world`
+in the native PR description before pushing. The workflow reads the event
+snapshot, so editing the description alone does not update an existing run.
+An explicit branch must exist. Its current head needs a successful CTR world
+run with an unexpired `ctr.apworld` artifact. PR rehearsals prefer matching
+PR runs from the companion repository. Manual rehearsals accept an explicit
+`apworld_branch` input and require a successful non-PR run.
 
 Build archive members may be nested. Anything directly under the archive root
 must be one of the known package-client outputs, and the only permitted
