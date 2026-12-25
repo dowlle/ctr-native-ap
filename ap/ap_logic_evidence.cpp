@@ -4,6 +4,7 @@
 #include "ap_content_plan.h"
 #include "ap_seedcfg.h"
 #include "ap_win_logic.h"
+#include <algorithm>
 #include <cstdio>
 
 extern "C" void AP_LogicRuntime(APLogicEvidence *out);
@@ -120,7 +121,7 @@ extern "C" int AP_LogicEvidence(int location, APLogicEvidence *out) {
     if (!resolve(e, location)) return 0;
     const int state = AP_LocationLogicState(location);
     e.logic = state == 0 || state == 1 ? state : -1;
-    e.required = ap_content_plan_active() ? ap_content_plan_check_boost(location) : -1;
+    e.required = ap_content_plan_active() ? std::min(ap_content_plan_check_boost(location), 3) : -1; // reports know 3 ranks
     e.difficulty = ctr_cfg.logic_difficulty;
     e.rules = ap_content_plan_ruling_version();
     *out = e;

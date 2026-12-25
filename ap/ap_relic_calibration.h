@@ -6,6 +6,16 @@
 
 // The report is a strict allowlist. No room, network, player or free-text fields.
 // Keep only values, never engine pointers, across a restart or map change.
+#ifdef CTR_EXPANDED_AP
+#define AP_CALIBRATION_TARGET(ctx, tier) ((ctx)->targets[tier])
+#define AP_CALIBRATION_RACER(ctx) ((ctx)->racer)
+#define AP_CALIBRATION_RANK(chain) AP_RelicHostRank(chain)
+#else
+#define AP_CALIBRATION_TARGET(ctx, tier) AP_StandaloneRelicTarget(tier)
+#define AP_CALIBRATION_RACER(ctx) data.characterIDs[0]
+#define AP_CALIBRATION_RANK(chain) ((chain) ? AP_CapabilityAppliedStatRankFor(chain) : AP_CapabilityAppliedBoostTier())
+#endif
+
 typedef struct {
     int restart, consent, active, closed, retail, cortex, laps, fill, targets[3], total, racer;
     int ranks[4], changed, weakened, ticks, frozen, unused, penalty, count;
@@ -105,12 +115,19 @@ static void AP_CalibrationClock(struct GameTracker *g)
         !(g->gameMode1 & ADVENTURE_MODE) || (d->actionsFlagSet & ACTION_BOT) ||
         sdata->Loading.stage != LOAD_IDLE) return;
     if (!a->active) {
+#ifdef CTR_EXPANDED_AP
+        const AP_RelicRaceContext *ctx = AP_RelicHostRace(g);
+        if (!ctx || !ctr_cfg_active()) return;
+        const ctr_content_pad *p = ctx->pad;
+        if (!p || AP_RelicRuntimeFailed()) return;
+#else
         const struct CustomTrackRaceContext *ctx = CustomTrack_StandaloneContext(g->levelID);
         if (!ctx || ctx->mode != AP_CONTENT_MODE_RELIC || !ctr_cfg_active()) return;
         const ctr_content_pad *p = AP_StandaloneRoutePad(ctx);
         if (!p || AP_RelicRuntimeFailed() || AP_TrackFillFailed(g)) return;
+#endif
         if (getenv("CTR_DISABLE_RELIC_REPORT")) { a->closed = 1; return; }
-#ifdef CTR_AP_LAP_UPLOAD
+#if defined(CTR_AP_LAP_UPLOAD) || defined(CTR_EXPANDED_AP)
         a->consent = apShareRelics;
 #endif
         a->retail = p->retail_id;
@@ -124,15 +141,15 @@ static void AP_CalibrationClock(struct GameTracker *g)
         a->fill = AP_TrackFillRaceActive(g);
         a->laps = ctx->laps;
         a->total = g->timeCratesInLEV;
-        a->racer = data.characterIDs[0];
-        for (int i = 0; i < 3; ++i) a->targets[i] = AP_StandaloneRelicTarget(i);
+        a->racer = AP_CALIBRATION_RACER(ctx);
+        for (int i = 0; i < 3; ++i) a->targets[i] = AP_CALIBRATION_TARGET(ctx, i);
         if (AP_RelicRuntimeActive()) {
             a->boxes = apRelicSettings;
             a->rank = apRelicRun.rank;
         }
     }
     for (int i = 0; i < 4; ++i) {
-        int rank = i ? AP_CapabilityAppliedStatRankFor(i) : AP_CapabilityAppliedBoostTier();
+        int rank = AP_CALIBRATION_RANK(i);
         if (!a->active) a->ranks[i] = rank;
         else if (rank != a->ranks[i]) a->changed = 1;
     }
@@ -165,14 +182,17 @@ static void AP_CalibrationEnd(int finished, int finalTime)
         }
         AP_ReportBuffer row = {0};
         int valid = AP_CalibrationWrite(&row, a, finished, finalTime);
-#ifdef CTR_AP_LAP_UPLOAD
+#if defined(CTR_AP_LAP_UPLOAD) || defined(CTR_EXPANDED_AP)
         if (valid && a->consent && apShareRelics)
             AP_ContributeRelic(row.bytes, row.used);
 #endif
+#ifndef CTR_EXPANDED_AP
+        // The playtest file. Expanded keeps an attempt only to share it.
         FILE *f = valid ? fopen(a->boxes.levels ? "relic-calibration-v2.jsonl" : "relic-calibration-v1.jsonl", "ab") : NULL;
         int ok = f && fwrite(row.bytes, 1, row.used, f) == row.used;
         if (f && fclose(f)) ok = 0;
         if (!ok) AP_LogLine("[Relic] Local calibration report could not be saved.\n");
+#endif
     }
     memset(a, 0, sizeof *a);
     a->closed = finished;

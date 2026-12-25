@@ -16,6 +16,15 @@ int AP_RelicRuntimeHit(struct GameTracker *g, struct Driver *driver, struct Inst
 int AP_RelicPickupLabel(char *text, int capacity, int value);
 int AP_RelicFreezeLabel(char *text, int capacity, int ticks);
 
+#if defined(CTR_EXPANDED_AP) && defined(CTR_AP_RELIC_CALIBRATION)
+/* Attempt reports. Call the clock before the race clock advances, the hit
+ * after the pickup and the finish with the graded time. */
+void AP_RelicReportClock(struct GameTracker *g);
+void AP_RelicReportHit(struct GameTracker *g, const struct Driver *driver);
+void AP_RelicReportFinish(int finalTime);
+void AP_RelicReportRestart(void);
+#endif
+
 #ifdef CTR_INTERNAL
 unsigned AP_RelicQuickSaveId(void);
 void AP_RelicQuickSaved(unsigned id);

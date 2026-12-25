@@ -1,0 +1,26 @@
+# CTR Archipelago 0.4.0-alpha1. Use the paired world and set your slot name.
+# Seed 253227 in slot 1 gives Crash Cove a 16-kart cap. More opponents
+# join as you progress, so you may have a smaller field at the start.
+# Other seeds draw a new grid size for each eligible pad.
+name: Racer
+game: Crash Team Racing
+Crash Team Racing:
+  accessibility: full
+  max_race_karts: 16
+  hit_character: true
+  itemsanity: true
+  itemsanity_roll_behavior: classic
+  item_box_count: 5
+  itemboxsanity: 0
+  wumpasanity: "off"
+  progressive_boost: shared_global
+  progressive_stats: shared_global
+  progressive_powerslide: shared_global
+  max_powerslide_boosts: 3
+  warp_pad_tracks:
+    Crash Cove: Crash Cove
+  warp_pad_rules:
+    Crash Cove: {item: free, count: 0}
+  two_stage_density: "off"
+  racer_locked_pads: 0
+  death_link: "off"

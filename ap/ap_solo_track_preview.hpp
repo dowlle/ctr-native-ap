@@ -78,6 +78,15 @@ extern "C" int AP_Solo_PreviewStart(const char *roomId)
 		s_previewFuture = std::async(std::launch::async,PreviewFiles,fs::u8path(SoloPath("rooms")),std::string(roomId),AssetsDir());
 		return 1;
 	} catch (...) { return 0; }
+#elif defined(CTR_EXPANDED_AP)
+	try {
+		if (!roomId || !AP_SoloRoomIdValid(roomId) || SoloRootIsLink()) return 0;
+		if (s_previewFuture.valid() && s_previewFuture.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
+		std::vector<APSoloHostTrack> tracks((size_t)std::max(0, AP_Solo_HostTracks(nullptr, 0)));
+		if (!tracks.empty()) tracks.resize((size_t)std::max(0, AP_Solo_HostTracks(tracks.data(), (int)tracks.size())));
+		s_previewFuture = std::async(std::launch::async, PreviewLibrary, fs::u8path(SoloPath("rooms/" + std::string(roomId))), std::move(tracks));
+		return 1;
+	} catch (...) { return 0; }
 #else
 	(void)roomId;
 	return 0;

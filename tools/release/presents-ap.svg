@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+  <rect width="3840" height="2160" fill="#000"/>
+  <g transform="translate(1920 0) scale(.816 1)" text-anchor="start" fill="#fff" font-family="DejaVu Sans" font-size="192">
+    <text x="-1518" y="350" font-size="154">Sony Computer Entertainment America</text>
+    <text x="-268" y="548" font-size="124">Presents</text>
+    <text x="-912" y="794">Crash Team Racing</text>
+    <text x="-626" y="1155" font-size="172">CTR Expanded</text>
+    <text x="-598" y="1350" font-size="134">By TheCodingBob</text>
+    <text x="-792" y="1710">CTR Archipelago</text>
+    <text x="-301" y="1910" font-size="134">By Appie</text>
+  </g>
+</svg>

@@ -24,6 +24,7 @@
 #include "ap_cup_sweeps.h"
 #include "ap_lap_checks.h"
 #include "ap_wumpa_shop.h"
+#include "ap_boost_tree.h"
 #include "../include/platform/native_cortex_asset_pins.h"
 
 #ifdef __cplusplus
@@ -108,6 +109,7 @@ extern "C" {
 #define CTR_CFG_SCHEMA_KNOWN 18
 #define CTR_CFG_OXIDE_FINAL_CORTEX_VORTEX 0
 #define CTR_CFG_OXIDE_FINAL_OXIDE_STATION 1
+#define CTR_CFG_OXIDE_FINAL_OTHER 2
 #define CTR_CFG_TRIAL_TRACK_COUNT 2
 #define CTR_CFG_TRIAL_CHECK_COUNT 2
 #define CTR_CFG_TRIAL_TROPHY 0
@@ -527,6 +529,7 @@ typedef struct
 	// the resolved consequences through the feature-specific blocks below.
 	int logic_difficulty;    // 0 easy / 1 medium / 2 hard
 	int itemsanity;          // 0 off / 1 weapon items + use checks active
+	int itemsanity_roll_behavior; // 0 Classic (also absent), 1 Weighted, 2 Priority
 	int shortcut_knowledge;  // 0 easy / 1 medium / 2 hard
 	int trial_track_mode[CTR_CFG_TRIAL_TRACK_COUNT]; // level 16/17: 0 off, 1 Trophy, 2 Trophy+CTR
 	long trial_track_locations[CTR_CFG_TRIAL_TRACK_COUNT][CTR_CFG_TRIAL_CHECK_COUNT];
@@ -657,6 +660,7 @@ typedef struct
 	// instead of 2). No effect while boost_mode is 0. See ap/ap_capability.h.
 	int boost_mode;
 	int boost_blue_fire;
+	AP_BoostTree boost_tree; // slide boosts and the Blue Fire stages
 	int stats_mode;
 
 	// ── Character phase (issues #54 / #209) ────────────────────────────────
@@ -670,6 +674,19 @@ typedef struct
 	// characters.py ROSTER_CHARACTER_ID, the mirror of this repo's own
 	// ap_capability.c AP_CAP_ROSTER_CHARACTER), so nothing here has to.
 	int starting_character;
+	// Racers 16 and up of this room, by first item number: the playable ones,
+	// then those that only race as rivals. Their other facts are in the content
+	// plan (ap_content_plan_custom_racers).
+	int custom_racer_count;
+	int custom_rival_count;
+	unsigned surprise_racers; // original racers who race only in the Final Challenge, by engine id
+	unsigned racer_team;      // the racers the player may drive (AP_RacerOutsideTeam), 0 for all
+	int combined_racers;      // one item line per racer: the unlock, then the Boosts
+	unsigned char team_class[AP_RACER_MAX]; // 0 keeps the usual class, else 1 + the class of a teammate
+	unsigned char start_rank[AP_RACER_MAX][3]; // Progressive Stats: ranks held before the first item
+	unsigned opener_racers;   // originals past the first eight who race from the start, by engine id
+	long custom_racer_item[AP_CUSTOM_RACER_MAX];
+	int custom_racer_base[AP_CUSTOM_RACER_MAX];
 	//   starting_stat_class: 0 vanilla (keep the racer's own class) / 1
 	// balanced / 2 acceleration / 3 speed / 4 turning. Applies to the STARTING
 	// racer only and never to a racer you unlock.

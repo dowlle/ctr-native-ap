@@ -4,6 +4,12 @@
 #include <stdio.h>
 
 #include "ap_traps.h"
+#if defined(CTR_EXPANDED_AP)
+#include "ap_trap_host.h" // what the Expanded host supplies instead of the modules below
+#else
+#define AP_TRAP_DRIVERS     8
+#define AP_TRAP_PAD_SHARED  1 // one pad buffer per frame, see AP_TrapDriveInput
+#define AP_TRAP_DURATION_MS NativeConfig_TrapDurationMs()
 #include "ap_navrec.h"
 #include "ap_wumpa.h"
 #include "ap_capability.h"
@@ -13,6 +19,7 @@
 #include "ap_hooks.h" // AP_LogLine, AP_FeedTrapLine, AP_DevKeysEnabled
 #include "ap_deathlink.h" // AP_DeathLinkSuppressSelfInflicted, for Flatten's ruled
                           // self-inflicted attribution
+#endif
 
 // ============================================================================
 // AP TRAP FRAMEWORK, engine half. See ap_traps.h for the contract and
@@ -29,7 +36,9 @@
 // Every key now goes through the ORDINARY receive path. The old instant-fire
 // shortcut bypassed the schedule it was supposed to be testing, and with per-effect
 // scheduling there is no longer one shared lifecycle for it to skip.
+#if !defined(CTR_EXPANDED_AP)
 #include <platform/native_shortcuts.h>
+#endif
 
 // First-person camera mode selector. cameraMode 0x10 = "first person" with yaw
 // taken from the kart heading (d->angle), the stable hood-cam forward view
@@ -101,6 +110,14 @@ static int g_fp_applied = 0;
 // Refreshed unconditionally every AP_TrapTick, so it can never outlive the frame
 // it describes and cannot suppress a later map's legitimate presentation.
 static int g_trap_paused = 0;
+
+#if defined(CTR_EXPANDED_AP)
+int AP_TrapExpandedActive(int effect)
+{
+	return (unsigned)effect < AP_TRAP_EFFECT_COUNT &&
+	       AP_TrapEffectVisible(g_active[effect], g_trap_paused);
+}
+#endif
 
 // Wireframe ownership preserves the renderer's pre-trap debug setting. While the
 // trap owns it the value is forced every frame, then restored exactly once.
@@ -394,7 +411,7 @@ static AP_TrapLeadState g_trap_lead;
 static int AP_TrapValidAiPresent(struct GameTracker *gGT, struct Driver *local)
 {
 	int i;
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < AP_TRAP_DRIVERS; i++)
 	{
 		struct Driver *d = gGT->drivers[i];
 		if (d == 0 || d == local)
@@ -459,6 +476,15 @@ static unsigned AP_TrapConditions(struct GameTracker *gGT, struct Driver *local,
 
 	if (AP_DemoCamCanEngage(gGT))
 		bits |= AP_TRAP_COND_DEMO_CAMERA;
+
+#if defined(CTR_EXPANDED_AP)
+	// Added pickups spawn separately and can appear after the cached LEV census.
+	if (AP_TrapHostHasFillPickups(gGT))
+		bits |= AP_TRAP_COND_ELIGIBLE_CRATES;
+
+	if (local && AP_TrapHostCanSlide())
+		bits |= AP_TRAP_COND_CAN_SLIDE;
+#endif
 
 	return bits;
 }
@@ -761,7 +787,7 @@ static int AP_TrapFireWarpball(struct GameTracker *gGT, struct Driver *local)
 
 	if (gGT == 0 || local == 0 || (gGT->gameMode1 & WARPBALL_HELD) != 0)
 		return 0;
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < AP_TRAP_DRIVERS; i++)
 	{
 		struct Driver *d = gGT->drivers[i];
 		if (d == 0 || d == local || (d->actionsFlagSet & ACTION_BOT) == 0 ||
@@ -1113,6 +1139,7 @@ void AP_Trap_ConnectReset(void)
 	AP_LogLine("[AP TRAP] fresh connect: dropped every armed and active trap\n");
 }
 
+#if !defined(CTR_EXPANDED_AP) // developer triggers of the native client
 // ── Config test trigger ──
 int AP_TrapConfigLine(const char *line)
 {
@@ -1204,6 +1231,7 @@ void AP_TrapDebugKeys(void)
 		prev[k] = down;
 	}
 }
+#endif
 
 // ── Camera ownership (First Person) ──
 // Forced every frame while the effect is active, because the user L2 zoom and the
@@ -1350,7 +1378,9 @@ void AP_TrapTick(struct GameTracker *gGT)
 
 	// Debug keys work anywhere, title screen included, but only when enabled via
 	// ap-config.txt dev_keys=1 (gate inside AP_TrapDebugKeys).
+#if !defined(CTR_EXPANDED_AP)
 	AP_TrapDebugKeys();
+#endif
 
 	if (gGT == 0)
 		return;
@@ -1465,7 +1495,7 @@ void AP_TrapTick(struct GameTracker *gGT)
 	                                     !w.finishOrPodium,
 	                                 w.elapsedMs);
 
-	AP_TrapSchedSetDuration(&g_sched, NativeConfig_TrapDurationMs());
+	AP_TrapSchedSetDuration(&g_sched, AP_TRAP_DURATION_MS);
 	AP_TrapSchedStep(&g_sched, &w);
 	// One drain: it carries the CLEAR events the polls above emitted, the events
 	// this step produced, and it is where an instant effect that fired on THIS
@@ -1508,14 +1538,15 @@ int AP_TrapAffectsRecordedLap(struct Driver *driver)
 	       (g_trap_use_pending && g_active[AP_TRAP_FORCED_USE]);
 }
 
-// The Demo Camera prototype must not engage while the First Person trap owns
-// cameraMode (it forces the mode every frame while active), and must force-
-// clear if the trap arrives mid-engagement. Ownership means applied OR active:
+// The Demo Camera prototype must yield to the first-person, overhead and
+// rolling cameras. Ownership means applied OR active:
 // the applied latch lags one frame behind the scheduler on the arming edge.
 int AP_TrapOwnsCamera(void)
 {
 	return AP_CapabilityRoomStatsRace() &&
-	       (g_fp_applied || AP_TrapSchedActive(&g_sched, AP_TRAP_FIRSTPERSON));
+	       (g_fp_applied || AP_TrapSchedActive(&g_sched, AP_TRAP_FIRSTPERSON) ||
+	        AP_TrapSchedActive(&g_sched, AP_TRAP_CLASSIC_GTA) ||
+	        AP_TrapSchedActive(&g_sched, AP_TRAP_TILT_PANIC));
 }
 
 int AP_TrapReverseCamera(struct Driver *driver)
@@ -1523,6 +1554,23 @@ int AP_TrapReverseCamera(struct Driver *driver)
 	return AP_TrapIsLocal(driver) &&
 	       AP_TrapEffectVisible(g_active[AP_TRAP_REVERSE_CAMERA], g_trap_paused);
 }
+
+#if defined(CTR_EXPANDED_AP)
+int AP_TrapNextTimer(int *cursor, int *remainingMs)
+{
+	while (*cursor < AP_TRAP_SCHED_CAP)
+	{
+		const AP_TrapSlot *slot = &g_sched.slots[(*cursor)++];
+		if (slot->state == AP_TRAP_SLOT_ACTIVE && !slot->suspended &&
+		    AP_TrapSchedHasTimer(&AP_TRAP_DESC[slot->effect]))
+		{
+			*remainingMs = slot->remainMs;
+			return slot->effect;
+		}
+	}
+	return -1;
+}
+#endif
 
 void AP_TrapDiagCounts(int *armed, int *warning, int *active, int *suspended)
 {
@@ -1588,6 +1636,12 @@ int AP_TrapMirrorCullFlip(void)
 {
 	return AP_CapabilityRoomStatsRace() &&
 	       AP_TrapEffectVisible(g_active[AP_TRAP_MIRROR_MODE], g_trap_paused);
+}
+
+int AP_TrapUpsideDown(void)
+{
+	return AP_CapabilityRoomStatsRace() &&
+	       AP_TrapEffectVisible(g_active[AP_TRAP_UPSIDE_DOWN], g_trap_paused);
 }
 
 int AP_TrapGravity(struct Driver *driver, int gravityY)
@@ -1702,7 +1756,7 @@ void AP_TrapDriveInput(struct Driver *driver, struct GamepadBuffer *pad,
 	// they assign constants. A mirror is its own inverse, so applying it twice
 	// would hand the player back normal steering and the trap would silently do
 	// nothing. The latch is cleared once per frame in AP_TrapTick.
-	if (g_active[AP_TRAP_REVERSE_STEERING] && pad != 0 && !g_trap_steer_mirrored)
+	if (g_active[AP_TRAP_REVERSE_STEERING] && pad != 0 && (!AP_TRAP_PAD_SHARED || !g_trap_steer_mirrored))
 	{
 		int centre = pad->rwd != 0 ? (int)pad->rwd->gamepadCenter : AP_STICK_NEUTRAL;
 		pad->stickLX = (s16)AP_TrapMirrorStick((int)pad->stickLX, centre);

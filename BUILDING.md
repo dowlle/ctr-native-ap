@@ -1,5 +1,7 @@
 # Building from source
 
+For the **0.4.0 alpha on CTR Expanded**, follow [expanded/README.md](expanded/README.md). The root CMake project below still builds the earlier client.
+
 Developer documentation for CTR Native and its Archipelago build. For playing, see the [README](README.md).
 
 ## Philosophy

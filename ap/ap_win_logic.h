@@ -1,6 +1,7 @@
 #ifndef AP_WIN_LOGIC_H
 #define AP_WIN_LOGIC_H
 #include "ap_relic_ranks.h"
+#include "ap_boost_tree.h"
 
 // Race-loss DeathLink stakes (native #449, 0.2.4): the freestanding half.
 //
@@ -281,10 +282,18 @@ typedef struct
 	int boost_mode;         // 0 off, 1 shared, 2 per character
 	int starting_character; // engine id
 	int character_unlocks;  // bool
+	unsigned racer_team;    // ctr_cfg.racer_team
+	int combined_racers;    // ctr_cfg.combined_racers
+	const unsigned char (*start_rank)[3]; // ctr_cfg.start_rank, or NULL
 	// 1 when the inputs above cannot be trusted (tally overflow): stakes fall
 	// back to 0.2.3 behaviour rather than guess.
 	int unreliable;
 	int item_count_includes_start;
+	// Racers 16 and up: the first item number of each (ap_custom_racers.h).
+	const long *custom_racer_item;
+	AP_BoostTree boost_tree;
+	int custom_racers;
+	int custom_rivals; // rivals-only ones, after the playable ones in the same list
 } AP_WinLogicEnv;
 
 #define AP_WL_PROGRESSIVE_BOOST_ID 35010027L
@@ -319,23 +328,63 @@ static const long AP_WL_BOOST_ITEM[16] = {
 	35010031L, 35010047L, 35010075L, 35010035L, 35010079L, 35010071L, 35010039L, 35010043L,
 	35010067L, 35010059L, 35010055L, 35010063L, 35010051L, 35010091L, 35010083L, 35010087L};
 
+static inline int AP_WinLogicRacers(const AP_WinLogicEnv *env)
+{
+	return AP_CUSTOM_RACER_FIRST + env->custom_racers;
+}
+
+static inline long AP_WinLogicUnlockItem(const AP_WinLogicEnv *env, int c)
+{
+	if (env->combined_racers)
+		return c < AP_CUSTOM_RACER_FIRST ? AP_WL_UNLOCK_ITEM[c] - AP_WL_UNLOCK_ITEM[0] + AP_COMBINED_RACER_ITEM_FIRST
+			: env->custom_racer_item[c - AP_CUSTOM_RACER_FIRST] + AP_CUSTOM_RACER_ITEM_COMBINED;
+	return c < AP_CUSTOM_RACER_FIRST ? AP_WL_UNLOCK_ITEM[c]
+	                                 : env->custom_racer_item[c - AP_CUSTOM_RACER_FIRST] + AP_CUSTOM_RACER_ITEM_UNLOCK;
+}
+
 static inline int AP_WinLogicDriveable(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int c)
 {
+	if (AP_RacerOutsideTeam(env->racer_team, c))
+		return 0;
 	return c == env->starting_character || !env->character_unlocks ||
-	       AP_WinLogicCount(wl, env, AP_WL_UNLOCK_ITEM[c]) >= 1;
+	       AP_WinLogicCount(wl, env, AP_WinLogicUnlockItem(env, c)) >= 1;
+}
+
+// Copies of a slide or Blue Fire line that is shared or per racer.
+static inline int AP_WinLogicTreeCount(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int mode,
+                                       long shared, int c, int customOffset)
+{
+	if (mode != AP_BT_SHARED && mode != AP_BT_PER_RACER)
+		return 0;
+	return (int)AP_WinLogicCount(wl, env, mode == AP_BT_SHARED ? shared
+		: c < AP_CUSTOM_RACER_FIRST ? shared + 1 + (AP_WL_UNLOCK_ITEM[c] - AP_WL_UNLOCK_ITEM[0])
+		: env->custom_racer_item[c - AP_CUSTOM_RACER_FIRST] + customOffset);
+}
+
+static inline AP_BoostState AP_WinLogicBoostState(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int c)
+{
+	const AP_BoostTree *t = &env->boost_tree;
+	long have;
+	if (env->boost_mode == 0)
+		have = 0;
+	else if (env->boost_mode == 1)
+		have = AP_WinLogicCount(wl, env, AP_WL_PROGRESSIVE_BOOST_ID);
+	else if (env->combined_racers)
+		have = AP_CombinedBoost((int)AP_WinLogicCount(wl, env, AP_WinLogicUnlockItem(env, c)), c == env->starting_character);
+	else
+		have = AP_WinLogicCount(wl, env, c < AP_CUSTOM_RACER_FIRST ? AP_WL_BOOST_ITEM[c]
+			: env->custom_racer_item[c - AP_CUSTOM_RACER_FIRST] + AP_CUSTOM_RACER_ITEM_BOOST);
+	return AP_BoostTreeState(t, env->boost_mode, 1, (int)have,
+		AP_WinLogicTreeCount(wl, env, t->slides, AP_SLIDE_ITEM_SHARED, c, AP_CUSTOM_RACER_ITEM_SLIDES),
+		AP_WinLogicTreeCount(wl, env, t->fire_tree, AP_FIRE_ITEM_SHARED, c, AP_CUSTOM_RACER_ITEM_FIRE));
 }
 
 static inline int AP_WinLogicBoostOk(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int boost,
                                      int c)
 {
-	long have;
-	if (boost == 0 || env->boost_mode == 0)
+	if (boost == 0 || !AP_BoostTreeRanked(&env->boost_tree, env->boost_mode))
 		return 1;
-	if (env->boost_mode == 1)
-		have = AP_WinLogicCount(wl, env, AP_WL_PROGRESSIVE_BOOST_ID);
-	else
-		have = AP_WinLogicCount(wl, env, AP_WL_BOOST_ITEM[c]);
-	return have >= boost;
+	return AP_BoostStateMeets(&env->boost_tree, AP_WinLogicBoostState(wl, env, c), boost);
 }
 
 // The cap leaf, exactly as SCHEMA.md defines it. Deliberately NOT built on
@@ -347,11 +396,11 @@ static inline int AP_WinLogicCap(const AP_WinLogic *wl, const AP_WinLogicEnv *en
 {
 	int c;
 	if (racer >= 0)
-		return racer < 16 && AP_WinLogicDriveable(wl, env, racer) &&
+		return racer < AP_WinLogicRacers(env) && AP_WinLogicDriveable(wl, env, racer) &&
 		       AP_WinLogicBoostOk(wl, env, boost, racer);
-	if (boost == 0 || env->boost_mode == 0)
+	if (boost == 0 || !AP_BoostTreeRanked(&env->boost_tree, env->boost_mode))
 		return 1;
-	for (c = 0; c < 16; c++)
+	for (c = 0; c < AP_WinLogicRacers(env); c++)
 		if (AP_WinLogicDriveable(wl, env, c) && AP_WinLogicBoostOk(wl, env, boost, c))
 			return 1;
 	return 0;
@@ -361,10 +410,12 @@ static inline unsigned AP_WinLogicStatUpgrades(const AP_WinLogic *wl, const AP_W
                                                int racer, int stats_mode)
 {
 	// Low two bits hold ownership, remaining bits hold profile minus one.
-	long base = (stats_mode & 3) == 1 ? AP_WL_PROGRESSIVE_BOOST_ID : AP_WL_BOOST_ITEM[racer];
+	long first = (stats_mode & 3) == 1 ? AP_WL_PROGRESSIVE_BOOST_ID + 1
+		: racer < AP_CUSTOM_RACER_FIRST ? AP_WL_BOOST_ITEM[racer] + 1
+		: env->custom_racer_item[racer - AP_CUSTOM_RACER_FIRST] + AP_CUSTOM_RACER_ITEM_STATS;
 	unsigned owned = 0;
 	for (int axis = 0; axis < 3; ++axis)
-		if (AP_WinLogicCount(wl, env, base + 1 + axis) >= AP_StatMinimum(1 + (stats_mode >> 2), axis)) owned |= 1u << axis;
+		if (AP_WinLogicCount(wl, env, first + axis) + (env->start_rank ? env->start_rank[racer][axis] : 0) >= AP_StatMinimum(1 + (stats_mode >> 2), axis)) owned |= 1u << axis;
 	return owned;
 }
 
@@ -373,10 +424,10 @@ static inline unsigned AP_WinLogicStatUpgrades(const AP_WinLogic *wl, const AP_W
 static inline int AP_WinLogicStatCap(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
                                      int boost, int racer, int stats_mode)
 {
-	int c, first = racer >= 0 ? racer : 0, last = racer >= 0 ? racer + 1 : 16;
+	int c, first = racer >= 0 ? racer : 0, last = racer >= 0 ? racer + 1 : AP_WinLogicRacers(env);
 	if (stats_mode == 0)
 		return AP_WinLogicCap(wl, env, boost, racer);
-	if (first < 0 || last > 16 || stats_mode < 1 || stats_mode > 18 || !(stats_mode & 3) || (stats_mode & 3) == 3)
+	if (first < 0 || last > AP_WinLogicRacers(env) || stats_mode < 1 || stats_mode > 18 || !(stats_mode & 3) || (stats_mode & 3) == 3)
 		return 0;
 	for (c = first; c < last; c++)
 	{

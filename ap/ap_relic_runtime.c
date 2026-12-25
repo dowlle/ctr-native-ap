@@ -1,12 +1,17 @@
 // Weighted time boxes belong to a single Adventure attempt. The original
 // InstDefs keep their collision metadata and remain clean for a restart.
-#if defined(CTR_AP) && defined(CTR_CUSTOM_TRACKS)
+#if defined(CTR_AP) && (defined(CTR_CUSTOM_TRACKS) || defined(CTR_EXPANDED_AP))
 
 #include <common.h>
 #include <limits.h>
+#ifdef CTR_EXPANDED_AP
+#include "ap_relic_host.h"
+#else
 #include <platform/native_custom_tracks.h>
 #include "ap_hooks.h"
 #include "ap_relic_art.h"
+typedef struct CustomTrackRaceContext AP_RelicRaceContext;
+#endif
 #include "ap_relic_cycle.h"
 
 struct AP_RelicLiveBox
@@ -28,7 +33,27 @@ static struct AP_RelicRun apRelicRun;
 static ctr_relic_config apRelicSettings;
 static uint64_t apRelicEpoch;
 
-#ifdef CTR_INTERNAL
+#if defined(CTR_EXPANDED_AP) && defined(CTR_AP_RELIC_CALIBRATION)
+#include "ap_content_modes.h"
+#include "ap_lap_upload.h"
+#include "ap_traps.h"
+#include "ap_relic_calibration.h"
+
+void AP_RelicReportClock(struct GameTracker *g)
+{
+	if (g->gameMode1 & RELIC_RACE) AP_CalibrationClock(g);
+}
+
+void AP_RelicReportHit(struct GameTracker *g, const struct Driver *driver)
+{
+	if (driver == g->drivers[0]) AP_CalibrationHit(g->timeCrateTypeSmashed);
+}
+
+void AP_RelicReportFinish(int finalTime) { AP_CalibrationEnd(1, finalTime); }
+void AP_RelicReportRestart(void) { AP_CalibrationRestart(); }
+#endif
+
+#if defined(CTR_INTERNAL) && !defined(CTR_EXPANDED_AP)
 // Quick states are single-slot. Keep their process-local model pointers
 // and random streams together, valid only until the pool is reset.
 static struct AP_RelicRun apRelicSaved;
@@ -78,7 +103,7 @@ void AP_RelicRuntimeReset(void)
 #endif
 	apRelicRun.count = apRelicRun.filled = apRelicRun.failed = 0;
 	apRelicRun.elapsed = 0;
-#ifdef CTR_INTERNAL
+#if defined(CTR_INTERNAL) && !defined(CTR_EXPANDED_AP)
 	apRelicSavedId = 0;
 #endif
 }
@@ -106,13 +131,17 @@ static void AP_RelicShow(struct AP_RelicLiveBox *box)
 	box->inst->model = AP_RelicArtModel(value, warn);
 }
 
-static const struct CustomTrackRaceContext *AP_RelicRace(struct GameTracker *g)
+static const AP_RelicRaceContext *AP_RelicRace(struct GameTracker *g)
 {
 	if ((!apRelicSettings.mode && !apRelicSettings.levels) || g->numPlyrCurrGame != 1 || g->boolDemoMode ||
 	    (g->gameMode1 & (ADVENTURE_MODE | RELIC_RACE)) != (ADVENTURE_MODE | RELIC_RACE))
 		return NULL;
+#ifdef CTR_EXPANDED_AP
+	return AP_RelicHostRace(g);
+#else
 	const struct CustomTrackRaceContext *race = CustomTrack_StandaloneContext(g->levelID);
 	return race && race->mode == AP_CONTENT_MODE_RELIC && !race->cup && !race->crystal ? race : NULL;
+#endif
 }
 
 void AP_RelicRuntimeRegisterHud(struct GameTracker *g)
@@ -124,7 +153,7 @@ void AP_RelicRuntimeRegisterHud(struct GameTracker *g)
 
 void AP_RelicRuntimeStart(struct GameTracker *g)
 {
-	const struct CustomTrackRaceContext *race = AP_RelicRace(g);
+	const AP_RelicRaceContext *race = AP_RelicRace(g);
 	if (!race) return;
 
 	unsigned counts[3] = {0}, total = 0, aliases = 0;
@@ -204,6 +233,7 @@ fail:
 
 void AP_RelicRuntimeTick(struct GameTracker *g)
 {
+#ifndef CTR_EXPANDED_AP
 	if (apRelicRun.failed == 1 && sdata->Loading.stage == LOAD_IDLE)
 	{
 		apRelicRun.failed = 2;
@@ -211,6 +241,7 @@ void AP_RelicRuntimeTick(struct GameTracker *g)
 		UI_RaceEnd_ExitToMap();
 		return;
 	}
+#endif
 	if (!apRelicRun.count || sdata->Loading.stage != LOAD_IDLE || g->trafficLightsTimer > 0 ||
 	    !(g->gameMode1 & RELIC_RACE) || (g->gameMode1 & (PAUSE_ALL | START_OF_RACE | END_OF_RACE | DEBUG_MENU)))
 		return;

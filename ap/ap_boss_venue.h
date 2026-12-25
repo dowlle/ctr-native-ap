@@ -195,6 +195,26 @@ static inline const char *AP_BossFinalScheduleProblem(const AP_BossKitSegment *s
 	return 0;
 }
 
+// Weapon, throw, path and juice of the retail N. Oxide table, segment by segment.
+static const unsigned char AP_BOSS_OXIDE_RETAIL[AP_BOSS_FINAL_SEGMENTS][4] = {
+	{0x66, 2, 1, 0}, {0x64, 2, 1, 0}, {0x03, 3, 1, 1}, {0x01, 3, 1, 0}, {0x0f, 2, 1, 1}, {0x01, 3, 1, 0}, {0x04, 2, 1, 1},
+	{0x0f, 2, 1, 1}, {0x04, 2, 1, 1}, {0x0f, 2, 1, 1}, {0x04, 2, 1, 1}, {0x0f, 2, 1, 1}, {0x04, 2, 1, 1},
+};
+
+// A kit of `bosses.final`: a composed profile, or the retail table as a whole
+// with its cooldowns scaled. Its rows are not certified one by one.
+static inline const char *AP_BossFinalKitProblem(const AP_BossKitSegment *seg, int n)
+{
+	int i;
+	for (i = 0; seg != 0 && i < n && i < AP_BOSS_FINAL_SEGMENTS; i++)
+		if (seg[i].weapon != AP_BOSS_OXIDE_RETAIL[i][0] || seg[i].throwFlag != AP_BOSS_OXIDE_RETAIL[i][1] ||
+		    seg[i].pathDisabled != AP_BOSS_OXIDE_RETAIL[i][2] || seg[i].juice != AP_BOSS_OXIDE_RETAIL[i][3] ||
+		    seg[i].checkpoint != AP_BOSS_OXIDE_CHECKPOINTS[i] || seg[i].cooldown < AP_BOSS_KIT_COOLDOWN_MIN ||
+		    seg[i].cooldown > AP_BOSS_KIT_COOLDOWN_MAX)
+			break;
+	return seg != 0 && n == AP_BOSS_FINAL_SEGMENTS && i == n ? 0 : AP_BossFinalScheduleProblem(seg, n);
+}
+
 // The engine character id of wire opponent `key`, or -1.
 static inline int AP_BossOpponentCharacter(const char *key);
 // Decision 7: N. Oxide as a wire opponent, only with boss_oxide_in_pool.
@@ -267,7 +287,7 @@ typedef struct
 	// drew another), composed[g] 1 when schedule[g] replaces the garage's
 	// retail attack. lossEasing 0 drops the retail per-loss cooldown bonus.
 	int version;
-	signed char opponent[AP_BOSS_VENUE_GARAGES];
+	short opponent[AP_BOSS_VENUE_GARAGES]; // or a custom racer's number, 16 and up
 	unsigned char composed[AP_BOSS_VENUE_GARAGES];
 	AP_BossKitSegment schedule[AP_BOSS_VENUE_GARAGES][AP_BOSS_VENUE_SEGMENTS];
 	unsigned char kit;
@@ -292,11 +312,15 @@ typedef struct
 	// N. Oxide's two races are not in the seed (`oxide_goal: disabled`). Set by
 	// the content plan; 0 everywhere else.
 	unsigned char oxideDisabled;
-	signed char finalOpponent;
+	short finalOpponent;
 	unsigned char finalComposed;
 	AP_BossKitSegment finalSchedule[AP_BOSS_FINAL_SEGMENTS];
+	// The Final Challenge's own kits, the lead's and the partner's, in the
+	// segments of finalSchedule. Without one the lead keeps N. Oxide's.
+	unsigned char finalKitOn[2];
+	AP_BossKitSegment finalKit[2][AP_BOSS_FINAL_SEGMENTS];
 	signed char gauntletTrack[AP_BOSS_GAUNTLET_LEGS];
-	signed char gauntletAttacker[AP_BOSS_GAUNTLET_LEGS];
+	short gauntletAttacker[AP_BOSS_GAUNTLET_LEGS];
 	unsigned char gauntletComposed[AP_BOSS_GAUNTLET_LEGS];
 	AP_BossKitSegment gauntletSchedule[AP_BOSS_GAUNTLET_LEGS][AP_BOSS_VENUE_SEGMENTS];
 } AP_BossEncounters;

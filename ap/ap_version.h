@@ -9,10 +9,10 @@
 // different trains. Surfaced in the window title and the startup log; update
 // this define as part of tagging a release.
 // Numeric compatibility identity used for room/client version notices.
-#define CTR_AP_COMPAT_VERSION "v0.3.0"
+#define CTR_AP_COMPAT_VERSION "v0.4.0"
 
 // Build identity shown to players and used by the updater. Prerelease labels
 // belong here since the Archipelago world manifest requires major.minor.patch.
-#define CTR_AP_VERSION "v0.3.0-beta3"
+#define CTR_AP_VERSION "v0.4.0-alpha1"
 
 #endif // AP_VERSION_H

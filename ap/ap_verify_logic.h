@@ -1,16 +1,22 @@
 #ifndef AP_VERIFY_LOGIC_H
 #define AP_VERIFY_LOGIC_H
 #include "ap_relic_ranks.h"
+#include "ap_boost_tree.h"
 
 // Pure 0.2.0 seed-verifier rules. Runtime ap_verify.c and the focused host
 // harness share this file so character/capability/weapon gates are not tested
 // through a second implementation.
 
-#define AP_VF_ITEM_COUNT 200
+#define AP_VF_ITEM_COUNT 267
 #define AP_VF_BOOST_SHARED 27
 #define AP_VF_PC_FIRST 31
 #define AP_VF_WEAPON_FIRST 95
 #define AP_VF_CHARACTER_FIRST 123
+#define AP_VF_SLIDES_SHARED 233 // then one row per racer
+#define AP_VF_FIRE_SHARED 250
+// Custom racers follow the retail items: their numbers per racer, without spares.
+#define AP_VF_CUSTOM_STRIDE 8
+#define AP_VF_ITEM_TOTAL (AP_VF_ITEM_COUNT + AP_CUSTOM_RACER_MAX * AP_VF_CUSTOM_STRIDE)
 
 typedef struct
 {
@@ -22,6 +28,10 @@ typedef struct
 	int logic_difficulty;
 	int shortcut_knowledge;
 	int boost_blue_fire;    // Blue Fire rank above USF (Platinum floor on easy)
+	AP_BoostTree boost_tree;
+	unsigned racer_team;    // ctr_cfg.racer_team
+	const unsigned char (*start_rank)[3]; // ctr_cfg.start_rank, or NULL
+	int custom_racers;      // racers 16 and up; `items` then holds AP_VF_ITEM_TOTAL
 	int oxide_final_cortex; // 1 when the Final Challenge is raced on Cortex Vortex
 } AP_VerifyOptions;
 
@@ -38,42 +48,78 @@ static int AP_VerifyRosterSlot(int character)
 	return -1;
 }
 
+static int AP_VerifyRacers(const AP_VerifyOptions *o)
+{
+	return AP_CUSTOM_RACER_FIRST + o->custom_racers;
+}
+
+static int AP_VerifyCustomRow(int character)
+{
+	return AP_VF_ITEM_COUNT + (character - AP_CUSTOM_RACER_FIRST) * AP_VF_CUSTOM_STRIDE;
+}
+
 static int AP_VerifyCharacterUnlocked(const AP_VerifyOptions *o,
 	const int items[AP_VF_ITEM_COUNT], int character)
 {
 	int slot;
-	if (character < 0 || character >= 16)
+	if (character < 0 || character >= AP_VerifyRacers(o) || AP_RacerOutsideTeam(o->racer_team, character))
 		return 0;
 	if (!o->character_unlocks || character == o->starting_character)
 		return 1;
+	if (character >= AP_CUSTOM_RACER_FIRST)
+		return items[AP_VerifyCustomRow(character) + AP_CUSTOM_RACER_ITEM_UNLOCK] > 0;
 	slot = AP_VerifyRosterSlot(character);
 	return slot >= 0 && items[AP_VF_CHARACTER_FIRST + slot] > 0;
+}
+
+// A racer's row of a line that is shared or per racer.
+static int AP_VerifyTreeCount(const int items[AP_VF_ITEM_COUNT], int mode, int shared,
+	int character, int customOffset)
+{
+	if (mode != AP_BT_PER_RACER)
+		return items[shared];
+	return character >= AP_CUSTOM_RACER_FIRST ? items[AP_VerifyCustomRow(character) + customOffset]
+		: items[shared + 1 + AP_VerifyRosterSlot(character)];
+}
+
+static int AP_VerifyBoostMeets(const AP_VerifyOptions *o,
+	const int items[AP_VF_ITEM_COUNT], int character, int perRacerRow, int rank)
+{
+	const AP_BoostTree *t = &o->boost_tree;
+	return AP_BoostStateMeets(t, AP_BoostTreeState(t, o->boost_mode, 1,
+		items[o->boost_mode == 1 ? AP_VF_BOOST_SHARED : perRacerRow],
+		AP_VerifyTreeCount(items, t->slides, AP_VF_SLIDES_SHARED, character, AP_CUSTOM_RACER_ITEM_SLIDES),
+		AP_VerifyTreeCount(items, t->fire_tree, AP_VF_FIRE_SHARED, character, AP_CUSTOM_RACER_ITEM_FIRE)), rank);
 }
 
 static int AP_VerifyCapabilityForCharacter(const AP_VerifyOptions *o,
 	const int items[AP_VF_ITEM_COUNT], int character, int boostMin,
 	int needsStats)
 {
-	int slot, chain;
+	int boost, stats, chain;
 	if (!AP_VerifyCharacterUnlocked(o, items, character))
 		return 0;
-	slot = AP_VerifyRosterSlot(character);
-	if (slot < 0)
-		return 0;
-	if (boostMin > 0 && o->boost_mode != 0)
+	if (character >= AP_CUSTOM_RACER_FIRST)
 	{
-		int count = o->boost_mode == 1
-			? items[AP_VF_BOOST_SHARED]
-			: items[AP_VF_PC_FIRST + slot * 4];
-		if (count < boostMin)
-			return 0;
+		boost = AP_VerifyCustomRow(character) + AP_CUSTOM_RACER_ITEM_BOOST;
+		stats = AP_VerifyCustomRow(character) + AP_CUSTOM_RACER_ITEM_STATS;
 	}
+	else
+	{
+		boost = AP_VF_PC_FIRST + AP_VerifyRosterSlot(character) * 4;
+		stats = boost + 1;
+	}
+	if (boostMin > 0 && AP_BoostTreeRanked(&o->boost_tree, o->boost_mode) &&
+	    !AP_VerifyBoostMeets(o, items, character, boost, boostMin))
+		return 0;
 	if (needsStats && o->stats_mode != 0)
 		for (chain = 1; chain < 4; chain++)
 		{
 			int count = o->stats_mode == 1
 				? items[AP_VF_BOOST_SHARED + chain]
-				: items[AP_VF_PC_FIRST + slot * 4 + chain];
+				: items[stats + chain - 1];
+			if (o->start_rank)
+				count += o->start_rank[character][chain - 1];
 			if (needsStats < 1 || needsStats > 5 || count < AP_StatMinimum(needsStats, chain - 1))
 				return 0;
 		}
@@ -90,7 +136,7 @@ static int AP_VerifyCapabilityGate(const AP_VerifyOptions *o,
 	if (requiredCharacter >= 0)
 		return AP_VerifyCapabilityForCharacter(o, items, requiredCharacter,
 			boostMin, needsStats);
-	for (character = 0; character < 16; character++)
+	for (character = 0; character < AP_VerifyRacers(o); character++)
 		if (AP_VerifyCapabilityForCharacter(o, items, character,
 			boostMin, needsStats))
 			return 1;
@@ -167,7 +213,7 @@ static int AP_VerifyBoxGate(const AP_VerifyOptions *o,
 static int AP_VerifyBoostTerm(const AP_VerifyOptions *o,
 	const int items[AP_VF_ITEM_COUNT], int requiredCharacter, int boostMin)
 {
-	if (o->boost_mode == 0 || boostMin <= 0)
+	if (!AP_BoostTreeRanked(&o->boost_tree, o->boost_mode) || boostMin <= 0)
 		return 1;
 	return AP_VerifyCapabilityGate(o, items, requiredCharacter, boostMin, 0);
 }
@@ -230,7 +276,7 @@ static int AP_VerifyDifficultyTrack(int level)
 static int AP_VerifyDifficultyTerm(const AP_VerifyOptions *o,
 	const int items[AP_VF_ITEM_COUNT], int requiredCharacter)
 {
-	if (o->logic_difficulty == 2 || o->boost_mode == 0)
+	if (o->logic_difficulty == 2 || !AP_BoostTreeRanked(&o->boost_tree, o->boost_mode))
 		return 1;
 	if (AP_VerifyCapabilityGate(o, items, requiredCharacter, 1, 0))
 		return 1;
@@ -397,16 +443,27 @@ static int AP_VerifyRelicPerfect(const AP_VerifyOptions *o,
 			AP_VerifyRelicPerfectBoostMin(level));
 }
 
-// Hit Character (apworld hit_character._install_target). HIT_METHOD_ITEMS are
-// Bomb, Missile, Bomb x3 and Missile x3 (weapon indices 1, 2, 9, 10); with
-// Itemsanity on the player needs one of them to land a hit at all.
+// Hit Character uses weapon item indices, not held IDs. A Turbo squash
+// earns credit in a race but cannot be required. Clock gives no credit.
 #define AP_VF_HIT_LEVEL_COUNT 18
 #define AP_VF_HIT_FIRST_GUEST 8
 
+// Earlier rooms require Bomb, Missile or their triples. New rooms also
+// allow TNT, Beaker, Shield Bubble, Mask and Warpball.
+#define AP_VF_HIT_LEGACY ((1u << 1) | (1u << 2) | (1u << 9) | (1u << 10))
+#define AP_VF_HIT_METHODS (AP_VF_HIT_LEGACY | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | (1u << 8))
+
+static int AP_VerifyHitWeaponSet(const int items[AP_VF_ITEM_COUNT], unsigned methods)
+{
+	for (int weapon = 0; weapon < 11; ++weapon)
+		if ((methods & (1u << weapon)) && AP_VerifyWeaponOwned(items, weapon))
+			return 1;
+	return 0;
+}
+
 static int AP_VerifyHitMethodOwned(const int items[AP_VF_ITEM_COUNT])
 {
-	return AP_VerifyWeaponOwned(items, 1) || AP_VerifyWeaponOwned(items, 2) ||
-		AP_VerifyWeaponOwned(items, 9) || AP_VerifyWeaponOwned(items, 10);
+	return AP_VerifyHitWeaponSet(items, AP_VF_HIT_METHODS);
 }
 
 // What the sweep knows about one Hit target, gathered by the caller.
@@ -442,7 +499,7 @@ static int AP_VerifyHitOrdinaryRoute(const AP_VerifyOptions *o,
 		return 0;
 	if (lock >= 0)
 		return AP_VerifyCharacterUnlocked(o, items, lock);
-	for (character = 0; character < 16; character++)
+	for (character = 0; character < AP_VerifyRacers(o); character++)
 		if (character != target && AP_VerifyCharacterUnlocked(o, items, character))
 			return 1;
 	return 0;
@@ -559,7 +616,7 @@ static int AP_VerifyLetterTerm(const AP_VerifyOptions *o,
 		return AP_VerifyBoostTerm(o, items, requiredCharacter, 2);
 	if (level == 4 && letter == 2 && o->itemsanity)
 		return AP_VerifyTigerDoorWeapon(items);
-	if (level == 5 && (letter == 0 || letter == 1) && o->boost_mode != 0)
+	if (level == 5 && (letter == 0 || letter == 1) && AP_BoostTreeRanked(&o->boost_tree, o->boost_mode))
 		return AP_VerifyCapabilityGate(o, items, requiredCharacter, 1, 0) ||
 			(o->itemsanity && (AP_VerifyWeaponOwned(items, AP_VF_WEAPON_TURBO) ||
 				AP_VerifyWeaponOwned(items, AP_VF_WEAPON_MASK)));

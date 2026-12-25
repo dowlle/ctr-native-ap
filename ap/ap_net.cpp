@@ -17,6 +17,10 @@
 #include "ap_received_batch_logic.h"
 #include "ap_seedcfg.h"   // ap_seedcfg_parse_json() -- per-seed slot_data (Phase 2)
 #include "ap_content_plan.h"
+#if defined(CTR_EXPANDED_AP)
+#include "ap_expanded_venue.h"
+#include "ap_expanded_support.hpp"
+#endif
 #include "ap_seed_refusal.hpp"
 #include "ap_locations.h" // AP_LOCATION_TABLE -- the 99 CTR codes to scout on connect
 #include "ap_box_map.h"   // AP_BOX_CODE_BASE / AP_BOX_LOCATION_COUNT -- the #109 block
@@ -30,6 +34,7 @@
 #include "ap_wumpa_ledger.h" // #249 Wumpa Shop wallet
 #include "ap_pad_hint_latch.h" // #124 Pad Approach Hints
 #include "ap_pad_hints_logic.h"
+#include "ap_discovery.h"
 #include "ap_hit_policy.h" // AP_HitFallbackConflictPure -- the block schema 3 check
 #include "ap_win_logic.h" // AP_WinStakesIdentHash: full-name identity for the race stakes latch
 #include "ap_deathlink_inbox.h" // inbound DeathLink bounces until the game thread drains them
@@ -50,8 +55,25 @@ static void ap_oxide_scene_flush();
 static APBossDoorSceneSeen g_boss_door_scene;
 static void ap_boss_door_scene_flush();
 static APBossWonFlags g_boss_won;
+// Keep the v1 boss mask readable for older clients. A collected location
+// is never evidence of a personal Final Challenge win.
+static APSceneSeenFlags g_final_won("ctr_final_won_v1", 1);
+static std::string g_goal_key;
+static int g_slot_goal = -1;
+static bool g_goal_cleanup;
+
+static void ap_goal_status(const nlohmann::json &value)
+{
+	// Older AP servers may not implement the read-only status key. A missing
+	// status lets a locally verified completion send its usual StatusUpdate.
+	if (value == static_cast<int>(APClient::ClientStatus::GOAL)) { g_slot_goal = 1; }
+	else if (g_slot_goal < 0) { g_slot_goal = 0; }
+}
+
 static void ap_boss_won_flush();
 static APWumpaLedger g_wumpa;
+static APDiscovery g_discovery; // Hidden Mode: the places found
+static void ap_discovery_flush();
 static APPadHintLatch g_pad_hints; // #124: codes already hinted by pad approach
 // This read-only snapshot is independent of the pad hint latch. Both Get
 // and SetReply deliver the complete server set, in no guaranteed order.
@@ -177,6 +199,19 @@ static bool                  g_locs_stale = true;
 static unsigned              g_locs_revision = 0;
 static unsigned              g_send_attempts = 0;
 static void (*g_journal_timer)(int) = nullptr;
+#ifdef CTR_EXPANDED_AP
+static void (*g_phase_timer)(APNetPhase, int) = nullptr;
+extern "C" void ap_net_set_phase_timer(void (*timer)(APNetPhase, int)) { g_phase_timer = timer; }
+// A handler may refuse a room or throw during parsing. Always close its timer.
+struct NetPhaseScope {
+	const APNetPhase phase;
+	explicit NetPhaseScope(APNetPhase p) : phase(p) { if (g_phase_timer) { g_phase_timer(phase, 1); } }
+	~NetPhaseScope() { if (g_phase_timer) { g_phase_timer(phase, 0); } }
+};
+#define AP_TIME_NET_PHASE(name, phase) NetPhaseScope name(phase)
+#else
+#define AP_TIME_NET_PHASE(name, phase)
+#endif
 
 // Bound outstanding timings even when a server never echoes a check.
 // Hosted rooms report RoomUpdate. Solo can mark locations locally and
@@ -408,10 +443,9 @@ static std::unordered_map<int64_t, APClient::NetworkItem> g_scouts;
 // items. Set in the location_info handler; cleared on slot-connect and shutdown.
 static bool g_scouts_done = false;
 
-// Locations whose LocationChecks was sent but whose server ReceivedItems echo has
-// not yet been drained (issue #85). In solo every own-world check produces a
-// ReceivedItems reply, so this drains to empty; the verifier records whether a
-// log verdict was computed from settled state. Read via ap_net_checks_in_flight.
+// Legacy solo verifier only (#85). Expanded tracks outgoing checks with
+// g_sent_unconfirmed instead. An item received from a different world can
+// have the same location number and tells us nothing about our own send.
 // Cleared on slot-connect and shutdown.
 static std::set<int64_t> g_pending_checks;
 
@@ -428,6 +462,24 @@ static std::set<int64_t> g_pending_checks;
 // advances while offline) down to one resend, matching the server's own
 // idempotent LocationChecks handling (requirement 2 of the issue).
 static APHeldChecks g_held_checks;
+#ifdef CTR_EXPANDED_AP
+// Pin the first admitted room until the player explicitly leaves the slot.
+static uint64_t g_attached_room;
+static uint64_t g_other_room;
+extern "C" unsigned long long ap_net_other_room(void) { return g_other_room; }
+static ap_net_venue_verifier g_verify_venue;
+extern "C" void ap_net_set_venue_verifier(ap_net_venue_verifier verify)
+{
+	if (!g_connected) g_verify_venue = verify;
+}
+extern "C" void ap_net_expect_room(unsigned long long room)
+{
+	if (!g_connected && !g_attached_room)
+	{
+		g_attached_room = room;
+	}
+}
+#endif
 
 static bool ap_net_try_send_location(int64_t code);
 
@@ -474,12 +526,13 @@ static std::string ap_char_key()
 // survive a reconnect and a change of machine ("edited stats follow the slot on
 // the AP server, not the local save").
 //
-// Shape: a flat JSON array of AP_EDITSTAT_COUNT signed ints, each inside the
+// Shape: a flat JSON array of ap_stats_count() signed ints, each inside the
 // documented delta range. Fixed length so a partial or oversized array is
 // rejected wholesale rather than applied halfway; layout is owned by the game
 // side (ap_charswap.c), which is the only writer and the only reader.
-#define AP_EDITSTAT_COUNT AP_NET_EDITSTAT_COUNT
-static int         g_edit_value[AP_EDITSTAT_COUNT];
+static size_t ap_stats_count() { return AP_NET_EDITSTAT_COUNT + 4 * (size_t)ctr_cfg.custom_racer_count; }
+static_assert(AP_NET_EDITSTAT_COUNT == AP_NET_STATSELECT_COUNT, "both packages have one row per racer");
+static int         g_edit_value[AP_NET_STATS_MAX];
 static bool        g_edit_known = false;
 static unsigned    g_edit_rev = 0;
 
@@ -519,10 +572,10 @@ static bool ap_json_int64(const nlohmann::json &e, long long *out)
 // that ignored the package entirely.
 static bool ap_edit_accept(const nlohmann::json &v)
 {
-	long long staged[AP_EDITSTAT_COUNT];
+	long long staged[AP_NET_STATS_MAX];
 	int       i = 0;
 
-	if (!v.is_array() || v.size() != (size_t)AP_EDITSTAT_COUNT)
+	if (!v.is_array() || v.size() != ap_stats_count())
 		return false;
 	for (const auto &e : v)
 	{
@@ -531,7 +584,7 @@ static bool ap_edit_accept(const nlohmann::json &v)
 			return false;
 		staged[i++] = n;
 	}
-	for (i = 0; i < AP_EDITSTAT_COUNT; i++)
+	for (i = 0; i < (int)ap_stats_count(); i++)
 		g_edit_value[i] = (int)staged[i];
 	g_edit_known = true;
 	g_edit_rev++;
@@ -541,7 +594,7 @@ static bool ap_edit_accept(const nlohmann::json &v)
 // Progressive rank selection (ruling 2026-09-11, Boost 2026-10-26). Same
 // per-slot data-storage path and the same wholesale-reject rule as the editable
 // package; the value range is the selector's own (ap_stat_select_logic.h).
-static int         g_statsel_value[AP_NET_STATSELECT_COUNT];
+static int         g_statsel_value[AP_NET_STATS_MAX];
 static bool        g_statsel_known = false;
 static unsigned    g_statsel_rev = 0;
 
@@ -559,7 +612,7 @@ static std::deque<std::vector<int>> g_statsel_inflight;
 
 static bool ap_statsel_parse(const nlohmann::json &v, std::vector<int> &out)
 {
-	if (!v.is_array() || v.size() != (size_t)AP_NET_STATSELECT_COUNT)
+	if (!v.is_array() || v.size() != ap_stats_count())
 		return false;
 	out.clear();
 	for (const auto &e : v)
@@ -574,7 +627,7 @@ static bool ap_statsel_parse(const nlohmann::json &v, std::vector<int> &out)
 
 static void ap_statsel_store(const std::vector<int> &staged)
 {
-	for (int i = 0; i < AP_NET_STATSELECT_COUNT; i++)
+	for (size_t i = 0; i < staged.size(); i++)
 		g_statsel_value[i] = staged[i];
 	g_statsel_known = true;
 	g_statsel_rev++;
@@ -608,14 +661,14 @@ static bool ap_statsel_notify(const nlohmann::json &v)
 }
 
 // The stored racer gets the same pre-narrowing treatment for the same reason.
-// A raw get<int>() on 4294967301 yields 5, which passes an 0..15 roster check
+// A raw get<int>() on 4294967301 yields 5, which passes the roster check
 // and seats a racer nobody stored.
 static bool ap_char_accept(const nlohmann::json &v, int *out)
 {
 	long long n = 0;
 	if (!v.is_number_integer() || !ap_json_int64(v, &n))
 		return false;
-	if (n < 0 || n > 15)
+	if (n < 0 || n >= AP_CUSTOM_RACER_FIRST + ctr_cfg.custom_racer_count)
 		return false;
 	*out = (int)n;
 	return true;
@@ -873,8 +926,11 @@ static void ap_net_refuse_seed(const std::string &reason, const std::string &pla
 	g_oxide_scene.disconnected();
 	g_boss_door_scene.disconnected();
 	g_boss_won.disconnected();
+	g_final_won.disconnected();
+	g_slot_goal = -1;
 	g_wumpa.disconnected();
 	g_pad_hints.disconnected();
+	g_discovery.disconnected();
 	g_status = AP_NET_STATUS_ERROR;
 	g_last_error = player_message.empty() ? reason : player_message;
 	const std::string line = "[AP NET] seed REFUSED (" + reason +
@@ -1032,6 +1088,20 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			// terminal status + host survive so the menu can say Connect retries.
 			g_stop_pending = true;
 			g_status = AP_NET_STATUS_RETRY_STOPPED;
+			// Give the menu a reason without exposing the endpoint or raw diagnostics.
+			if (g_uri_secure && ap_net_error_is_tls(msg))
+			{
+				g_last_error = "SECURE CONNECTION FAILED. CHECK SERVER TYPE AND CLOCK.";
+			}
+			else if (msg.find("resolve") != std::string::npos || msg.find("Name or service") != std::string::npos)
+			{
+				g_last_error = "SERVER NAME NOT FOUND. CHECK SPELLING AND NETWORK.";
+			}
+			else if (msg.find("refused") != std::string::npos)
+			{
+				g_last_error = "CONNECTION REFUSED. CHECK SERVER AND PORT.";
+			}
+			else { g_last_error = "SERVER UNREACHABLE. CHECK NETWORK AND PORT, THEN RETRY."; }
 			std::snprintf(line, sizeof line,
 			              "[AP NET] cannot reach %s after %d attempts; automatic "
 			              "retries stopped (select Connect to retry)\n",
@@ -1067,6 +1137,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		g_ap->ConnectSlot(g_slot, g_password, 7, {"AP"}, APClient::Version{0, 6, 7});
 	});
 	g_ap->set_slot_connected_handler([](const nlohmann::json &slotData) {
+		AP_TIME_NET_PHASE(connectTimer, AP_NET_CONNECT_SLOT);
 		const auto refuse_plan = [&]() {
 			const std::string reason = ap_seedcfg_reject_reason();
 			const std::string advice = ap_seed_refusal::message(slotData, g_refusal_store.ctr_checksum, reason);
@@ -1087,7 +1158,10 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		ap_reset_timings();
 		g_sent_unconfirmed.clear();
 		g_hosted_journal.clearBinding();
-		ap_seedcfg_parse_json(slotData);
+		{
+			AP_TIME_NET_PHASE(parseTimer, AP_NET_PARSE_SLOT);
+			ap_seedcfg_parse_json(slotData);
+		}
 		if (ap_seedcfg_rejected())
 		{
 			// Drop stale packet-tail state from a previous connection. The held
@@ -1111,6 +1185,12 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			ap_net_refuse_seed(ap_seedcfg_reject_reason());
 			return;
 		}
+		if (!ap_content_plan_room_current())
+		{
+			ap_seedcfg_reject_late("This room was made with 0.3.0. Play it on the 0.3.0 client.");
+			ap_net_refuse_seed(ap_seedcfg_reject_reason());
+			return;
+		}
 		{
 			std::set<int64_t> locations = g_ap->get_checked_locations();
 			const std::set<int64_t> missing = g_ap->get_missing_locations();
@@ -1122,7 +1202,30 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 				refuse_plan();
 				return;
 			}
-#ifndef CTR_CUSTOM_TRACKS
+#if defined(CTR_EXPANDED_AP)
+			// Name every option this host cannot finish before any storage,
+			// scout or journal is opened.
+			{
+				const ap_xsupport_report support = ap_xsupport_check(slotData);
+				for (const std::string &option : support.inactive)
+					AP_LogLine(("[AP NET] option has no effect in this preview: " + option + "\n").c_str());
+				const std::string unsupported = ap_xsupport_message(support);
+				if (!unsupported.empty())
+				{
+					ap_seedcfg_reject_late(unsupported.c_str());
+					ap_net_refuse_seed(unsupported);
+					return;
+				}
+			}
+			// Check retail too, before scouting or opening the hosted journal.
+			char box_error[192] = {};
+			if (ap_content_plan_item_boxes()->present && !ap_xvenue_boxes_supported(box_error, sizeof box_error))
+			{
+				ap_seedcfg_reject_late(box_error);
+				ap_net_refuse_seed(ap_seedcfg_reject_reason());
+				return;
+			}
+#elif !defined(CTR_CUSTOM_TRACKS)
 			ap_seedcfg_reject_late("content_plan needs a client built with custom-track support");
 			ap_net_refuse_seed(ap_seedcfg_reject_reason());
 			return;
@@ -1177,6 +1280,29 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		g_hint_state = AP_HINTS_WAITING;
 		g_hint_key = "_read_hints_" + std::to_string(g_ap->get_team_number()) + "_" +
 		             std::to_string(g_ap->get_player_number());
+#ifdef CTR_EXPANDED_AP
+		const uint64_t room = ap_content_plan_room_identity();
+		if (!room || (g_attached_room && room != g_attached_room))
+		{
+			g_other_room = room;
+			ap_seedcfg_reject_late("The connected room changed. Leave this slot before joining a different room.");
+			ap_net_refuse_seed(ap_seedcfg_reject_reason());
+			return;
+		}
+		// Do not scout, publish door state or flush checks until Expanded
+		// verifies the actual installed venue. Recheck on every reconnect.
+		if (ap_content_plan_package(0) || ap_content_plan_cortex() || ap_xvenue_final_source(0) >= 0)
+		{
+			const char *reason = g_verify_venue ? g_verify_venue() : "This client only supports original tracks.";
+			if (reason)
+			{
+				ap_seedcfg_reject_late(reason);
+				ap_net_refuse_seed(ap_seedcfg_reject_reason());
+				return;
+			}
+		}
+		g_attached_room = room;
+#endif
 		g_connected = true;
 		g_status = AP_NET_STATUS_CONNECTED;
 		g_last_error.clear();
@@ -1230,9 +1356,21 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		// discarded rather than risk delivering them to the wrong world
 		// (requirement 5).
 		const std::string connectedSeed = g_ap->get_seed();
+#ifdef CTR_EXPANDED_AP
+		const std::string checkIdentity = "ap040:" + std::to_string(ctr_cfg.schema_version) + ":" +
+		                                  std::to_string(g_attached_room) + ":" + connectedSeed;
+#else
+		const auto &checkIdentity = connectedSeed;
+#endif
 		if (!ap_net_in_solo_session() && g_solo_journal_path.empty())
-			g_hosted_journal.bind(connectedSeed, g_slot, g_ap->get_team_number(), g_ap->get_player_number());
+			g_hosted_journal.bind(checkIdentity, g_slot, g_ap->get_team_number(), g_ap->get_player_number());
+#ifdef CTR_EXPANDED_AP
+		// RoomUpdate acknowledges this slot's checks even when the item
+		// goes to another player. This includes local multiworld sessions.
+		g_ap->set_receive_own_locations(true);
+#else
 		g_ap->set_receive_own_locations(g_hosted_journal.active());
+#endif
 		ap_net_feed_room_connect(g_ap->get_team_number(), g_ap->get_player_number());
 		g_doors.connect(g_room_endpoint, connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
 		g_doors_sent = 0;
@@ -1266,8 +1404,13 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		// #458: the personally won boss races, same scoping and barrier. The
 		// one-time migration for a seed without the key runs on the Get reply.
 		g_boss_won.connect(g_room_endpoint, connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
-		g_ap->SetNotify({g_boss_won.key});
-		g_ap->Get({g_boss_won.key});
+		g_final_won.connect(g_room_endpoint, connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
+		g_slot_goal = -1;
+		g_goal_cleanup = false;
+		g_goal_key = "_read_client_status_" + std::to_string(g_ap->get_team_number()) + "_" +
+		             std::to_string(g_ap->get_player_number());
+		g_ap->SetNotify({g_boss_won.key, g_final_won.key, g_goal_key});
+		g_ap->Get({g_boss_won.key, g_final_won.key, g_goal_key});
 		// #249: the Wumpa Shop wallet, same scoping. Only when the seed banks.
 		g_wumpa.connect(g_room_endpoint, connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
 		{
@@ -1289,6 +1432,11 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		// #124: the codes this slot hinted by pad approach. No hint is sent
 		// before this read arrives. Only when the seed has the option on.
 		g_pad_hints.connect(connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
+		g_discovery.connect(connectedSeed, g_ap->get_team_number(), g_ap->get_player_number());
+		if (ap_content_plan_hidden()->present) {
+			g_ap->SetNotify({g_discovery.key});
+			g_ap->Get({g_discovery.key});
+		}
 		if (ctr_cfg.pad_approach_hints) {
 			g_ap->SetNotify({g_pad_hints.key});
 			g_ap->Get({g_pad_hints.key});
@@ -1297,7 +1445,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		// snapshot. Sending another ID cannot settle this one.
 		ap_locs_refresh();
 		APHeldCheckFlush heldFlush = g_held_checks.onConnected(
-		    connectedSeed, g_slot,
+		    checkIdentity, g_slot,
 		    [](int64_t code) {
 			    return g_locs_chk.count(code) != 0;
 		    },
@@ -1357,6 +1505,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		             (int)locs.size());
 	});
 	g_ap->set_location_info_handler([](const std::list<APClient::NetworkItem> &items) {
+		AP_TIME_NET_PHASE(scoutTimer, AP_NET_SCOUT_REPLY);
 		if (g_rejected)
 			return; // a refused seed's packet tail must not populate the scout cache
 		for (const auto &it : items)
@@ -1370,6 +1519,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 	// from missing to checked, so drop the snapshot. Not gated on g_rejected: the
 	// snapshot mirrors the library, and the readers apply the admission guard.
 	g_ap->set_location_checked_handler([](const std::list<int64_t> &codes) {
+		AP_TIME_NET_PHASE(checkTimer, AP_NET_CHECK_REPLY);
 		for (int64_t code : codes)
 		{
 			g_sent_unconfirmed.erase(code);
@@ -1399,6 +1549,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 	// key->value map); SetNotify + Set(want_reply) -> SetReply (key, new value).
 	// Both fire inline on the poll thread, same as every other handler.
 	g_ap->set_retrieved_handler([](const std::map<std::string, nlohmann::json> &keys) {
+		AP_TIME_NET_PHASE(storageTimer, AP_NET_STORAGE_REPLY);
 		if (g_rejected)
 			return; // no rejected-seed state may activate
 		auto hints = keys.find(g_hint_key);
@@ -1449,6 +1600,10 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			AP_LogLine(line);
 			ap_boss_door_scene_flush();
 		}
+		auto goal = keys.find(g_goal_key);
+		if (g_connected && goal != keys.end()) { ap_goal_status(goal->second); }
+		auto finalWon = keys.find(g_final_won.key);
+		if (g_connected && finalWon != keys.end()) { g_final_won.retrieved(finalWon->second); }
 		auto bossWon = keys.find(g_boss_won.key);
 		if (g_connected && bossWon != keys.end()) {
 			if (g_boss_won.retrievedNeedsSeed(bossWon->second))
@@ -1475,6 +1630,15 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			std::snprintf(line, sizeof line, "[AP PAD HINTS] latch retrieved valid=%d hinted=%d\n",
 			              (int)g_pad_hints.valid, (int)g_pad_hints.codes.size());
 			AP_LogLine(line);
+		}
+		auto places = keys.find(g_discovery.key);
+		if (g_connected && !g_discovery.key.empty() && places != keys.end()) {
+			g_discovery.retrieved(places->second);
+			char line[128];
+			std::snprintf(line, sizeof line, "[AP HIDDEN] places retrieved valid=%d found=%d\n", (int)g_discovery.ready,
+			              (int)g_discovery.found.size());
+			AP_LogLine(line);
+			ap_discovery_flush();
 		}
 		auto wShop = keys.find(g_wumpa.shopKey);
 		if (g_connected && !g_wumpa.shopKey.empty() && wShop != keys.end()) {
@@ -1507,11 +1671,11 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		auto es = keys.find(ap_edit_key());
 		if (es != keys.end() && ap_edit_accept(es->second))
 			std::fprintf(stderr, "[AP NET] editable stat package retrieved (%d values)\n",
-			             AP_EDITSTAT_COUNT);
+			             (int)ap_stats_count());
 		auto ss = keys.find(ap_statsel_key());
 		if (ss != keys.end() && ap_statsel_accept(ss->second))
 			std::fprintf(stderr, "[AP NET] rank selection retrieved (%d values)\n",
-			             AP_NET_STATSELECT_COUNT);
+			             (int)ap_stats_count());
 	});
 	g_ap->set_set_reply_handler([](const std::string &key, const nlohmann::json &value,
 	                               const nlohmann::json &original) {
@@ -1557,6 +1721,8 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			AP_LogLine(line);
 			ap_boss_door_scene_flush();
 		}
+		if (g_connected && key == g_goal_key) { ap_goal_status(value); }
+		if (g_connected && key == g_final_won.key) { g_final_won.reply(value); }
 		if (g_connected && key == g_boss_won.key) {
 			g_boss_won.reply(value);
 			char line[128];
@@ -1574,6 +1740,8 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			if (wasOverspent && !g_wumpa.overspent())
 				ap_wumpa_resend_paid();
 		}
+		if (g_connected && !g_discovery.key.empty() && key == g_discovery.key)
+			g_discovery.reply(value);
 		if (g_connected && !g_pad_hints.key.empty() && key == g_pad_hints.key)
 			g_pad_hints.reply(value);
 		if (g_connected && !g_wumpa.shopKey.empty() && key == g_wumpa.shopKey) {
@@ -1611,6 +1779,7 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 			std::fprintf(stderr, "[AP NET] rank selection changed\n");
 	});
 	g_ap->set_items_received_handler([](const std::list<APClient::NetworkItem> &items) {
+		AP_TIME_NET_PHASE(itemsTimer, AP_NET_ITEMS_REPLY);
 		if (g_rejected)
 			return; // a refused seed's items must never enter the queue
 		AP_ReceivedBatchAppend(items, g_items, g_items_player, g_items_index,
@@ -1625,6 +1794,14 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		if (!items.empty())
 			std::fprintf(stderr, "[AP NET] received %zu item(s), indices %d..%d\n",
 			             items.size(), items.front().index, items.back().index);
+	});
+	// AP announces a server bulk grant before delivering the resulting items.
+	// Scope this to the current player. Other slots can finish independently.
+	g_ap->set_print_json_handler([](const nlohmann::json &packet) {
+		if (!g_connected || g_rejected || !packet.contains("type") ||
+		    (packet["type"] != "Release" && packet["type"] != "Collect")) { return; }
+		if (packet.contains("team") && packet["team"] == g_ap->get_team_number() &&
+		    packet.contains("slot") && packet["slot"] == g_ap->get_player_number()) { g_goal_cleanup = true; }
 	});
 	// DeathLink: incoming deaths arrive as a tagged Bounce. The handler fires
 	// inline on the poll thread like every other handler. It filters to the
@@ -1764,6 +1941,7 @@ static void ap_net_apply_retry_stop(void)
 {
 	if (!g_ap)
 		return;
+	const std::string reason = g_last_error;
 	delete g_ap;
 	g_ap = nullptr;
 	ap_locs_invalidate();
@@ -1784,7 +1962,7 @@ static void ap_net_apply_retry_stop(void)
 	g_statsel_known = false;
 	g_statsel_inflight.clear();
 	g_status = AP_NET_STATUS_RETRY_STOPPED; // set last: delete may fire handlers
-	g_last_error.clear();
+	g_last_error = reason;
 	g_retry.start(false); // fresh budget waits inertly until the next manual dial
 	g_stop_pending = false;
 	// Do not log here: the budget-exhausting socket-error handler already emitted
@@ -1835,8 +2013,11 @@ static void ap_net_apply_seed_reject(void)
 	g_oxide_scene.disconnected();
 	g_boss_door_scene.disconnected();
 	g_boss_won.disconnected();
+	g_final_won.disconnected();
+	g_slot_goal = -1;
 	g_wumpa.disconnected();
 	g_pad_hints.disconnected();
+	g_discovery.disconnected();
 	// Restore the visible refusal defensively, LAST (a handler fired by delete
 	// may have touched either field). The menu keeps showing why the seed was
 	// refused.
@@ -1896,6 +2077,7 @@ static void ap_solo_journal_append(int64_t code)
 	// server saves after every check batch, and refusing the check would lose
 	// it for certain. The failure is logged.
 	const std::string record = AP_SoloJournalRecord(code);
+	AP_TIME_NET_PHASE(soloTimer, AP_NET_SOLO_APPEND);
 	bool ok = false;
 	for (int attempt = 0; attempt < 2 && !ok; attempt++)
 	{
@@ -1942,12 +2124,24 @@ static void ap_solo_journal_resend(const std::string &seed)
 	AP_NET_GUARD("solo_journal_resend", {
 		g_ap->LocationChecks(std::list<int64_t>(resend.begin(), resend.end()));
 		ap_locs_invalidate();
-		for (int64_t code : resend)
-			g_pending_checks.insert(code); // #85: in flight until its receipt drains
+		auto &pending = g_ap->get_receive_own_locations() ? g_sent_unconfirmed : g_pending_checks;
+		pending.insert(resend.begin(), resend.end());
 	});
 	char line[96];
 	std::snprintf(line, sizeof line, "[AP NET] solo journal: resent %d check(s)\n", (int)resend.size());
 	AP_LogLine(line);
+}
+
+// Only missing locations receive a fresh RoomUpdate. Check before writing
+// either journal and again on reconnect, when the slot may have changed.
+static bool ap_net_skip_check(int64_t code)
+{
+	if (!g_ap || !g_connected || !g_ap->get_receive_own_locations())
+	{
+		return false;
+	}
+	ap_locs_refresh();
+	return !g_locs_miss.count(code);
 }
 
 static bool ap_net_try_send_location(int64_t code)
@@ -1957,14 +2151,24 @@ static bool ap_net_try_send_location(int64_t code)
 
 	bool sent = false;
 	AP_NET_GUARD("send_location", {
+		const bool waitForServer = g_ap->get_receive_own_locations();
+		// The server sends no new RoomUpdate for an already checked code.
+		if (ap_net_skip_check(code))
+		{
+			return true;
+		}
 		g_ap->LocationChecks({code});
 		ap_measure_send(code);
-		if (g_hosted_journal.active())
+		if (waitForServer)
+		{
 			g_sent_unconfirmed.insert(code);
-		// The hosted overlay moves this one code immediately. Preserve a
-		// pending full refresh (e.g. after RoomUpdate) and the solo library's
-		// authority over its own set. Readers still see every revision.
-		if (g_hosted_journal.active() && !g_locs_stale)
+		}
+		else
+		{
+			g_pending_checks.insert(code);
+		}
+		// Preserve immediate local feedback until the server confirms.
+		if (waitForServer && !g_locs_stale)
 		{
 			g_locs_chk.insert(code);
 			g_locs_miss.erase(code);
@@ -1972,7 +2176,6 @@ static bool ap_net_try_send_location(int64_t code)
 		}
 		else
 			ap_locs_invalidate();
-		g_pending_checks.insert(code); // #85: in flight until its receipt drains
 		sent = true;
 	});
 	// #707: a successful call only means the packet was handed to the socket.
@@ -2002,11 +2205,18 @@ extern "C" void ap_net_send_location(long long location_code)
 	// seed/slot). Existing held checks are preserved untouched; normal offline
 	// retention resumes as soon as the refusal latch is cleared by a manual
 	// reconnect.
-	if (g_rejected)
+	if (g_rejected || ap_net_skip_check(code))
 		return;
 	if (g_journal_timer) g_journal_timer(1);
 	ap_solo_journal_append(code);
-	if (!g_hosted_journal.record(code))
+	bool persisted;
+	{
+#ifdef CTR_EXPANDED_AP
+		AP_TIME_NET_PHASE(hostedTimer, AP_NET_HOSTED_RECORD);
+#endif
+		persisted = g_hosted_journal.record(code);
+	}
+	if (!persisted)
 		AP_LogLine("[AP NET] could not persist hosted check before sending\n");
 	if (g_journal_timer) g_journal_timer(0);
 	if (ap_net_try_send_location(code))
@@ -2210,6 +2420,10 @@ extern "C" int ap_net_scouts_ready(void)
 // is non-zero so a transient send->receive snapshot cannot flash a false warning.
 extern "C" int ap_net_checks_in_flight(void)
 {
+	if (g_ap && g_ap->get_receive_own_locations())
+	{
+		return (int)g_sent_unconfirmed.size();
+	}
 	return (int)g_pending_checks.size();
 }
 
@@ -2425,13 +2639,37 @@ extern "C" void ap_net_boss_door_scene_record(int hub)
 // the boss-door scene flag above (ap/ap_boss_won_flags.h).
 static void ap_boss_won_flush()
 {
-	if (!g_ap || !g_connected || g_rejected || !g_boss_won.wantsSend()) return;
+	if (!g_ap || !g_connected || g_rejected || (!g_boss_won.wantsSend() && !g_final_won.wantsSend())) return;
 	if (!ctr_cfg_active() || ctr_cfg.schema_newer) return;
-	AP_NET_GUARD("boss_won_set", {
-		APClient::DataStorageOperation op;
-		op.operation = "or"; op.value = g_boss_won.pending;
-		if (g_ap->Set(g_boss_won.key, 0, true, {op})) g_boss_won.sent = true;
-	});
+	APSceneSeenFlags *records[] = {&g_boss_won, &g_final_won};
+	for (auto *record : records) {
+		if (!record->wantsSend()) { continue; }
+		AP_NET_GUARD("boss_won_set", {
+			APClient::DataStorageOperation op;
+			op.operation = "or"; op.value = record->pending;
+			if (g_ap->Set(record->key, 0, true, {op})) record->sent = true;
+		});
+	}
+}
+
+extern "C" int ap_net_slot_goal(void)
+{
+	return g_connected && !g_rejected ? g_slot_goal : -1;
+}
+
+extern "C" int ap_net_goal_cleanup(void)
+{
+	return g_goal_cleanup;
+}
+
+extern "C" int ap_net_final_won(void)
+{
+	return !g_rejected && g_final_won.has(1);
+}
+
+extern "C" void ap_net_record_final_win(void)
+{
+	if (!g_rejected && g_final_won.record(1)) { ap_boss_won_flush(); }
 }
 
 // The one-time migration for a seed played before this key existed: the boss
@@ -2592,6 +2830,24 @@ extern "C" int ap_net_wumpa_hint(const long long *codes, int n)
 	return submitted;
 }
 
+// Hidden Mode. Sent again on the next connection when this one ends first.
+static void ap_discovery_flush()
+{
+	if (!g_ap || !g_connected || !g_discovery.ready || g_discovery.pending.empty()) return;
+	AP_NET_GUARD("discovery_set", {
+		APClient::DataStorageOperation op;
+		op.operation = "update";
+		op.value = g_discovery.update();
+		g_ap->Set(g_discovery.key, nlohmann::json::object(), true, {op});
+	});
+}
+extern "C" int ap_net_discovered(int id) { return g_discovery.has(id) ? 1 : 0; }
+extern "C" void ap_net_discover(int id)
+{
+	if (g_discovery.key.empty() || !g_discovery.record(id)) return;
+	ap_discovery_flush();
+}
+
 // #124 Pad Approach Hints: hint the codes of open, unchecked locations of a
 // pad the player is standing at, minus those the room latch already holds
 // (ap_pad_hints_logic.h). LocationScouts with create_as_hint 2 creates the
@@ -2680,7 +2936,7 @@ extern "C" void ap_net_character_subscribe(int slot_default)
 	// already the best answer until the Get reply refreshes it; same-slot
 	// reconnects keep it, and a slot/server switch goes through
 	// ap_net_shutdown, which clears g_char_known and re-enables the seed.
-	if (slot_default >= 0 && slot_default <= 15 && !g_char_known)
+	if (slot_default >= 0 && slot_default < AP_CUSTOM_RACER_FIRST + ctr_cfg.custom_racer_count && !g_char_known)
 	{
 		g_char_value = slot_default;
 		g_char_known = true;
@@ -2697,7 +2953,7 @@ extern "C" void ap_net_character_set(int characterID)
 {
 	if (!g_ap || !g_connected)
 		return;
-	if (characterID < 0 || characterID > 15)
+	if (characterID < 0 || characterID >= AP_CUSTOM_RACER_FIRST + ctr_cfg.custom_racer_count)
 		return;
 	AP_NET_GUARD("character_set", {
 		APClient::DataStorageOperation op;
@@ -2738,7 +2994,7 @@ extern "C" void ap_net_editstats_set(const int *values, int n)
 {
 	if (!g_ap || !g_connected)
 		return;
-	if (values == 0 || n != AP_EDITSTAT_COUNT)
+	if (values == 0 || n != (int)ap_stats_count())
 		return;
 	// Never STORE what we would refuse to LOAD. The game side's deltas are
 	// shorts bounded by the stat table's own caps, so this cannot fire in
@@ -2773,7 +3029,7 @@ extern "C" void ap_net_editstats_set(const int *values, int n)
 
 extern "C" int ap_net_editstats_known(int *out, int n)
 {
-	if (!g_edit_known || out == 0 || n != AP_EDITSTAT_COUNT)
+	if (!g_edit_known || out == 0 || n != (int)ap_stats_count())
 		return 0;
 	for (int i = 0; i < n; i++)
 		out[i] = g_edit_value[i];
@@ -2806,7 +3062,7 @@ extern "C" void ap_net_statselect_set(const int *values, int n)
 		                     "it is not saved to the server\n");
 		return;
 	}
-	if (values == 0 || n != AP_NET_STATSELECT_COUNT)
+	if (values == 0 || n != (int)ap_stats_count())
 		return;
 	// Never store what we would refuse to load.
 	for (int i = 0; i < n; i++)
@@ -2839,7 +3095,7 @@ extern "C" void ap_net_statselect_set(const int *values, int n)
 
 extern "C" int ap_net_statselect_known(int *out, int n)
 {
-	if (!g_statsel_known || out == 0 || n != AP_NET_STATSELECT_COUNT)
+	if (!g_statsel_known || out == 0 || n != (int)ap_stats_count())
 		return 0;
 	for (int i = 0; i < n; i++)
 		out[i] = g_statsel_value[i];
@@ -3076,6 +3332,10 @@ extern "C" int ap_net_deathlink_take_dropped(void)
 
 extern "C" void ap_net_shutdown(void)
 {
+#ifdef CTR_EXPANDED_AP
+	std::fill(g_password.begin(), g_password.end(), '\0');
+	g_password.clear();
+#endif
 	g_hosted_journal.clearBinding();
 	g_sent_unconfirmed.clear();
 	if (g_ap)
@@ -3106,8 +3366,11 @@ extern "C" void ap_net_shutdown(void)
 	g_oxide_scene.disconnected();
 	g_boss_door_scene.disconnected();
 	g_boss_won.disconnected();
+	g_final_won.disconnected();
+	g_slot_goal = -1;
 	g_wumpa.disconnected();
 	g_pad_hints.disconnected();
+	g_discovery.disconnected();
 	g_items_player.clear();
 	g_items_index.clear();
 	g_items_location.clear();
@@ -3145,6 +3408,11 @@ extern "C" void ap_net_shutdown(void)
 
 extern "C" void ap_net_leave_save(void)
 {
+#ifdef CTR_EXPANDED_AP
+	g_attached_room = 0;
+	g_other_room = 0;
+	g_verify_venue = nullptr;
+#endif
 	// Explicitly leaving an Adventure is distinct from a transport failure:
 	// the next offline Adventure must see the normal unconfigured track rules.
 	ap_seedcfg_parse_json(nlohmann::json::object());

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8")
+pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8") + (root / "ap/ap_pad_codes.c").read_text(encoding="utf-8")
 hooks = (root / "ap/ap_hooks.c").read_text(encoding="utf-8")
 tracker = (root / "ap/ap_tracker.c").read_text(encoding="utf-8")
 launch = (root / "ap/ap_tracker_launch.c").read_text(encoding="utf-8")
@@ -33,7 +33,7 @@ state = function(pads, "int AP_PadState(int physLevelID, int destLevelID)")
 assert state.count("AP_PadUncollectedGlowBits(physLevelID, &bit, 1)") == 2
 assert "AP_SanityPadPending(physLevelID,0)" in state  # Sanity counts for state, separately from glow.
 assert "ap_content_cup_lap_bit_code(ap_content_plan_pad(contentPad), contentTier)" in hooks
-assert "if(ap_content_cup_lap_bit_decode(globalBit,&contentPad,&contentTier))\n            return 0;" in pads
+assert "if(ap_content_cup_lap_bit_decode(globalBit,&contentPad,&contentTier))\n        return 0;" in pads
 # The tracker names stage 2 and a cup's node counts its tracks.
 assert "ap_content_requirement_text(pad->stage2_mask, pad->stage2_count, out->stage2, sizeof out->stage2);" in launch
 node = function(tracker, "static void AP_TrackerDrawContentNode(")

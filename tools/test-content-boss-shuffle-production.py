@@ -27,6 +27,7 @@ import ap_hooks_unit
 
 root = Path(__file__).resolve().parents[1]
 unit = ap_hooks_unit.read()
+schedule = (root / 'ap/ap_boss_schedule.h').read_text(encoding='utf-8')
 
 
 def extract(source, signature):
@@ -45,9 +46,10 @@ prod += extract(unit, 'static int AP_BossShuffledGarageNow(void)\n{')
 prod += 'static struct MetaDataBOSS s_apBossVenueAttack[8];\n'
 prod += extract(unit, 'static int AP_BossVenueCertifiedNow(int g)\n{')
 prod += extract(unit, 'static int AP_BossKitCertifiedNow(int g)\n{')
-prod += extract(unit, 'static struct MetaDataBOSS *AP_BossInertSchedule(struct MetaDataBOSS *dst, int rows)\n{')
-prod += extract(unit, 'static void AP_BossFillKit(')
-prod += extract(unit, 'static int AP_BossFitKit(')
+prod += extract(schedule, 'static struct MetaDataBOSS *AP_BossInertSchedule(struct MetaDataBOSS *dst, int rows)\n{')
+prod += extract(schedule, 'static void AP_BossFillKit(')
+prod += extract(schedule, 'static int AP_BossFitKit(')
+prod += extract(schedule, 'static void AP_BossFitFinal(')
 prod += 'static struct MetaDataBOSS s_apBossFinalAttack[AP_BOSS_FINAL_SEGMENTS + 1];\n'
 prod += extract(unit, 'int AP_BossFinalComposedNow(void)\n{')
 prod += extract(unit, 'static struct MetaDataBOSS *AP_BossFinalAttackSchedule(int fill)\n{')

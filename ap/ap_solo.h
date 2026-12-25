@@ -71,6 +71,9 @@ struct APSoloStartInfo
 	char presetId[32];
 	char summary[AP_SOLO_TEXT]; /* presets.json, through the list response */
 	char name[AP_SOLO_TEXT];    /* imported YAML's own player name */
+	/* Optional preset metadata. Older runtimes and player YAMLs leave it empty. */
+	char category[32], length[32], difficulty[32];
+	char detail[AP_SOLO_TEXT], requirements[AP_SOLO_TEXT];
 };
 
 enum APSoloOptionKind
@@ -164,6 +167,9 @@ int AP_Solo_GenerateStart(const char *yamlPath, const char *slotName, const char
 int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions);
 int AP_Solo_PadPreviewStart(const char *const *yamls, const char *const *names, int count, const char *preset, int useOptions);
 void AP_Solo_PadPreviewResult(int player, int count, char *out, size_t size);
+int AP_Solo_PoolPreviewStart(const char *const *yamls, const char *const *names, int count, const char *preset, int useOptions);
+void AP_Solo_PoolPreviewResult(int player, int count, char *out, size_t size);
+int AP_Solo_PoolShortfall(int player, int count); /* 0 fits, positive missing checks, -1 no valid preview */
 int AP_Solo_RecipientSave(int playerId); /* zero-based, -1 for an unbound or hosted player */
 int AP_Solo_JobState(void);
 const char *AP_Solo_JobPhase(void);
@@ -219,6 +225,8 @@ int AP_Solo_TrackCount(void);
 int AP_Solo_TrackGet(int index, struct APSoloTrackInfo *out);
 void AP_Solo_TrackCycle(int index);
 int AP_Solo_TracksPicked(void);
+int AP_Solo_TrackMinimum(void);  /* minimum distinct picks for this preset, otherwise zero */
+int AP_Solo_TrackEligible(void); /* available distinct compatible tracks for this requirement */
 void AP_Solo_TracksClear(void);           /* a new start: the next list sets the picks */
 /* Every YAML's Custom Tracks step sits behind its options screen. */
 int AP_Solo_TracksViaOptions(int isPreset);
@@ -258,7 +266,7 @@ void AP_Solo_TrackStepLaps(int index, int direction);
 int AP_Solo_TrackKeepLaps(int index);
 
 /* Import file dialog (SDL, answers on another thread). room 1: rooms,
-   0: YAMLs. Take returns 1 with a path, -1 cancelled, -2 path too long,
+   0: YAMLs. Take returns 1 with a path, -1 cancelled, -2 path too long, -3 dialog error,
    0 nothing yet. */
 int AP_Solo_PickStart(int room);
 int AP_Solo_PickTake(char *out, int size);

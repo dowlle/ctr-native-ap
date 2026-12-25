@@ -253,7 +253,8 @@ static inline int AP_FeedLinesTrapGrouped(AP_FeedLines *f, int effect, int slot,
 
 // Receipt grouping uses a fixed four-second window from its first receipt,
 // independent of promotion delays. A different receipt ends the run.
-static inline void AP_FeedLinesReceipt(AP_FeedLines *f, long long item, int player,
+// The caller can decorate the resulting line without changing the grouping key.
+static inline AP_FeedLine *AP_FeedLinesReceipt(AP_FeedLines *f, long long item, int player,
         int filler, const char *text, int color)
 {
 	AP_FeedLine *l = 0;
@@ -273,7 +274,7 @@ static inline void AP_FeedLinesReceipt(AP_FeedLines *f, long long item, int play
 		snprintf(l->text, sizeof l->text, "%d %.*s", l->copies,
 		         AP_FEED_TEXT_CAP - 13, l->baseText);
 		if (l->framesLeft > 0) l->framesLeft = AP_FEED_LIFETIME_FRAMES;
-		return;
+		return l;
 	}
 	l = AP_FeedLinesEnqueue(f, text, color, 1);
 	if (++f->receiptID == 0) ++f->receiptID;
@@ -284,6 +285,7 @@ static inline void AP_FeedLinesReceipt(AP_FeedLines *f, long long item, int play
 	l->receiptPlayer = player;
 	l->copies = 1;
 	snprintf(l->baseText, sizeof l->baseText, "%s", text);
+	return l;
 }
 
 static inline void AP_FeedLinesReceiptTick(AP_FeedLines *f)
@@ -308,14 +310,14 @@ static inline void AP_FeedLinesReissue(AP_FeedLines *f, int effect, int oldSlot,
 	}
 }
 
-// Hub ARMED notices must not travel into the race surface. Retire them before
-// promotion so hidden setup notices cannot occupy the race's visible budget.
-// Return the first moved visible index for the renderer's per-line clocks.
-static inline int AP_FeedLinesRetireArmed(AP_FeedLines *f)
+// A negative effect retires all hub ARMED notices. A specific effect
+// transfers its grouped warning to the live timer, even before promotion.
+static inline int AP_FeedLinesRetireTrap(AP_FeedLines *f, int effect)
 {
 	int i, w = 0, moved = -1;
 	for (i = 0; i < f->vcount; ++i) {
-		if (f->vis[i].trapEffect >= 0 && f->vis[i].trapStage == AP_FEED_TRAP_ARMED) {
+		if (effect >= 0 ? f->vis[i].trapEffect == effect :
+		    f->vis[i].trapEffect >= 0 && f->vis[i].trapStage == AP_FEED_TRAP_ARMED) {
 			if (moved < 0) moved = i;
 			continue;
 		}
@@ -326,12 +328,18 @@ static inline int AP_FeedLinesRetireArmed(AP_FeedLines *f)
 	w = 0;
 	for (i = 0; i < f->qcount; ++i) {
 		AP_FeedLine *q = &f->queue[(f->qhead + i) % AP_FEED_QUEUE_MAX];
-		if (q->trapEffect >= 0 && q->trapStage == AP_FEED_TRAP_ARMED) continue;
+		if (effect >= 0 ? q->trapEffect == effect :
+		    q->trapEffect >= 0 && q->trapStage == AP_FEED_TRAP_ARMED) continue;
 		if (w != i) f->queue[(f->qhead + w) % AP_FEED_QUEUE_MAX] = *q;
 		++w;
 	}
 	f->qcount = w;
 	return moved;
+}
+
+static inline int AP_FeedLinesRetireArmed(AP_FeedLines *f)
+{
+	return AP_FeedLinesRetireTrap(f, AP_FEED_NO_TRAP);
 }
 
 // Promote one pending line into a free visible slot, rate-limited by the stagger.

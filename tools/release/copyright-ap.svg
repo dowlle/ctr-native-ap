@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+  <rect width="3840" height="2160" fill="#000"/>
+  <g transform="translate(1920 0) scale(.816 1)" text-anchor="start" fill="#fff" font-family="DejaVu Sans" font-size="96">
+    <text x="-628" y="205" font-size="132">Crash Team Racing</text>
+    <text x="-2027" y="358">CTR (Crash Team Racing) Game © 1999 Sony Computer Entertainment America Inc.</text>
+    <text x="-1745" y="483">Source Code © 1999 Naughty Dog, Inc. Developed by Naughty Dog, Inc.</text>
+    <text x="-1357" y="608">CTR (Crash Team Racing) and related characters TM and</text>
+    <text x="-1315" y="733">© 1999 Universal Interactive Studios, Inc. Licensed by</text>
+    <text x="-1276" y="858">Universal Interactive Studios, Inc. All rights reserved.</text>
+    <text x="-978" y="1080" font-size="132">Crash Team Racing Expanded</text>
+    <text x="-645" y="1218" font-size="104">By TheCodingBob · 2026</text>
+    <text x="-772" y="1343" font-size="104">Based on CTR-tools/ctr-native</text>
+    <text x="-544" y="1565" font-size="132">CTR Archipelago</text>
+    <text x="-233" y="1703" font-size="104">By Appie</text>
+    <g fill="#ccc" font-size="86">
+      <text x="-1043" y="1916">This is an unofficial, non-commercial fan project.</text>
+      <text x="-1062" y="2028">All trademarks belong to their respective owners.</text>
+    </g>
+  </g>
+</svg>

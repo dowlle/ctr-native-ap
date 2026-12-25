@@ -2,6 +2,13 @@
 #include <platform/native_fs_utf8.h>
 
 #include <errno.h>
+#ifdef CTR_EXPANDED_AP
+// The native client gets these from the files compiled before this one.
+#include <SDL3/SDL_timer.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#endif
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/stat.h>

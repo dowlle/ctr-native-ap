@@ -1,12 +1,12 @@
 // Included from ap_solo.cpp. Only explicit user actions touch the filesystem.
 // Keep the original LEV/VRM identities, including the second build for split
 // tracks. The export worker re-verifies them before any YAML can be written.
-namespace {
-using CollectionJson = nlohmann::json;
 struct CollectionChoice {
 	AP_CollectionRow row{};
 	std::string files;
 };
+namespace {
+using CollectionJson = nlohmann::json;
 constexpr size_t kCollectionLimit = 16, kCollectionTracks = 132;
 constexpr size_t kCollectionBytes = 3 * 1024 * 1024;
 static CollectionJson collectionList;
@@ -111,6 +111,88 @@ extern "C" int AP_CollectionSize(int index)
 	return AP_CollectionName(index) ? (int)collectionList[index]["tracks"].size() : 0;
 }
 
+#ifdef CTR_EXPANDED_AP
+// Expanded's snapshot has no borrowed game pointers and no dependency on
+// the native package store. Exact pairs come from the runtime's verified rows.
+struct CustomTrackLibrary { std::vector<CollectionChoice> rows; };
+static CustomTrackLibrary expandedLibrary;
+// The runtime can still see loose files disabled in Manage Tracks. Limit
+// choices to the host's enabled pairs from this same scan.
+static std::set<std::string> expandedLibraryEnabled;
+
+extern "C" const CustomTrackLibrary *AP_CollectionSnapshot()
+{
+	expandedLibrary.rows.clear();
+	if (g_job.kind != JOB_TRACKS || g_job.state != AP_SOLO_JOB_DONE || !g_job.result.contains("tracks"))
+	{
+		return nullptr;
+	}
+	std::set<std::string> seen;
+	const auto pairs = AP_SoloKnownModePairs();
+	for (const auto &t : g_job.result.at("tracks"))
+	{
+		CollectionChoice c{};
+		std::string title = AP_SoloJsonString(t, "display_name");
+		std::string version = AP_SoloJsonString(t, "revision");
+		c.files = AP_SoloJsonString(t, "collection_files");
+		if (AP_SoloJsonString(t, "id") == "cortex-vortex")
+		{
+			c.files = std::string(CTR_CFG_CORTEX_LEV_SHA256) + ":" + CTR_CFG_CORTEX_VRM_SHA256 + ":" +
+			          CTR_CFG_CORTEX_RELIC_LEV_SHA256 + ":" + CTR_CFG_CORTEX_RELIC_VRM_SHA256;
+			version = "1.1.5";
+		}
+		if (!CollectionKeyValid(c.files) || !CollectionText(title, 640) || !CollectionText(version, 64)) { continue; }
+		if (!expandedLibraryEnabled.count(c.files.substr(0, 129))) { continue; }
+		if (c.files.size() == 259 && !expandedLibraryEnabled.count(c.files.substr(130)))
+		{
+			c.row.missingRelic = 1;
+		}
+		for (const auto &p : pairs)
+		{
+			if (c.files == p.raceLev + ":" + p.raceVrm)
+			{
+				c.files += ":" + p.relicLev + ":" + p.relicVrm;
+				c.row.missingRelic = 1;
+				break;
+			}
+		}
+		if (!seen.insert(c.files + ":" + version).second) { continue; }
+		CopyText(c.row.title, sizeof c.row.title, title);
+		CopyText(c.row.revision, sizeof c.row.revision, version);
+		expandedLibrary.rows.push_back(std::move(c));
+	}
+	return &expandedLibrary;
+}
+
+extern "C" void AP_CollectionClose()
+{
+	expandedLibraryEnabled.clear();
+	expandedLibrary.rows.clear();
+	draftTracks.clear();
+	AP_CollectionCancel();
+}
+
+extern "C" const AP_CollectionRow *AP_CollectionAvailable(int row)
+{
+	return row >= 0 && (size_t)row < expandedLibrary.rows.size() ? &expandedLibrary.rows[row].row : nullptr;
+}
+
+extern "C" int AP_CollectionExportOne(int row, int solo)
+{
+	const auto *track = AP_CollectionAvailable(row);
+	if (!track || track->missingRelic) { return 0; }
+	const CollectionJson item = {{"title", track->title}, {"revision", track->revision}, {"files", expandedLibrary.rows[row].files}};
+	const CollectionJson request = {{"name", "track"}, {"tracks", CollectionJson::array({item})}, {"solo", solo != 0}};
+	const auto targets = CollectionJson(AP_CORTEX_RELIC_TARGETS.time);
+	return StartTrackPublication({"export-ready-yaml", targets.dump(), "--assets", AssetsDir(),
+	                              "--collection", request.dump()}, JOB_SAVE_ROOM_YAML) ? 1 : 0;
+}
+
+static const std::vector<CollectionChoice> &CollectionInventory(const CustomTrackLibrary *library)
+{
+	return library->rows;
+}
+#else
 static std::vector<CollectionChoice> CollectionInventory(const CustomTrackLibrary *library)
 {
 	std::vector<CollectionChoice> choices;
@@ -150,6 +232,7 @@ static std::vector<CollectionChoice> CollectionInventory(const CustomTrackLibrar
 	}
 	return choices;
 }
+#endif
 
 extern "C" int AP_CollectionEdit(int index, const char *name, const CustomTrackLibrary *library)
 {

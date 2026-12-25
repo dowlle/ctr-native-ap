@@ -4,7 +4,11 @@
 
 #include "ap_tizi.h"
 #include "ap_tizi_logic.h" // the pure activation table + row selection rule
+#ifdef CTR_EXPANDED_AP
+#include "ap_helpers_host.h"
+#else
 #include "ap_hooks.h"      // AP_LogLine (non-static log shim)
+#endif
 #include "ap_net.h"        // ap_net_location_exists (itemsanity membership probe)
 #include "ap_seedcfg.h"    // ctr_cfg_active
 

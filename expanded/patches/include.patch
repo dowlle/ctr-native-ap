@@ -1,0 +1,159 @@
+diff --git a/include/functions.h b/include/functions.h
+index 835cb11b7df1566f41e25d00b11dcc016fea0b9e..b7aa6a27ea6a75ae28ebdeb787977c20046341e3 100644
+--- a/include/functions.h
++++ b/include/functions.h
+@@ -734,6 +734,9 @@ int UI_ConvertY_2(int posY, int scale);
+ 
+ u32 UI_AdventurePrizeColor(int reward);
+ char *UI_ChallengeAwardText(void);
++#if defined(CTR_EXPANDED_AP)
++void UI_INSTANCE_BirthHostedPrize(void);
++#endif
+ void UI_INSTANCE_InitAll(void);
+ int UI_RelicHudShift(void);
+ int UI_WumpaHudShift(int driverID);
+@@ -1422,6 +1425,9 @@ void DecalFont_DrawLineOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags
+ void DecalFont_DrawLineScaledOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags, s32 scale, u32 *ot);
+ enum EngineStatsFormat { ENGINE_STATS_SMALL, ENGINE_STATS_LARGE };
+ void UI_EngineStats_Draw(int x, int y, int engine, enum EngineStatsFormat format, bool retailClassNames);
++#if defined(CTR_EXPANDED_AP)
++void UI_EngineStats_DrawRank(int x, int y, int axis, int rank, u32 *ot);
++#endif
+ const char *UI_EngineStats_ClassName(int engine);
+ const char *UI_EngineStats_ClassAbbreviation(int engine);
+ void DecalHUD_Arrow2D(struct Icon *icon, s32 posX, s32 posY, struct PrimMem *primMem, u32 *ot, Color color0, Color color1, Color color2, Color color3,
+diff --git a/include/namespace_Load.h b/include/namespace_Load.h
+index 6a0d15e050b46f07b4add8c8219c99929d049100..a87826a3a588a987976d1bb4b858970f7de13f8d 100644
+--- a/include/namespace_Load.h
++++ b/include/namespace_Load.h
+@@ -93,11 +93,17 @@ enum LoadHubConstants
+ 	LOAD_HUB_MEMPACK_PAIR_INDEX_SUM = 3,
+ };
+ 
+-// What the hubs show from other levels: the garage doors, by boss, and the crate of secret rewards.
++// What levels show from other levels: the garage doors, by boss, the crate of secret rewards and
++// the letters and crates of a hosted race.
+ enum BorrowedModel
+ {
+ 	BORROWED_GARAGE_DOORS = 0,
+ 	BORROWED_SECRET_CRATE = BORROWED_GARAGE_DOORS + LOAD_ADV_HUB_COUNT,
++	BORROWED_LETTERS,
++	BORROWED_LETTERS_END = BORROWED_LETTERS + 3,
++	BORROWED_TIME_CRATES = BORROWED_LETTERS_END,
++	BORROWED_WEAPON_CRATE = BORROWED_TIME_CRATES + 3,
++	BORROWED_FRUIT_CRATE,
+ 	BORROWED_MODEL_COUNT,
+ };
+ 
+diff --git a/include/ovr_230.h b/include/ovr_230.h
+index 2ef74918d45de7f03273410d911f00d5ed5f4b29..d5c983c11d9ac5176145f2b26035609b00e84b12 100644
+--- a/include/ovr_230.h
++++ b/include/ovr_230.h
+@@ -41,6 +41,7 @@ enum
+ 	MM_EXIT_ROUTE_DEMO = 4,
+ 	MM_EXIT_ROUTE_SCRAPBOOK = 5,
+ 	MM_EXIT_ROUTE_QUICK_RACE = 6,
++	MM_EXIT_ROUTE_ARCHIPELAGO = 7,
+ };
+ typedef s32 MainMenuExitRoute;
+ 
+diff --git a/include/ovr_232.h b/include/ovr_232.h
+index 84eaf2e450adc4d6f81baed41c68159e532359c6..e7c127c46bc0ccc5748d3a3b0eb20620d3805ceb 100644
+--- a/include/ovr_232.h
++++ b/include/ovr_232.h
+@@ -402,11 +402,13 @@ struct WarpPad
+ 
+ 	// 0x8c
+ 	SVec3 spinRot_Beam;
+-	s16 _pad_spinRot_Beam;
++	// The pad view the instances were built from, so a checkpoint keeps the two together.
++	u16 viewKey;
+ 
+ 	// 0x94
+ 	SVec3 spinRot_Rewards;
+-	s16 _pad_spinRot_Rewards;
++	// AH_WP_VIEW_* flags of that build.
++	u16 viewFlags;
+ 
+ 	// 0x9c
+ 	SVec3 lightDirGem;
+@@ -433,7 +435,11 @@ struct WarpPad
+ 	// 0xba
+ 	s16 framesWarping;
+ 
+-	// 0xbc -- size, which the pool record caps at 0xc8
++	// 0xbc -- the pool record caps the object at 0xc8.
++#if defined(CTR_EXPANDED_AP)
++	struct Instance *apBeamFilter;
++	u8 apPrizeKind[3];
++#endif
+ };
+ 
+ enum AHSaveObjFlags
+diff --git a/include/platform/config/native_config.h b/include/platform/config/native_config.h
+index d131229bb61ed860e792d2a9ce87c66a7e441a54..5e11c4e2ad396fd7455e76f66e1d844579f12d3f 100644
+--- a/include/platform/config/native_config.h
++++ b/include/platform/config/native_config.h
+@@ -22,6 +22,7 @@ typedef struct {
+     int voiceLanguage;
+     int retailTextPriority;
+     bool skipIntro;             // false = off (default), true = skip all intros
++    bool discordStatus;         // Local opt-in for the AP build only
+     bool rememberCamera;
+     int loadingScreen;          // LOADING_SCREEN_VANILLA, NO_TEXT, or FADE
+     int menuAnimationSpeed;     // MENU_ANIMATION_SPEED_VANILLA (default), FAST, EXTRA_FAST, or INSTANT
+@@ -43,6 +44,7 @@ typedef struct {
+     int turnMultiplier;         // percent, 10%..400%, 100 = 1.0x (default)
+     int jumpMultiplier;         // percent, 10%..300%, 100 = 1.0x (default)
+     int reserveMultiplier;      // percent, 0%..400%,  100 = 1.0x (default)
++    int arcadeDriftBoosts;      // timed attempts per slide in Arcade, 1..5
+     bool unlockAllCharacters;   // false = off (normal unlock logic), true = all characters already unlocked
+     bool unlockNitrosOxide;     // false = off, true = Nitros Oxide is selectable
+     bool unlockCupDifficulties; // false = normal cup progression, true = all available cup difficulties unlocked
+@@ -192,6 +194,12 @@ static inline void NativeConfig_BeginRenderFrame(void)
+ }
+ 
+ void NativeConfig_Save(void);
++#if defined(CTR_EXPANDED_AP)
++// Borrow neutral race rules only while the AP card is open.
++void NativeConfig_EnterAP(void);
++void NativeConfig_LeaveAP(void);
++bool NativeConfig_APRule(const ConfigEntry *entry);
++#endif
+ // Makes saving a no-op, for a run whose settings are only borrowed.
+ void NativeConfig_DisableSave(void);
+ void NativeConfig_ApplyDependencies(const ConfigEntry *changedEntry);
+diff --git a/include/platform/native_credits.h b/include/platform/native_credits.h
+index 6b066b8c60eb99c3f4da6e3bb73ad2f8ff01a1e2..0bb58b264714855b41c8f9cb0324e0dde0a15597 100644
+--- a/include/platform/native_credits.h
++++ b/include/platform/native_credits.h
+@@ -18,4 +18,6 @@ struct NativeCredits
+ 
+ // The lines and logo remain valid until the credits thread releases them.
+ const struct NativeCredits *NativeCredits_Load(void);
++// The manual menu never starts a cutscene or uploads a logo texture.
++const struct NativeCredits *NativeCredits_LoadText(void);
+ void NativeCredits_Release(void);
+diff --git a/include/text/expanded_text_keys.h b/include/text/expanded_text_keys.h
+index 0ac71726833619d8ef19ba99d6df1a72449a39c6..19920abb75a1a886134d1842be3cb49346da7ad5 100644
+--- a/include/text/expanded_text_keys.h
++++ b/include/text/expanded_text_keys.h
+@@ -608,6 +608,7 @@ EXPANDED_TEXT_KEY(LNG_EXPANDED_ADVENTURE_RULES_LINE)
+ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_CONFIGURATION_SAVED)
+ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_CONFIGURATION_NOT_SAVED)
+ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_DIALOG_FAILED)
++EXPANDED_TEXT_KEY_MENU_ENTRY(LNG_EXPANDED_ARCHIPELAGO)
+ 
+ EXPANDED_TEXT_KEY_MENU_ENTRY(LNG_EXPANDED_CONFIG_ROMS)
+ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ROM_ADD)
+@@ -626,6 +627,10 @@ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ROM_MOUNT_FAILED)
+ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_AUTOSAVE_FAILED)
+ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_NEW_BATTLE_ARENA)
+ 
++EXPANDED_TEXT_KEY_CONFIG_NAME(LNG_EXPANDED_CONFIG_ARCADE_DRIFT_BOOSTS)
++EXPANDED_TEXT_KEY_CONFIG_NAME(LNG_EXPANDED_CONFIG_DISCORD_STATUS)
++EXPANDED_TEXT_KEY_LIMIT(LNG_EXPANDED_AP_KART_SETUP, TEXT_LIMIT_IN_GAME_SMALL_MENU_ENTRY)
++
+ #undef EXPANDED_TEXT_KEY_CHAOS_EFFECT
+ #undef EXPANDED_TEXT_KEY_THREE
+ #undef EXPANDED_TEXT_KEY_ENGINE_CLASS

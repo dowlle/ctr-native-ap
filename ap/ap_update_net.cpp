@@ -9,6 +9,7 @@
 
 #include "ap_update.h"
 #include "ap_update_core.h"
+#include "ap_update_names.h"
 #include "ap_solo.h"
 
 #include <algorithm>
@@ -47,7 +48,7 @@ const Platform kPlatform = PLATFORM_WINDOWS;
 const Platform kPlatform = PLATFORM_LINUX;
 #endif
 
-const char kUserAgent[] = "ctr-native-ap-updater";
+const char kUserAgent[] = AP_UPDATE_AGENT;
 
 struct State
 {
@@ -155,7 +156,7 @@ std::wstring WideAscii(const std::string &s)
 	body.clear();
 	location.clear();
 	status = 0;
-	HINTERNET session = WinHttpOpen(L"ctr-native-ap-updater", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+	HINTERNET session = WinHttpOpen(L"" AP_UPDATE_AGENT, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
 	                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!session)
 	{
@@ -698,8 +699,15 @@ extern "C" void ap_update_set_base_dir(const char *dir)
 		SetBaseDir(dir);
 }
 
+extern "C" int ap_update_enabled(void)
+{
+	return sizeof AP_UPDATE_REPOSITORY > 1;
+}
+
 extern "C" int ap_update_startup(const char *running_tag)
 {
+	if (!ap_update_enabled())
+		return 0;
 	State &s = S();
 	std::lock_guard<std::mutex> lock(s.mutex);
 	if (s.exe.empty())
@@ -725,6 +733,8 @@ extern "C" void ap_update_confirm_started(void)
 
 extern "C" void ap_update_check_start(const char *running_tag, const char *declined)
 {
+	if (!ap_update_enabled())
+		return;
 	State &s = S();
 	unsigned gen;
 	{

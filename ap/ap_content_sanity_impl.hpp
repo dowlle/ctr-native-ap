@@ -141,11 +141,12 @@ static void sanity_checks(const J &p, State &out, const J &registry, std::map<in
         const J *reviewed_counts = pkg ? reviewed_pickup_counts(out, *pkg, lev) : nullptr;
         const J *history = pkg ? inherited_ruling_history(out, *pkg, lev) : nullptr;
         const std::string raw_key = pkg ? text(pkg->at("content_id")) : std::string{};
+        const bool fire_here = pkg && blue && fire_rank(out, pkg->at("capabilities").value("super_turbo_pads", false));
         // A4-52, project ruling 2026-11-11: use the same data-driven eligibility
         // filter as the apworld. Older rooms that applied a raw-key ruling
         // persisted its settings, so keep their original selection.
         auto ruled_out = [&](const char *kind, int ordinal) {
-            if (!pkg || difficulty >= 2 || blue) return false;
+            if (!pkg || difficulty >= 2 || fire_here) return false;
             const auto &rules = registry.at("object_rulings").at("rulings");
             const J *row = object_ruling(rules, raw_key, kind, ordinal, pkg->at("revision"), lev,
                                          history, out.track_ruling_version, context);

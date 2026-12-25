@@ -13,7 +13,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 warp = (root / "game/232/AH_WarpPad.c").read_text(encoding="utf-8")
 garage = (root / "game/232/AH_Garage.c").read_text(encoding="utf-8")
-pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8")
+pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8") + (root / "ap/ap_pad_codes.c").read_text(encoding="utf-8")
 hooks = (root / "ap/ap_hooks.c").read_text(encoding="utf-8")
 net = (root / "ap/ap_net.cpp").read_text(encoding="utf-8")
 seed = (root / "ap/ap_seedcfg.cpp").read_text(encoding="utf-8")
@@ -96,7 +96,7 @@ assert "g_pad_hints.retrieved(" in net and "g_pad_hints.reply(value)" in net
 # Run the production candidate builders with room, drawing and socket state
 # stubbed. The latch and actual packet send are covered by the checks above.
 start = pads.index("#define AP_APPROACH_HINT_CODES_MAX")
-end = pads.index("// A4-59:", start)
+end = len(pads)  # the last code of the shared file
 fixture = r"""
 #include <assert.h>
 #include <stddef.h>
@@ -132,6 +132,7 @@ static int AP_ContentModeOpen(const ctr_content_pad *p, int mode) {
 const ctr_content_pad *ap_content_plan_pad(int id) {
     return id == 7 ? &pad : id == AP_CONTENT_GARAGE_CUP_PAD ? &boss_cup : NULL;
 }
+const ctr_content_reveal *ap_content_plan_reveal(void) { static const ctr_content_reveal none; return &none; }
 const ctr_content_bosses *ap_content_plan_bosses(void) { return &bosses; }
 const ctr_content_sanity *ap_content_plan_sanity(const char *id) { return &leg_rows[id[0] - '0']; }
 const ctr_content_sanity *ap_content_plan_sanity_boss(int boss) { return &boss_rows[boss]; }

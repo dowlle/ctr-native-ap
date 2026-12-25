@@ -53,6 +53,37 @@ static void test_parse_lines()
 	CHECK(ev.kind == AP_SOLO_EV_RESULT && AP_SoloJsonString(ev.body, "room_id") == "0123456789abcdef");
 }
 
+static void test_pool_preview()
+{
+	auto result = nlohmann::json::parse(R"({"players":[
+	    {"schema":1,"ok":true,"items":120,"locations":125,"reserved":2},
+	    {"schema":1,"ok":true,"items":130,"locations":125,"reserved":1}]})");
+	CHECK(AP_SoloPoolSummary(result, 0, 2).find("Space for 3 more items") != std::string::npos);
+	CHECK(AP_SoloPoolSummary(result, 0, 2).find("Reachability is not checked.") != std::string::npos);
+	CHECK(AP_SoloPoolSummary(result, 1, 2).find("Need 6 more locations") != std::string::npos);
+	int missing = -1;
+	AP_SoloPoolSummary(result, 1, 2, &missing);
+	CHECK(missing == 6);
+	AP_SoloPoolSummary(result, 0, 2, &missing);
+	CHECK(missing == 0);
+	CHECK(AP_SoloPoolSummary(result, 2, 2).empty());
+	CHECK(AP_SoloPoolSummary(result, 0, 1).empty());
+	auto &p = result["players"][0];
+	p["reserved"] = 5;
+	CHECK(AP_SoloPoolSummary(result, 0, 2).find("Exact fit") != std::string::npos);
+	p["reserved"] = 126;
+	CHECK(AP_SoloPoolSummary(result, 0, 2).empty());
+	p["reserved"] = 0;
+	p["items"] = 4294967296ULL;
+	CHECK(AP_SoloPoolSummary(result, 0, 2).empty());
+	p["items"] = -1;
+	CHECK(AP_SoloPoolSummary(result, 0, 2).empty());
+	p.erase("items");
+	CHECK(AP_SoloPoolSummary(result, 0, 2).empty());
+	p = {{"ok", false}, {"error", "Choose enough racers."}};
+	CHECK(AP_SoloPoolSummary(result, 0, 2, &missing) == "Choose enough racers." && missing == -1);
+}
+
 static void test_take_lines()
 {
 	std::string buf = "{\"a\":1}\r\n{\"b\"";
@@ -823,8 +854,71 @@ static void test_mode_pairs()
 	CHECK(!noRevision.contains("relic_revision"));
 }
 
+static void test_expanded_roster()
+{
+	std::vector<APSoloOption> rows;
+	CHECK(!AP_SoloAddCharacter(rows, "id", "Bad", 16, 1, nullptr));
+	CHECK(!AP_SoloAddCharacter(rows, "id", "Bad", 0, 4, nullptr));
+	CHECK(!AP_SoloAddCharacter(rows, "id", "POLAR", 0, 1, nullptr));
+	CHECK(!AP_SoloAddCharacter(rows, "neo cortex", "Custom", 0, 1, nullptr));
+	CHECK(!AP_SoloAddCharacter(rows, "id", std::string(65, 'A'), 0, 1, nullptr));
+	CHECK(!AP_SoloAddCharacter(rows, "id", "\xFF", 0, 1, nullptr));
+	CHECK(rows.empty());
+	CHECK(AP_SoloAddCharacter(rows, "ctr-ap:emperor-velo-xvii", "Emperor Velo XVII", 15, 2, nullptr));
+	CHECK(AP_SoloAddCharacter(rows, "custom:pilot", "Driver \"A\"", 4, 3, nullptr));
+	CHECK(!AP_SoloAddCharacter(rows, "custom:pilot", "Copy", 4, 3, nullptr));
+	CHECK(AP_SoloAddCharacter(rows, "custom:gold", "Gold", 4, 3, "custom:pilot"));
+	CHECK(AP_SoloAddCharacter(rows, "retail:blue", "Blue", 0, 0, ""));
+	CHECK(!AP_SoloAddCharacter(rows, "custom:pilot", "Duplicate skin", 4, 3, ""));
+	CHECK(rows.size() == 2 && AP_SoloSetArgs(rows).size() == 2);
+	CHECK(AP_SoloSetEntries(rows[0]).size() == 2 && AP_SoloSetEntries(rows[1]).empty());
+	AP_SoloSetToggle(rows[0], 1);
+	AP_SoloSetToggle(rows[1], 0);
+	AP_SoloCheckRoster(rows);
+	CHECK(AP_SoloFirstBlocked(rows) == 1);
+	AP_SoloSetToggle(rows[0], 1);
+	AP_SoloSetToggle(rows[1], 1);
+	AP_SoloCheckRoster(rows);
+	CHECK(AP_SoloFirstBlocked(rows) == -1);
+	auto args = AP_SoloSetArgs(rows);
+	CHECK(args.size() == 3 && args[0] == R"(custom_racers=["velo","private-2"])");
+	CHECK(args[1].find("custom_racer_overrides=") == 0);
+	auto details = nlohmann::json::parse(args[1].substr(args[1].find('=') + 1));
+	CHECK(details["private-2"]["name"] == "Driver \"A\"" && details["private-2"]["class"] == "turning");
+	CHECK(details["private-2"]["base"] == "N. Gin" && details["velo"]["base"] == "Nitros Oxide");
+	CHECK(args[2] == R"(skin_unlocks=[{"id":"custom:gold","name":"Gold"},{"id":"retail:blue","name":"Blue"}])");
+	AP_SoloSetToggle(rows[0], 1);
+	AP_SoloCheckRoster(rows);
+	CHECK(AP_SoloFirstBlocked(rows) == 1);
+	AP_SoloSetToggle(rows[1], 0);
+	AP_SoloCheckRoster(rows);
+	CHECK(AP_SoloFirstBlocked(rows) == -1);
+	for (int i = 0; i < 65; i++)
+	{
+		const auto id = "private-" + std::to_string(i);
+		CHECK(AP_SoloAddCharacter(rows, id, id, 0, 0, nullptr));
+	}
+	CHECK(AP_SoloSetEntries(rows[0]).size() == 65);
+	CHECK(!AP_SoloSetHas(rows[0], "custom:pilot") && !AP_SoloSetHas(rows[0], "private-64"));
+	AP_SoloSetToggle(rows[0], 66);
+	AP_SoloCheckRoster(rows);
+	CHECK(AP_SoloFirstBlocked(rows) == 0);
+	AP_SoloSetToggle(rows[0], 2);
+	AP_SoloCheckRoster(rows);
+	CHECK(AP_SoloFirstBlocked(rows) == -1);
+	std::vector<APSoloOption> variants;
+	CHECK(AP_SoloAddCharacter(variants, "a", "Driver", 4, 3, nullptr));
+	CHECK(AP_SoloAddCharacter(variants, "b", "Driver", 4, 3, nullptr));
+	CHECK(AP_SoloSetEntries(variants[0]).size() == 1);
+	AP_SoloSetToggle(variants[0], 1);
+	AP_SoloCheckRoster(variants);
+	CHECK(AP_SoloFirstBlocked(variants) == 0);
+}
+
 int main()
 {
+	test_pool_preview();
+	test_expanded_roster();
 	test_parse_lines();
 	test_take_lines();
 	test_room_id();

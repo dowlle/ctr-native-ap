@@ -182,7 +182,9 @@ def precompile(runtime: Path) -> int:
     for folder, strict in folders:
         for path in sorted((runtime / folder).rglob("*.py")):
             try:
-                py_compile.compile(str(path), doraise=True,
+                # The code filename survives in every nested traceback. Never ship
+                # the packager's home directory or absolute staging location.
+                py_compile.compile(str(path), dfile=path.relative_to(runtime).as_posix(), doraise=True,
                                    invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
             except py_compile.PyCompileError:
                 if strict:

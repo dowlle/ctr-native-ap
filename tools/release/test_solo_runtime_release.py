@@ -109,6 +109,23 @@ class SoloRuntimeReleaseTests(unittest.TestCase):
         self.assertEqual(BUILDER.manifest_hashes(runtime),
                          ASSEMBLER.read_runtime_manifest((runtime / "RUNTIME.txt").read_text())["tree sha256"])
 
+    @unittest.skipUnless(sys.version_info[:2] == (3, 12), "runtime bytecode uses CPython 3.12")
+    def test_precompile_keeps_the_build_directory_private(self):
+        import marshal
+        import types
+        runtime = self.root / "private-build"
+        script = runtime / "archipelago" / "Module.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("def example():\n    return 'ok'\n", encoding="utf-8")
+        self.assertEqual(BUILDER.precompile(runtime), 1)
+        cache, = runtime.rglob("*.pyc")
+        payload = cache.read_bytes()
+        self.assertNotIn(b"private-build", payload)
+        code = marshal.loads(payload[16:])
+        nested, = [c for c in code.co_consts if isinstance(c, types.CodeType)]
+        for item in (code, nested):
+            self.assertEqual(item.co_filename, "archipelago/Module.py")
+
     def test_required_from_0_3_0(self) -> None:
         self.assertFalse(ASSEMBLER.solo_runtime_required("0.2.4"))
         self.assertTrue(ASSEMBLER.solo_runtime_required("0.3.0"))

@@ -359,24 +359,28 @@ static inline int AP_RaceAttempt_SuppressResultProducer(int producerClass,
 }
 
 // --- Last-place rank permutation --------------------------------------------
+#ifdef CTR_EXPANDED_AP
+#include <race_field_limits.h>
+enum { AP_RACE_ATTEMPT_CAPACITY = RACE_FIELD_CONFIG_MAX_RACERS };
+#else
+enum { AP_RACE_ATTEMPT_CAPACITY = 8 };
+#endif
+
 // order[0..racers-1] maps rank -> driver slot id. Valid iff every entry is a
-// distinct slot in 0..7. That is the whole bijection contract: N distinct
-// participating drivers occupying ranks 0..N-1.
+// distinct participating slot within the host's driver array.
 static inline int AP_RaceAttempt_OrderIsDistinct(int racers, const int *order)
 {
-	int seen = 0;
+	unsigned char seen[AP_RACE_ATTEMPT_CAPACITY] = {0};
 	int r;
 
-	if (racers < 1 || racers > 8)
+	if (racers < 1 || racers > AP_RACE_ATTEMPT_CAPACITY)
 		return 0;
 	for (r = 0; r < racers; r++)
 	{
 		int slot = order[r];
-		if (slot < 0 || slot > 7)
+		if (slot < 0 || slot >= AP_RACE_ATTEMPT_CAPACITY || seen[slot])
 			return 0;
-		if (seen & (1 << slot))
-			return 0;
-		seen |= 1 << slot;
+		seen[slot] = 1;
 	}
 	return 1;
 }

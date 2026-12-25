@@ -679,6 +679,23 @@ static void logic_reason_tests(void) {
     wl->ids[0] = AP_WL_UNLOCK_ITEM[6];
     AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "UNLOCK POLAR"));
+    {
+        // One playable racer of the room, then one who is only a rival.
+        const long items[] = {35150000L, 35190000L};
+        const char *names[AP_CUSTOM_RACER_FIRST + 2];
+        AP_WinLogicEnv room = env;
+        memcpy(names, AP_TRACKER_RACER_NAME, AP_CUSTOM_RACER_FIRST * sizeof names[0]);
+        names[AP_CUSTOM_RACER_FIRST] = "VELO";
+        names[AP_CUSTOM_RACER_FIRST + 1] = "TIGER";
+        room.custom_racer_item = items;
+        room.custom_racers = room.custom_rivals = 1;
+        wl->ids[0] = items[0] + AP_CUSTOM_RACER_ITEM_UNLOCK;
+        AP_TrackerLogicReason(wl, &room, code, names, NULL, reason, sizeof reason);
+        assert(!strcmp(reason, "UNLOCK VELO"));
+        wl->ids[0] = items[1] + AP_CUSTOM_RACER_ITEM_RIVAL;
+        AP_TrackerLogicReason(wl, &room, code, names, NULL, reason, sizeof reason);
+        assert(!strcmp(reason, "NEEDS RIVAL: TIGER"));
+    }
     wl->ids[0] = 35010000L + AP_TIZI_MASK_ITEM_INDEX;
     AP_TrackerLogicReason(wl, &env, code, AP_TRACKER_RACER_NAME, NULL, reason, sizeof reason);
     assert(!strcmp(reason, "NEEDS MASK"));

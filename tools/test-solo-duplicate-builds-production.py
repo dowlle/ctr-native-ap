@@ -46,6 +46,8 @@ fixture = r'''
 #include "ap/ap_solo.h"
 #include "ap/ap_solo_logic.hpp"
 #include "include/platform/native_custom_track_visibility.h"
+#define CTR_AP 1
+#include "include/platform/native_sha256.h"
 namespace fs = std::filesystem;
 #define AP_SOLO_GETPID() getpid()
 #define CTR_CUSTOM_PACKAGES 1
@@ -82,6 +84,7 @@ std::set<std::string> AP_SoloInstalledVersionsByPins(const nlohmann::json &) { r
 namespace {
 std::vector<APSoloTrackInfo> g_tracks;
 std::map<std::string, int> g_trackStarts;
+int g_trackMinimum = 0, g_trackEligible = 0;
 void AddNeedsLapsRows(std::vector<APSoloTrackInfo> &rows);
 std::string NeedsLapsFileName(const APSoloTrackInfo &t);
 '''.replace("@PATCH@", PATCH)
@@ -263,6 +266,20 @@ int main(int, char **argv) {
     g_pairs.clear();
     ParseTracks({{"tracks", nlohmann::json::array()}});
     assert(g_tracks.size() == 1);
+    clean();
+    auto race = runtimeRow("package/big-forest/1.0.0", saphiTag, {{"kind","saphi"}}, "[\"trophy\"]");
+    race["start"] = 1;
+    auto page = nlohmann::json{{"tracks",{race}},{"custom_chaos",{{"minimum",3},{"available",1}}}};
+    ParseTracks(page);
+    assert(g_trackMinimum == 3 && g_trackEligible == 1 && g_tracks.at(0).pick == AP_SOLO_TRACK_POOL);
+    g_tracks[0].pick = AP_SOLO_TRACK_GUARANTEED;
+    ParseTracks(page);
+    assert(g_tracks[0].pick == AP_SOLO_TRACK_GUARANTEED);
+    page["tracks"][0]["seed_usable"] = false;
+    ParseTracks(page);
+    assert(!g_tracks[0].modes[0] && g_tracks[0].pick == AP_SOLO_TRACK_OFF);
+    ParseTracks({{"tracks",{race}}});
+    assert(g_trackMinimum == 0 && g_trackEligible == 0);
     puts("PASS: two builds of one track version are two Play Solo rows, each named by its source; laps go to the right file");
 }
 '''.replace("@PATCH@", PATCH)

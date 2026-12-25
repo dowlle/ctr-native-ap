@@ -1,5 +1,7 @@
 # CTR Archipelago (ctr-native-ap)
 
+**0.4.0 alpha development** uses CTR Expanded. See [the Expanded build instructions](expanded/README.md) for the pinned engine, AP client and tests. Use a new folder, a new room and a fresh save slot for alpha testing. Keep your previous version to finish existing games.
+
 Play **Crash Team Racing (PS1, 1999)** as an [Archipelago](https://archipelago.gg) multiworld randomizer, natively on your PC. This is a native port of the game, built on the [CTR-native](https://github.com/CTR-tools/ctr-native) decompilation, with the Archipelago client integrated directly into it: no emulator and no ROM patching. It connects to the server, receives items, changes progression and access throughout Adventure Mode, and sends your location checks and goal.
 
 Visit the [CTR Archipelago page on AP-Pie](https://ap-pie.com/ctr) for the feature overview and player resources, follow the [CTR setup guide](https://ap-pie.com/guides/ctr), or use the [CTR YAML Builder](https://ap-pie.com/apworlds?build=ctr) to create a player file. Builds are published on the [Releases](https://github.com/dowlle/ctr-native-ap/releases) page.

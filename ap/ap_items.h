@@ -36,22 +36,7 @@
 // the gate counters to a separate received-item counter so item application
 // never touches location bits) is a larger change, deferred -- on the roadmap.
 
-#define AP_ITEM_BASE 35010000
-
-// ── Per-item-TYPE indices (Option B) ──
-// item id = AP_ITEM_BASE + index. 15 indices (0..14), Wumpa (15) is filler.
-// Colour order 0=Red 1=Green 2=Blue 3=Yellow 4=Purple (matches the apworld).
-// Also declared in ap_hooks.h (the gate API header); guard against redefinition.
-#ifndef AP_IDX_TROPHY
-#define AP_IDX_TROPHY        0
-#define AP_IDX_SAPPHIRE      1
-#define AP_IDX_GOLD          2
-#define AP_IDX_PLATINUM      3
-#define AP_IDX_TOKEN_RED     4  // tokens: 4..8 = R,G,B,Y,P
-#define AP_IDX_GEM_RED       9  // gems:   9..13 = R,G,B,Y,P
-#define AP_IDX_KEY          14
-#define AP_ITEM_INDEX_COUNT 15
-#endif
+#include "ap_progression_ids.h"
 
 // ── Constants owned elsewhere that the classification below needs ──────────
 //
@@ -59,6 +44,7 @@
 // ap_itemsanity_logic.h carries the weapon unlocks. Both are freestanding
 // headers with include guards, so pulling them in here keeps this file
 // compilable outside the engine (tools/test-reward-policy.c depends on that).
+#include "ap_boost_tree.h"    // AP_COMBINED_RACER_ITEM_*
 #include "ap_capability.h"       // AP_CAPABILITY_* and AP_CHARACTER_* item blocks
 #include "ap_itemsanity_logic.h" // AP_ITEMSANITY_ITEM_FIRST_INDEX / _WEAPON_COUNT
 #include "ap_trap_items.h"       // the 20 trap identities, which are not one range
@@ -157,6 +143,8 @@ static AP_ItemCat AP_ItemCategory(long long id)
 	// whose every arm duplicated the first is a seam that can only ever drift.
 	if (idx >= AP_CHARACTER_ITEM_FIRST_INDEX &&
 	    idx < AP_CHARACTER_ITEM_FIRST_INDEX + AP_CHARACTER_ITEM_COUNT)
+		return AP_CAT_CRYSTAL;
+	if (id >= AP_COMBINED_RACER_ITEM_FIRST && id < AP_FIRE_ITEM_FIRST + AP_COMBINED_RACER_ITEM_COUNT) // then the slide boost and Blue Fire lines
 		return AP_CAT_CRYSTAL;
 	if (idx == AP_WUMPA_PROGRESSIVE_ITEM_INDEX)
 		return AP_CAT_CRYSTAL;

@@ -1,6 +1,7 @@
 // Signed in-game updater, trust core (issue #301). See ap_update_core.h.
 
 #include "ap_update_core.h"
+#include "ap_update_names.h"
 #include "ap_version_cmp.h"
 
 #include <nlohmann/json.hpp>
@@ -199,12 +200,12 @@ static bool IsNewerStableRelease(const std::string &tag, const std::string &runn
 
 std::string ArchiveName(const std::string &tag, Platform platform)
 {
-	return "ctr-archipelago-" + tag + (platform == PLATFORM_WINDOWS ? "-windows-x86.zip" : "-linux-x86.tar.gz");
+	return AP_UPDATE_ARCHIVE + tag + (platform == PLATFORM_WINDOWS ? "-windows-x86.zip" : "-linux-x86.tar.gz");
 }
 
 const char *ExecutableName(Platform platform)
 {
-	return platform == PLATFORM_WINDOWS ? "ctr_native_ap.exe" : "ctr_native_ap";
+	return platform == PLATFORM_WINDOWS ? AP_UPDATE_EXECUTABLE ".exe" : AP_UPDATE_EXECUTABLE;
 }
 
 // ── signature ──
@@ -565,6 +566,11 @@ bool IsInstallPath(const std::string &rel, Platform platform)
 	// The whole bundled runtime, at any depth. Never the player's solo/ folder.
 	if (IsRuntimePath(rel))
 		return true;
+#ifdef AP_UPDATE_RESOURCES
+	for (const char *folder : AP_UPDATE_RESOURCES)
+		if (rel.compare(0, std::strlen(folder), folder) == 0 && rel.back() != '/')
+			return true;
+#endif
 	// Files directly inside the shipped custom track folder, no deeper.
 	const size_t n = sizeof kCortexDir - 1;
 	return rel.size() > n && rel.compare(0, n, kCortexDir) == 0 && rel.find('/', n) == std::string::npos;
@@ -894,7 +900,7 @@ Result ExtractInstallSet(const Bytes &archive, Platform platform, const std::str
 		return ERR_ARCHIVE;
 	if (archive.size() > kMaxArchive)
 		return ERR_SIZE;
-	const std::string root = "ctr-archipelago-" + tag;
+	const std::string root = AP_UPDATE_ARCHIVE + tag;
 	Result r = platform == PLATFORM_WINDOWS ? ExtractZip(archive, root, platform, out)
 	                                        : ExtractTarGz(archive, root, platform, out);
 	if (r != OK)
@@ -914,8 +920,8 @@ Result ExtractExecutable(const Bytes &archive, Platform platform, const std::str
 
 // ── network topology ──
 
-static const char kRepoPath[] = "/repos/dowlle/ctr-native-ap/releases/latest";
-static const char kDownloadPrefix[] = "/dowlle/ctr-native-ap/releases/download/";
+static const char kRepoPath[] = "/repos/" AP_UPDATE_REPOSITORY "/releases/latest";
+static const char kDownloadPrefix[] = "/" AP_UPDATE_REPOSITORY "/releases/download/";
 
 std::string LatestReleaseUrl()
 {

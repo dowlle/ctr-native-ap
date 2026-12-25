@@ -33,6 +33,8 @@
 namespace content_plan {
 using J = nlohmann::json;
 static constexpr const char *kTrackFill = "track_fill_v1";
+// apworld slot_data.SLOT_DATA_SCHEMA of the 0.4.0 line.
+static constexpr int kRoomSchema = 20;
 struct FillIndexEntry {
     const char *sha, *path, *fill_sha;
     unsigned int laps;
@@ -77,6 +79,9 @@ struct State {
     // Character unlocks (#133 PR 4b): the plan's `racers` record.
     bool racers = false, remove_oxide = false;
     int starting_character = -1, requested_locks = 0;
+    std::vector<ctr_custom_racer> custom_racers;
+    std::vector<ctr_content_skin> skins;
+    int playable_customs{}; // the first of custom_racers
     // Capability packs (#133 PR 4c): the `capability` record, each check's
     // boost rank, and every ledger row's starting copies.
     ctr_content_capability capability{};
@@ -121,6 +126,7 @@ struct State {
     struct BoxSpot {
         int number = 0;
         bool seen = false, toasty_ledge = false, boost_with_mask = false;
+        int ledge_rank = 0; // the Blue Fire rank a ledge box asks for, or 0
         const J *reviewed = nullptr;
         short x = 0, y = 0, z = 0, rot_y = 0;
     };
@@ -129,6 +135,11 @@ struct State {
     // encounters race (engine LevelIDs; the Final Challenge on Cortex Vortex
     // or Oxide Station). goal_count is 0 when the goal has no Gem arm.
     ctr_content_bosses bosses{};
+    AP_HubGates gates{};
+    ctr_content_hidden hidden{};
+    ctr_content_reveal reveal{};
+    int reveal_pickups = AP_REVEAL_NEVER;
+    bool allow_chaos = false;
     // Boss cups (#133 PR 6b): each cup garage's legs as a cup pad, found by
     // ap_content_plan_pad(AP_CONTENT_GARAGE_CUP_PAD + g); never in `pads`.
     ctr_content_pad garage_cups[4]{};
@@ -141,6 +152,16 @@ struct State {
     int shop_price[5][25]{};
     AP_BossKitSegment kits[4][AP_BOSS_VENUE_SEGMENTS]{};
     AP_BossKitSegment final_kit[AP_BOSS_FINAL_SEGMENTS]{};
+    // `bosses.final`: its own kits, and the racers who race nowhere else.
+    AP_BossKitSegment finale_kits[2][AP_BOSS_FINAL_SEGMENTS]{};
+    bool finale_kit_on[2]{};
+    std::set<int> surprise;
+    // `racer_team`: the only playable racers (empty for all), and the originals
+    // past the first eight who race from the start.
+    std::set<int> team, openers;
+    std::map<int, int> team_class; // 0 to 3, only for teammates with a class of their own choice
+    std::map<int, std::array<int, 3>> start_rank;
+    bool combined = false; // `racers.combined`
     std::string canonical;
 };
 static State state;
@@ -180,18 +201,19 @@ template<size_t N> static void copy(char (&dest)[N], const J &source) {
     need(s.size() < N, "runtime text buffer exceeded");
     std::memcpy(dest, s.c_str(), s.size() + 1);
 }
-static void budget(const J &j, unsigned depth, size_t &nodes, size_t &bytes) {
+static void budget(const J &j, unsigned depth, size_t &nodes, size_t &bytes, size_t longest = 128) {
     need(depth <= 32 && ++nodes <= 500000, "nesting/node budget exceeded");
     need(!j.is_number_float() && !j.is_discarded() && !j.is_binary(), "non-exact JSON value");
     bytes += 2;
     if (j.is_string()) {
         const auto &s = j.get_ref<const std::string &>();
-        need(s.size() <= 128, "UTF-8 string budget exceeded");
+        need(s.size() <= longest, "UTF-8 string budget exceeded");
         bytes += s.size();
     } else if (j.is_object() || j.is_array()) {
         for (auto it = j.begin(); it != j.end(); ++it) {
             if (j.is_object()) { need(it.key().size() <= 64, "field name too long"); bytes += it.key().size(); }
-            budget(it.value(), depth + 1, nodes, bytes);
+            // A racer's library id is as long as the library allows.
+            budget(it.value(), depth + 1, nodes, bytes, j.is_object() && depth == 0 && (it.key() == "custom_racers" || it.key() == "skins") ? 255 : longest);
         }
     }
     need(bytes <= 16 * 1024 * 1024, "content-plan byte budget exceeded");
@@ -651,6 +673,7 @@ static const std::map<std::string, NamedBlock> &named_block_table(const J &regis
 static const int64_t kSurfaceFirst = 35010021, kSurfaceLast = 35010025;
 static const int kSurfaceCount = 5;
 static const int64_t kRelicItems[3] = {35010001, 35010002, 35010003};
+static const char *const kRelicTimeTiers[3] = {"sapphire", "gold", "platinum"};
 // Per-track check families (#133 PR 3b). Rung keys in SLOT_ORDER (apworld
 // podium.SLOT_ORDER) with their location suffixes; bit k is rung k.
 static const char *const rung_keys[5] = {"held_1st", "held_3rd", "held_5th", "finish_podium", "finish_any"};
@@ -664,7 +687,13 @@ static void family_settings(const J &t, ctr_content_checks &fam) {
     need(t.is_object() && !t.empty(), "track_checks must be a nonempty record");
     for (auto it = t.begin(); it != t.end(); ++it)
         need(it.key() == "podium_rungs" || it.key() == "wumpa" || it.key() == "lettersanity" || it.key() == "letters_per_track" ||
-             it.key() == "relic_perfect", "unknown track_checks field");
+             it.key() == "relic_perfect" || it.key() == "relic_time_checks", "unknown track_checks field");
+    if (t.contains("relic_time_checks")) {
+        const J &timed = t["relic_time_checks"];
+        fields(timed, {"sapphire", "gold", "platinum"});
+        for (const char *tier : kRelicTimeTiers)
+            need(timed.at(tier).is_boolean(), "relic_time_checks must give three boolean values");
+    }
     if (t.contains("podium_rungs")) {
         const J &rungs = t["podium_rungs"];
         need(rungs.is_array() && !rungs.empty() && rungs.size() <= 5, "podium_rungs list bounds");
@@ -697,14 +726,14 @@ static void family_settings(const J &t, ctr_content_checks &fam) {
 // content_plan.PACK_ITEMS). Returns item code -> copies. Spoiler Items (#459)
 // add Warp Pad Preview and, only on a plan with item boxes, AP Box Colours,
 // which needs Warp Pad Preview (apworld content_plan.check_pack_settings).
-static std::map<int64_t, int> item_packs(const J &t, bool has_boxes) {
-    static const char *const keys[5] = {"progressive_starting_wumpa", "turbo_grant", "tizi_helper",
-                                        "warp_pad_preview", "ap_box_colours"};
-    static const int64_t codes[5] = {35010122, 35010189, 35010188, 35010204, 35010205};
-    need(t.is_object() && !t.empty() && t.size() <= 5, "item_packs must be a nonempty record");
+static std::map<int64_t, int> item_packs(const J &t, bool has_boxes, bool own_reveal) {
+    static const char *const keys[6] = {"progressive_starting_wumpa", "turbo_grant", "tizi_helper",
+                                        "warp_pad_preview", "ap_box_colours", "ap_pickup_colours"};
+    static const int64_t codes[6] = {35010122, 35010189, 35010188, 35010204, 35010205, 35010267};
+    need(t.is_object() && !t.empty() && t.size() <= 6, "item_packs must be a nonempty record");
     std::map<int64_t, int> out;
     size_t seen = 0;
-    for (int k = 0; k < 5; ++k) {
+    for (int k = 0; k < 6; ++k) {
         if (!t.contains(keys[k])) continue;
         ++seen;
         const J &v = t[keys[k]];
@@ -712,7 +741,7 @@ static std::map<int64_t, int> item_packs(const J &t, bool has_boxes) {
         else { need(v.is_boolean() && v.get<bool>(), "item_packs grants must be true when present"); out[codes[k]] = 1; }
     }
     need(seen == t.size(), "unknown item_packs field");
-    need(!t.contains("ap_box_colours") || (t.contains("warp_pad_preview") && has_boxes),
+    need(!t.contains("ap_box_colours") || ((own_reveal || t.contains("warp_pad_preview")) && has_boxes),
          "item_packs.ap_box_colours needs warp_pad_preview and item boxes");
     return out;
 }
@@ -724,19 +753,185 @@ static const int kRosterCharacter[16] = {0, 3, 6, 7, 1, 12, 10, 9, 11, 8, 5, 2, 
 static const int64_t kRacerItemBase = 35010123;
 static const int kOxide = 15;          // NITROS_OXIDE
 static const int kPhysicalPads = 27;   // the racer_locked_pads ceiling
+// The room's own racers, numbered from 16 in list order.
+static int racer_number(const State &out) { return AP_CUSTOM_RACER_FIRST + (int)out.custom_racers.size(); }
+static void custom_racer_settings(const J &list, State &out) {
+#ifndef CTR_EXPANDED_AP
+    need(false, "custom racers need the 0.4.0 client");
+#endif
+    need(list.is_array() && !list.empty() && list.size() <= AP_CUSTOM_RACER_MAX, "custom_racers needs 1 to 128 racers");
+    static const char *const classes[] = {"balanced", "acceleration", "speed", "turning"};
+    std::set<std::string> keys, ids;
+    std::set<int> blocks;
+    for (const auto &row : list) {
+        J shape = row;
+        const bool surprise = row.is_object() && row.contains("surprise");
+        if (surprise) {
+            need(row["surprise"].is_boolean() && row["surprise"].get<bool>(), "a custom racer's surprise is true when present");
+            shape.erase("surprise");
+        }
+        fields(shape, {"index", "key", "id", "name", "base", "class", "block", "rival_only"});
+        ctr_custom_racer racer{};
+        need(number(row["index"]) == AP_CUSTOM_RACER_FIRST + (int)out.custom_racers.size(), "custom racers are not in number order");
+        const std::string key = text(row["key"]), name = text(row["name"], false);
+        need(row["id"].is_string(), "a custom racer needs its library id");
+        const std::string id = row["id"].get<std::string>();
+        need(!id.empty() && id.size() < sizeof racer.id && std::none_of(id.begin(), id.end(), [](unsigned char c) { return c < 32 || c == 127; }),
+             "a custom racer's library id is not usable");
+        need(name.size() < sizeof racer.name, "a custom racer's name is too long");
+        const int block = number(row["block"], 0, AP_CUSTOM_RACER_BLOCKS - 1);
+        need(keys.insert(key).second && ids.insert(id).second && blocks.insert(block).second, "the same custom racer twice");
+        const auto klass = std::find(std::begin(classes), std::end(classes), row["class"].is_string() ? row["class"].get<std::string>() : "");
+        need(klass != std::end(classes), "unknown class of a custom racer");
+        std::snprintf(racer.key, sizeof racer.key, "%s", key.c_str());
+        std::snprintf(racer.id, sizeof racer.id, "%s", id.c_str());
+        std::snprintf(racer.name, sizeof racer.name, "%s", name.c_str());
+        racer.base = number(row["base"], 0, AP_CUSTOM_RACER_FIRST - 1);
+        racer.klass = (int)(klass - std::begin(classes));
+        racer.item = AP_CUSTOM_RACER_ITEM_BASE + (long)block * AP_CUSTOM_RACER_ITEM_STRIDE;
+        need(row["rival_only"].is_boolean(), "a custom racer does not say whether he is playable");
+        racer.rival_only = row["rival_only"].get<bool>();
+        need(racer.rival_only || out.playable_customs == (int)out.custom_racers.size(), "a playable racer follows a rivals-only one");
+        racer.surprise = surprise;
+        need(!surprise || racer.rival_only, "a surprise finalist cannot be playable");
+        need(surprise || out.custom_racers.empty() || !out.custom_racers.back().surprise, "a rival follows a surprise finalist");
+        need(surprise == (out.surprise.count(racer_number(out)) != 0), "custom_racers and bosses.final name different surprise finalists");
+        out.playable_customs += !racer.rival_only;
+        out.custom_racers.push_back(racer);
+    }
+}
+// The skins this room hands out as filler items, in item order.
+static void skin_settings(const J &list, State &out) {
+#ifndef CTR_EXPANDED_AP
+    need(false, "skin items need the 0.4.0 client");
+#endif
+    need(list.is_array() && !list.empty() && list.size() <= AP_SKIN_MAX, "skins needs 1 to 64 skins");
+    std::set<std::string> ids, names;
+    for (const auto &racer : out.custom_racers) ids.insert(racer.id);
+    for (const auto &row : list) {
+        fields(row, {"id", "name"});
+        ctr_content_skin skin{};
+        const std::string name = text(row["name"], false);
+        need(row["id"].is_string(), "a skin needs its library id");
+        const std::string id = row["id"].get<std::string>();
+        need(!id.empty() && id.size() < sizeof skin.id && std::none_of(id.begin(), id.end(), [](unsigned char c) { return c < 32 || c == 127; }),
+             "a skin's library id is not usable");
+        need(name.size() < sizeof skin.name, "a skin's name is too long");
+        need(ids.insert(id).second && names.insert(name).second, "the same skin twice");
+        std::snprintf(skin.id, sizeof skin.id, "%s", id.c_str());
+        std::snprintf(skin.name, sizeof skin.name, "%s", name.c_str());
+        out.skins.push_back(skin);
+    }
+}
+static int last_racer(const State &out) { return AP_CUSTOM_RACER_FIRST - 1 + out.playable_customs; }
+static bool outside_team(const State &out, int racer) { return !out.team.empty() && !out.team.count(racer); }
+static void team_settings(const J &t, State &out) {
+#ifndef CTR_EXPANDED_AP
+    need(false, "racer teams need the 0.4.0 client");
+#endif
+    J shape = t;
+    shape.erase("classes");
+    shape.erase("ranks");
+    fields(shape, {"team", "openers"});
+    auto racers = [](const J &list, std::set<int> &to, int first, int last, const char *why) {
+        need(list.is_array(), why);
+        for (const auto &row : list) {
+            const int racer = number(row, first, last);
+            need(to.empty() || racer > *to.rbegin(), why);
+            to.insert(racer);
+        }
+    };
+    racers(t["team"], out.team, 0, last_racer(out), "racer_team.team must list racers in number order");
+    racers(t["openers"], out.openers, 8, AP_CUSTOM_RACER_FIRST - 1, "racer_team.openers must list racers in number order");
+    const size_t size = out.team.size();
+    need(size == 0 || size == 4 || size == 8 || size == 16 || size == 24 || size == 32,
+         "a racer team needs 4, 8, 16, 24 or 32 racers");
+    need(!out.team.empty() || !out.openers.empty(), "racer_team is present only with a team or openers");
+    for (const int racer : out.surprise) need(!out.team.count(racer), "a surprise finalist is in the racer team");
+    for (int racer = AP_CUSTOM_RACER_FIRST; racer <= last_racer(out); ++racer)
+        need(!outside_team(out, racer), "a custom racer outside the team is playable");
+    for (const int racer : out.openers)
+        need(!out.team.count(racer) && !out.surprise.count(racer), "an opener is a teammate or a surprise finalist");
+    for (const char *key : {"classes", "ranks"})
+        need(!t.contains(key) || (t[key].is_array() && t[key].size() == size && size != 0),
+             "racer_team.classes and ranks must list every teammate");
+    size_t place = 0;
+    for (const int racer : out.team) {
+        if (t.contains("classes") && !t["classes"][place].is_null()) out.team_class[racer] = number(t["classes"][place], 0, 3);
+        if (t.contains("ranks")) {
+            const J &row = t["ranks"][place];
+            need(row.is_array() && row.size() == 3, "a teammate has three starting ranks");
+            for (int stat = 0; stat < 3; ++stat) out.start_rank[racer][stat] = number(row[stat], 0, 3);
+        }
+        ++place;
+    }
+    need(!t.contains("classes") || !out.team_class.empty(), "racer_team.classes names no class");
+    need(!t.contains("ranks") || std::any_of(out.start_rank.begin(), out.start_rank.end(), [](const auto &r) { return r.second != std::array<int, 3>{}; }),
+         "racer_team.ranks is present only with a rank above VERY LOW");
+    // Seven opponents for every racer the player can drive, and nobody more.
+    auto enough = [&](int without) {
+        std::set<int> field;
+        for (int racer = 0; racer < 8; ++racer)
+            if (!out.team.count(racer) && !out.surprise.count(racer)) field.insert(racer);
+        for (const int racer : out.openers) if (racer != without) field.insert(racer);
+        for (int racer = 0; racer <= last_racer(out); ++racer) {
+            // A room without a team never needs N. Oxide, who may be removed.
+            if (outside_team(out, racer) || out.surprise.count(racer) || (out.team.empty() && racer == kOxide)) continue;
+            const int base = racer < AP_CUSTOM_RACER_FIRST ? racer : out.custom_racers[racer - AP_CUSTOM_RACER_FIRST].base;
+            if (field.size() - field.count(base) < 7) return false;
+        }
+        return true;
+    };
+    need(enough(-1), "racer_team.openers leaves a race short of opponents");
+    for (const int racer : out.openers) need(!enough(racer), "racer_team.openers names a racer nobody needs");
+}
 static void racer_settings(const J &t, State &out) {
-    fields(t, {"starting_character", "remove_playable_oxide", "requested_locks"});
+    J shape = t;
+    if (shape.erase("combined")) {
+#ifndef CTR_EXPANDED_AP
+        need(false, "combined racer items need the 0.4.0 client");
+#endif
+        need(t["combined"].is_boolean() && t["combined"].get<bool>(), "racers.combined is true when present");
+        out.combined = true;
+    }
+    fields(shape, {"starting_character", "remove_playable_oxide", "requested_locks"});
     out.racers = true;
-    out.starting_character = number(t["starting_character"], 0, 15);
+    out.starting_character = number(t["starting_character"], 0, last_racer(out));
     need(t["remove_playable_oxide"].is_boolean(), "racers.remove_playable_oxide must be true or false");
     out.remove_oxide = t["remove_playable_oxide"].get<bool>();
     need(!(out.remove_oxide && out.starting_character == kOxide), "Oxide cannot be removed and be the starting racer");
     out.requested_locks = number(t["requested_locks"], 0, kPhysicalPads);
+    need(!out.surprise.count(out.starting_character), "a surprise finalist is the starting racer");
+    need(!(out.remove_oxide && out.team.count(kOxide)), "Oxide cannot be removed and be in the racer team");
 }
-// A racer the plan never pools nor locks: the starting racer, and Oxide when
-// Remove Playable Oxide is on.
+// A racer the plan never pools nor locks: the starting racer, everybody outside
+// the team, and Oxide when Remove Playable Oxide is on.
 static bool racer_excluded(const State &out, int character) {
-    return character == out.starting_character || (out.remove_oxide && character == kOxide);
+    return character == out.starting_character || (out.remove_oxide && character == kOxide) || out.surprise.count(character) != 0 ||
+           outside_team(out, character);
+}
+// Slide boosts and Blue Fire stages: four optional members of the record, each
+// there only when it says something else than a room without them.
+static void boost_tree_settings(const J &t, const ctr_content_capability &c, AP_BoostTree &tree) {
+    const struct { const char *key; int low, high; int *to; } members[] = {
+        {"max_slides", 1, AP_BT_MAX_SLIDES, &tree.max_slides}, {"slides", AP_BT_SHARED, AP_BT_WITH_BOOST, &tree.slides},
+        {"blue_fire", AP_BT_SUPER_PADS, AP_BT_STAGES, &tree.blue_fire}, {"fire_tree", AP_BT_SHARED, AP_BT_PER_RACER, &tree.fire_tree}};
+    bool any = false; // read by the client without them, below
+    for (const auto &m : members)
+        if (t.contains(m.key)) { *m.to = number(t[m.key], m.low, m.high); any = true; }
+#ifndef CTR_EXPANDED_AP
+    need(!any, "slide boost and Blue Fire settings need the 0.4.0 client");
+#endif
+    need(tree.max_slides != AP_BT_DEFAULT_SLIDES, "three slide boosts are written by leaving max_slides out");
+    need(tree.slides != AP_BT_WITH_BOOST || c.boost_mode, "slide boosts in the Boost line need Progressive Boost");
+    need((!tree.blue_fire && !tree.fire_tree) || c.boost_blue_fire, "Blue Fire settings need Blue Fire");
+}
+// The rank of a check that needs Blue Fire itself, on a track with or without a
+// known super pad. 0 when Blue Fire cannot be reached there.
+static int fire_rank(const State &out, bool super_pads) {
+    if (!out.capability.boost_blue_fire) return AP_BR_NONE;
+    if (!out.capability.tree.blue_fire || super_pads) return AP_BR_FIRE;
+    return out.capability.tree.blue_fire == AP_BT_STAGES ? AP_BR_FIRE_PADS : AP_BR_NONE;
 }
 // Capability packs (#133 PR 4c), apworld content_capability.check_settings:
 // both modes 0 to 2 and not both off, Blue Fire only with boost, difficulty and
@@ -745,7 +940,8 @@ static void capability_settings(const J &t, State &out) {
     J shape = t;
     shape.erase("finish_floors");
     shape.erase("finish_free");
-    if (shape.erase("relic_ranks")) number(t["relic_ranks"], 1, 1);
+    if (shape.erase("relic_ranks")) number(t["relic_ranks"], 1, 2);
+    for (const char *key : {"max_slides", "slides", "blue_fire", "fire_tree"}) shape.erase(key);
     fields(shape, {"boost_mode", "boost_blue_fire", "stats_mode", "logic_difficulty", "shortcut_knowledge"});
     if (t.contains("finish_floors")) {
         // Reviewed finish floors (Royal Raceway 1.0.0): a sorted, unique, nonempty list of track ids.
@@ -756,7 +952,6 @@ static void capability_settings(const J &t, State &out) {
             need(id.is_string() && (previous.empty() || id.get<std::string>() > previous), "finish_floors needs sorted unique track ids");
             previous = id.get<std::string>();
         }
-        need(number(t["boost_mode"], 0, 2) != 0, "finish_floors needs Progressive Boost");
     }
     if (t.contains("finish_free")) {
         // Reviewed free finishes (Green Hill Raceway 2.0.0): a sorted, unique, nonempty list of track ids.
@@ -767,7 +962,6 @@ static void capability_settings(const J &t, State &out) {
             need(id.is_string() && (previous.empty() || id.get<std::string>() > previous), "finish_free needs sorted unique track ids");
             previous = id.get<std::string>();
         }
-        need(number(t["boost_mode"], 0, 2) != 0, "finish_free needs Progressive Boost");
         if (t.contains("finish_floors"))
             for (const auto &id : ids) for (const auto &other : t["finish_floors"])
                 need(id != other, "finish_free and finish_floors name the same track");
@@ -780,23 +974,64 @@ static void capability_settings(const J &t, State &out) {
     c.shortcut_knowledge = number(t["shortcut_knowledge"], 0, 2);
     need(t["boost_blue_fire"].is_boolean(), "capability.boost_blue_fire must be true or false");
     c.boost_blue_fire = t["boost_blue_fire"].get<bool>() ? 1 : 0;
-    need(c.boost_mode || c.stats_mode, "capability is present only when Progressive Boost or Progressive Stats is on");
+    boost_tree_settings(t, c, c.tree);
+    need(c.boost_mode || c.stats_mode || c.tree.max_slides || c.tree.slides, "capability is present only when Progressive Boost or Progressive Stats is on");
+    const bool ranks = AP_BoostTreeRanked(&c.tree, c.boost_mode) != 0;
+    need(ranks || !t.contains("finish_floors"), "finish_floors needs Progressive Boost");
+    need(ranks || !t.contains("finish_free"), "finish_free needs Progressive Boost");
     need(!c.boost_blue_fire || c.boost_mode, "capability.boost_blue_fire needs Progressive Boost");
 }
 // The ledger rows a `capability` record pools (apworld
 // progressive_capability.created_item_counts): Progressive Boost 35010027 with
 // 2 copies, 3 with Blue Fire, or per racer 35010031 + 4 * roster slot; the
-// three stat chains 35010028..30, or per racer + 1..3, four copies each.
-static std::map<int64_t, int> capability_rows(const ctr_content_capability &c) {
+// three stat chains 35010028..30, or per racer + 1..3, four copies each. Slide
+// boosts and Blue Fire join the Boost line or have lines of their own.
+static int rank_of(const State &out, int racer, int stat) {
+    const auto it = out.start_rank.find(racer);
+    return it == out.start_rank.end() ? 0 : it->second[stat];
+}
+static int lowest_rank(const State &out, int stat) {
+    int low = out.start_rank.empty() ? 0 : 4;
+    for (const auto &row : out.start_rank) low = std::min(low, row.second[stat]);
+    return low;
+}
+static int64_t combined_item(const State &out, int racer) {
+    if (racer >= AP_CUSTOM_RACER_FIRST) return out.custom_racers[racer - AP_CUSTOM_RACER_FIRST].item + AP_CUSTOM_RACER_ITEM_COMBINED;
+    return AP_COMBINED_RACER_ITEM_FIRST + (std::find(std::begin(kRosterCharacter), std::end(kRosterCharacter), racer) - kRosterCharacter);
+}
+static std::map<int64_t, int> capability_rows(const State &out) {
+    const ctr_content_capability &c = out.capability;
     std::map<int64_t, int> rows;
-    const int boost = c.boost_blue_fire ? 3 : 2;
+    const int boost = AP_BoostTreeLine(&c.tree, c.boost_blue_fire);
+    const struct { int mode, copies; int64_t shared; int custom; } lines[] = {
+        {c.tree.slides, AP_BoostTreeSlides(&c.tree), AP_SLIDE_ITEM_SHARED, AP_CUSTOM_RACER_ITEM_SLIDES},
+        {c.tree.fire_tree, AP_BoostTreeStages(&c.tree, c.boost_blue_fire), AP_FIRE_ITEM_SHARED, AP_CUSTOM_RACER_ITEM_FIRE}};
+    for (const auto &line : lines) {
+        if (line.mode == AP_BT_SHARED) rows[line.shared] = line.copies;
+        if (line.mode != AP_BT_PER_RACER) continue;
+        for (int slot = 0; slot < 16; ++slot)
+            if (!outside_team(out, kRosterCharacter[slot])) rows[line.shared + 1 + slot] = line.copies;
+        for (const auto &racer : out.custom_racers)
+            if (!racer.rival_only) rows[racer.item + line.custom] = line.copies;
+    }
     for (int slot = 0; slot < 16; ++slot)
         for (int chain = 0; chain < 4; ++chain) {
             const int mode = chain ? c.stats_mode : c.boost_mode;
             const int copies = chain ? 4 : boost;
-            if (mode == 1 && slot == 0) rows[35010027 + chain] = copies;
-            if (mode == 2) rows[35010031 + 4 * slot + chain] = copies;
+            const int racer = kRosterCharacter[slot];
+            if (mode == 1 && slot == 0) rows[35010027 + chain] = copies - (chain ? lowest_rank(out, chain - 1) : 0);
+            if (mode == 2 && !outside_team(out, racer) && (chain || !out.combined))
+                rows[35010031 + 4 * slot + chain] = copies - (chain ? rank_of(out, racer, chain - 1) : 0);
         }
+    // A combined line holds the unlock of everybody but the starting racer.
+    for (int racer = 0; out.combined && racer <= last_racer(out); ++racer)
+        if (racer == out.starting_character || !racer_excluded(out, racer)) rows[combined_item(out, racer)] = boost + (racer != out.starting_character);
+    for (const auto &racer : out.custom_racers) {
+        if (racer.rival_only) continue;
+        const int id = AP_CUSTOM_RACER_FIRST + (int)(&racer - out.custom_racers.data());
+        if (c.boost_mode == 2 && !out.combined) rows[racer.item + AP_CUSTOM_RACER_ITEM_BOOST] = boost;
+        for (int stat = 0; c.stats_mode == 2 && stat < 3; ++stat) rows[racer.item + AP_CUSTOM_RACER_ITEM_STATS + stat] = 4 - rank_of(out, id, stat);
+    }
     return rows;
 }
 // Global check families (#133 PR 4d), apworld content_global_checks:
@@ -962,7 +1197,12 @@ static void boss_settings(const J &b, ctr_content_bosses &out) {
     out.extended = b.is_object() && b.contains("opponent_shuffle") ? 1 : 0;
     // The chaos Final Challenge: one optional key, true when present.
     out.final_chaos = b.is_object() && b.contains("final_chaos") ? 1 : 0;
+    out.final_record = b.is_object() && b.contains("final") ? 1 : 0;
     J base = b;
+    if (out.final_record) {
+        need(!out.final_chaos, "bosses.final replaces bosses.final_chaos");
+        base.erase("final");
+    }
     if (out.final_chaos) {
         need(b["final_chaos"].is_boolean() && b["final_chaos"].get<bool>(), "bosses.final_chaos is true when present");
         base.erase("final_chaos");
@@ -993,6 +1233,7 @@ static void boss_settings(const J &b, ctr_content_bosses &out) {
     }
     out.oxide_goal = number(b["oxide_goal"], 0, 3);
     need(!out.final_chaos || out.oxide_goal != 3, "bosses.final_chaos needs N. Oxide's races");
+    need(!out.final_record || out.oxide_goal != 3, "bosses.final needs N. Oxide's races");
     out.bosses_required = number(b["bosses_required"], 0, 4);
     for (const char *key : {"oxide_1_optional", "track_shuffle", "repeats"})
         need(b[key].is_boolean(), std::string("bosses.") + key + " must be true or false");
@@ -1072,6 +1313,10 @@ static const KitVariant kKitSignatures[4][AP_BOSS_VENUE_SEGMENTS] = {
     {{0x64, 2, 0, 2, 0x11, 0}, {0x64, 2, 0, 2, 0x11, 0}, {0x0F, 2, 0, 2, 0x11, -1}, {0x64, 2, 0, 2, 0x11, 0}, {0x64, 2, 0, 2, 0x11, 0}},
     {{0x01, 3, 1, 0, 0x0F, 2}, {0x01, 3, 1, 0, 0x0F, 2}, {0x0F, 3, 1, 0, 0x0F, -1}, {0x01, 3, 1, 0, 0x0F, 2}, {0x01, 3, 1, 0, 0x0F, 2}},
 };
+static bool finale_seats(const J &fin, int racer) {
+    return fin.is_object() && fin.contains("rivals") && fin["rivals"].is_array() &&
+           std::find(fin["rivals"].begin(), fin["rivals"].end(), J(racer)) != fin["rivals"].end();
+}
 static int kit_cooldown(int base, int intensity) {
     static const int num[4] = {3, 1, 3, 1}, den[4] = {2, 1, 4, 2};
     return std::max(AP_BOSS_KIT_COOLDOWN_MIN, std::min(AP_BOSS_KIT_COOLDOWN_MAX, base * num[intensity] / den[intensity]));
@@ -1112,7 +1357,7 @@ static const int kRacerHomeLevel[16] = {3, 10, 15, 14, 11, 0, 12, 4, 7, 5, 6, 1,
 // One boss race entry's `opponent` record on a plan with the opponent and kit
 // keys: encounter k (garage g, 4 for N. Oxide), its venue's restart point
 // count for a garage kit. Returns the racer's engine id and fills `kit`.
-static int boss_opponent(const J &opp, int k, int g, int points, const ctr_content_bosses &b, AP_BossKitSegment *kit) {
+static int boss_opponent(const J &opp, int k, int g, int points, const ctr_content_bosses &b, size_t customs, AP_BossKitSegment *kit) {
     const bool oxide = g == 4;
     const bool composed = oxide ? b.oxide_profile_all != 0 : b.kit_shuffle != 0;
     if (composed) fields(opp, {"role", "slot", "character_id", "driving_profile", "attack_profile", "schedule"});
@@ -1120,7 +1365,8 @@ static int boss_opponent(const J &opp, int k, int g, int points, const ctr_conte
     need(opp["role"] == "opponent" && opp["slot"] == 1 && opp["driving_profile"] == "retail" &&
          opp["attack_profile"] == (composed ? "composed" : "inherited"),
          "boss opponent record is not slot 1, the retail driving profile and the switch's attack profile");
-    const int racer = number(opp["character_id"], 0, kOxide);
+    // 16 and up are the room's own racers, playable or not.
+    const int racer = number(opp["character_id"], 0, kOxide + (int)customs);
     if (oxide)
         need(b.oxide_in_pool ? racer != kOxide : racer == kOxide,
              b.oxide_in_pool ? "with oxide_in_pool N. Oxide's races seat a drawn racer other than N. Oxide"
@@ -1182,12 +1428,99 @@ static bool envelope_spoiler_items = false;
 // The envelope's `color_boxes_by_item`, set by parse_content_plan before
 // validate(): AP Box Colours exists only when the plan's boxes are coloured.
 static bool envelope_box_colours = false;
-static const int64_t kWarpPadPreviewItem = 35010204, kApBoxColoursItem = 35010205;
+static const int64_t kWarpPadPreviewItem = 35010204, kApBoxColoursItem = 35010205, kApPickupColoursItem = 35010267;
+// `reveal`: when pads show their prizes and boxes their colours, only for what
+// `spoiler_items` and `color_boxes_by_item` cannot say together.
+static void reveal_settings(const J &t, const std::map<int64_t, int> &packs, bool has_boxes, ctr_content_reveal &out) {
+    need(t.is_object(), "reveal must be a mapping");
+    fields(t, {"pads", "boxes"});
+    const auto word = [](const J &v) {
+        return v == "always" ? (int)AP_REVEAL_ALWAYS : v == "after_unlock" ? (int)AP_REVEAL_AFTER_UNLOCK : v == "never" ? (int)AP_REVEAL_NEVER : -1;
+    };
+    out = ctr_content_reveal{1, word(t["pads"]), word(t["boxes"])};
+    need(out.pads >= 0 && out.boxes >= 0, "reveal knows always, after_unlock and never");
+    need(out.pads == AP_REVEAL_NEVER || (out.boxes != AP_REVEAL_NEVER && out.boxes != out.pads), "reveal repeats what the older options say");
+    need(has_boxes || out.boxes == AP_REVEAL_NEVER, "reveal colours boxes the room does not have");
+    need(!has_boxes || envelope_box_colours == (out.boxes != AP_REVEAL_NEVER), "reveal disagrees with color_boxes_by_item");
+    const bool pads = out.pads == AP_REVEAL_AFTER_UNLOCK, boxes = out.boxes == AP_REVEAL_AFTER_UNLOCK;
+    need(envelope_spoiler_items == (pads || boxes), "reveal disagrees with spoiler_items");
+    need((packs.count(kWarpPadPreviewItem) != 0) == pads && (packs.count(kApBoxColoursItem) != 0) == boxes,
+         "reveal disagrees with the plan's item_packs");
+}
+// `hidden`: the places Hidden Mode keeps secret. Only what the room has.
+static void hidden_places(const J &t, State &out) {
+    need(t.is_object(), "hidden must be a mapping");
+    fields(t, {"pads", "legs", "garages"});
+    int rows = 0;
+    const auto list = [&](const char *name, int high, const auto &mark) {
+        need(t[name].is_array(), std::string("hidden.") + name + " must be a list");
+        int last = -1;
+        for (const J &v : t[name]) {
+            const int n = number(v, 0, high);
+            need(n > last, std::string("hidden.") + name + " is not in ascending order");
+            last = n; ++rows; mark(n);
+        }
+    };
+    const auto pad_of = [&](int n) -> const ctr_content_pad * {
+        const auto row = (size_t)n < out.pad_by_physical.size() ? out.pad_by_physical[n] : 0;
+        return row && out.pads[row - 1].occupied ? &out.pads[row - 1] : nullptr;
+    };
+    list("pads", 104, [&](int n) { need(pad_of(n), "hidden.pads names an empty pad"); out.hidden.pad[n] = 1; });
+    list("legs", 203, [&](int n) {
+        if (n >= 200) { need(out.bosses.cup[n - 200], "hidden.legs names a garage without a boss cup"); out.hidden.garage_leg[n - 200] = 1; return; }
+        const ctr_content_pad *pad = pad_of(n);
+        need(pad && pad->cup, "hidden.legs names a pad without a cup");
+        out.hidden.leg[n] = 1;
+    });
+    list("garages", 3, [&](int n) { need(out.bosses.present, "hidden.garages without boss garages"); out.hidden.garage[n] = 1; });
+    need(rows, "hidden names no place");
+    out.hidden.present = 1;
+}
 static const int64_t kFirstSurfaceItem = 35010021, kLastSurfaceItem = 35010025; // the useful surface items
 static const int kPurpleGemCup = 104;     // the Purple Gem Cup's engine LevelID
 static const int kOxideStationLevel = 13; // N. Oxide's Challenge, and the Final Challenge's other venue
 static const int kCortexVenue = -2;       // the Final Challenge on the bundled Cortex Vortex pair
 static const int kCortexRestartPoints = 255; // the bundled Cortex Vortex LEV (#133 PR 6b), re-measured on load
+// One item count or one family sum, the price of a garage or a hub gate. A sum
+// takes every colour or tier of its family that the pool holds.
+struct Price { int type = 0, colour = -1, count = 0; unsigned mask = 0; };
+static Price price_of(const J &pred, const std::string &what) {
+    need(pred.is_object() && pred.contains("op") && (pred["op"] == "count" || pred["op"] == "sum"),
+         what + " requirement is one item count or one family sum");
+    Price price;
+    if (pred["op"] == "count") {
+        fields(pred, {"op", "item", "count"});
+        const int item = number(pred["item"], 35010000, 35010014) - 35010000;
+        price.mask = 1u << item;
+        if (item == 0) price.type = 1;
+        else if (item <= 3) { price.type = 4; price.colour = item - 1; }
+        else if (item <= 8) { price.type = 3; price.colour = item - 4; }
+        else if (item <= 13) { price.type = 5; price.colour = item - 9; }
+        else price.type = 2;
+    } else {
+        fields(pred, {"op", "items", "count"});
+        static const int families[3][3] = {{1, 3, 7}, {4, 8, 6}, {9, 13, 8}}; // first, last, ctr_req Any type
+        need(pred["items"].is_array() && pred["items"].size() >= 2, what + " sum names at least two items");
+        for (const auto &row : pred["items"]) price.mask |= 1u << (number(row, 35010000, 35010014) - 35010000);
+        for (const auto &family : families) {
+            const unsigned all = (2u << family[1]) - (1u << family[0]);
+            if (!(price.mask & ~all)) price.type = family[2];
+        }
+        need(price.type != 0, what + " sum requirement items are not of one family");
+    }
+    price.count = number(pred["count"], 1);
+    return price;
+}
+// Checked once the item ledger is read.
+static void check_price(const J &pred, const Price &price, const ctr_content_item *items, const std::string &what) {
+    J eligible = J::array();
+    long long supply = 0;
+    const unsigned family = price.type == 6 ? 0x1f0u : price.type == 7 ? 0xeu : price.type == 8 ? 0x3e00u : price.mask;
+    for (int i = 0; i < 15; ++i)
+        if (family & (1u << i) && items[i].base) { eligible.push_back(35010000 + i); supply += items[i].base; }
+    need(pred["op"] == "count" || pred["items"] == eligible, what + " sum requirement items are not exactly one family's base items");
+    need(supply >= 1 && price.count <= supply, what + " asks for more than the base supply");
+}
 static J all_of(const J &terms) { return terms.size() == 1 ? terms[0] : J{{"op", "all"}, {"terms", terms}}; }
 using Table = std::map<std::string, const J *>;
 static Table table(const J &rows, size_t maximum) {
@@ -1466,6 +1799,9 @@ static void validate(const J &p, State &out) {
     const bool upgrades = p.is_object() && p.contains("progressive_time_crates");
     const bool has_packs = p.is_object() && p.contains("item_packs");
     const bool has_racers = p.is_object() && p.contains("racers");
+    const bool has_customs = p.is_object() && p.contains("custom_racers");
+    const bool has_skins = p.is_object() && p.contains("skins");
+    const bool has_team = p.is_object() && p.contains("racer_team");
     const bool has_capability = p.is_object() && p.contains("capability");
     const bool has_global = p.is_object() && p.contains("global_checks");
     const bool has_boxes = p.is_object() && p.contains("item_boxes");
@@ -1474,6 +1810,21 @@ static void validate(const J &p, State &out) {
     // Row 5: `adventure_structure` (ctr_first) and the `wumpa_shop` record.
     const bool has_structure = p.is_object() && p.contains("adventure_structure");
     const bool has_shop = p.is_object() && p.contains("wumpa_shop");
+    const bool has_gates = p.is_object() && p.contains("hub_gates");
+    const bool own_garages = p.is_object() && p.contains("garage_requirements");
+    const bool has_hidden = p.is_object() && p.contains("hidden");
+    const bool own_reveal = p.is_object() && p.contains("reveal");
+    const bool has_pickup_colours = p.is_object() && p.contains("reveal_pickups");
+    const bool allow_chaos = p.is_object() && p.contains("allow_chaos");
+    if (allow_chaos) {
+        need(p.at("allow_chaos") == true, "allow_chaos must be true when present");
+        out.allow_chaos = true;
+    }
+#ifndef CTR_EXPANDED_AP
+    need(!allow_chaos, "allow_chaos needs CTR Expanded");
+    need(!has_gates && !own_garages, "drawn hub gates and garage requirements of their own need CTR Expanded");
+    need(!has_hidden && !own_reveal && !has_pickup_colours, "Hidden Mode and separate reveal settings need CTR Expanded");
+#endif
     // One generator row 6: the client settings, `pad_client_v1`.
     const bool has_pad_client = p.is_object() && p.contains("pad_client");
     // One generator row 3: the pad requirement mode. Declares
@@ -1485,12 +1836,13 @@ static void validate(const J &p, State &out) {
     const bool has_fixed = p.is_object() && p.contains("fixed_items");
     const bool has_ruling_sources = p.is_object() && p.contains("track_ruling_sources");
     const bool has_compatibility = p.is_object() && p.contains("room_compatibility");
-    need(p.is_object() && p.size() == 11u + (has_families ? 1u : 0u) + (has_packs ? 1u : 0u) + (has_racers ? 1u : 0u) +
+    need(p.is_object() && p.size() == 11u + (has_families ? 1u : 0u) + (has_packs ? 1u : 0u) + (has_racers ? 1u : 0u) + (has_customs ? 1u : 0u) + (has_team ? 1u : 0u) +
                                          (has_capability ? 1u : 0u) + (has_global ? 1u : 0u) + (has_boxes ? 1u : 0u) +
                                          (has_bosses ? 1u : 0u) + (has_pad_requirements ? 1u : 0u) + (has_fixed ? 1u : 0u) +
                                          (has_structure ? 1u : 0u) + (has_shop ? 1u : 0u) + (has_pad_client ? 1u : 0u) +
                                          (has_sanity ? 1u : 0u) + (has_compatibility ? 1u : 0u) + (has_ruling_sources ? 1u : 0u) +
-                                         (has_relic_boxes ? 1u : 0u) + (upgrades ? 1u : 0u),
+                                         (has_relic_boxes ? 1u : 0u) + (upgrades ? 1u : 0u) + (has_gates ? 1u : 0u) + (own_garages ? 1u : 0u) +
+                                         (has_hidden ? 1u : 0u) + (own_reveal ? 1u : 0u) + (has_pickup_colours ? 1u : 0u) + (has_skins ? 1u : 0u) + (allow_chaos ? 1u : 0u),
          "unsupported or incomplete record fields");
     if (has_compatibility)
         need(p["room_compatibility"].is_number_integer() && p["room_compatibility"] == 1,
@@ -1539,23 +1891,49 @@ static void validate(const J &p, State &out) {
     ctr_content_checks &fam = out.families;
     fam = ctr_content_checks{};
     if (has_families) family_settings(p["track_checks"], fam);
-    const std::map<int64_t, int> packs = has_packs ? item_packs(p["item_packs"], has_boxes) : std::map<int64_t, int>{};
+    std::map<int64_t, int> packs = has_packs ? item_packs(p["item_packs"], has_boxes, own_reveal) : std::map<int64_t, int>{};
     // Spoiler Items: the envelope flag agrees with the reveal items, and AP Box
     // Colours exists exactly with coloured AP item boxes, so not with
     // `color_boxes_by_item` false (apworld check_spoiler_envelope).
-    need(envelope_spoiler_items == (packs.count(kWarpPadPreviewItem) != 0), "spoiler_items envelope disagrees with the plan's item_packs");
-    need((packs.count(kApBoxColoursItem) != 0) == (envelope_spoiler_items && has_boxes && envelope_box_colours),
-         "item_packs.ap_box_colours disagrees with the plan's coloured item boxes");
+    if (has_pickup_colours) {
+        const J &when = p["reveal_pickups"];
+        need(when == "always" || when == "after_unlock", "reveal_pickups must be always or after_unlock when present");
+        out.reveal_pickups = when == "always" ? AP_REVEAL_ALWAYS : AP_REVEAL_AFTER_UNLOCK;
+    }
+    need((packs.count(kApPickupColoursItem) != 0) == (out.reveal_pickups == AP_REVEAL_AFTER_UNLOCK), "item_packs.ap_pickup_colours disagrees with reveal_pickups");
+    if (own_reveal) reveal_settings(p["reveal"], packs, has_boxes, out.reveal);
+    else {
+        need(envelope_spoiler_items == (packs.count(kWarpPadPreviewItem) != 0), "spoiler_items envelope disagrees with the plan's item_packs");
+        need((packs.count(kApBoxColoursItem) != 0) == (envelope_spoiler_items && has_boxes && envelope_box_colours),
+             "item_packs.ap_box_colours disagrees with the plan's coloured item boxes");
+    }
     // Character unlocks (#133 PR 4b): one ledger row per unlock racer.
+    if (has_bosses && p["bosses"].is_object() && p["bosses"].contains("final")) {
+        const J &fin = p["bosses"]["final"];
+        need(fin.is_object() && fin.contains("surprise") && fin["surprise"].is_array() && fin["surprise"].size() <= AP_CONTENT_FINAL_RIVALS,
+             "bosses.final.surprise must list racers");
+        for (const auto &n : fin["surprise"])
+            need(out.surprise.insert(number(n, 0, AP_RACER_MAX - 1)).second, "bosses.final.surprise names a racer twice");
+    }
+    if (has_customs) custom_racer_settings(p["custom_racers"], out);
+    if (has_skins) skin_settings(p["skins"], out);
+    need(out.surprise.empty() || *out.surprise.rbegin() < racer_number(out), "bosses.final.surprise names no racer of the room");
+    if (has_team) team_settings(p["racer_team"], out);
     std::map<int64_t, int> racer_rows;
+    for (const auto &racer : out.custom_racers)
+        if (racer.rival_only && !racer.surprise) racer_rows[racer.item + AP_CUSTOM_RACER_ITEM_RIVAL] = 1;
     if (has_racers) {
         racer_settings(p["racers"], out);
-        for (int slot = 0; slot < 16; ++slot)
+        for (int slot = 0; slot < 16 && !out.combined; ++slot)
             if (!racer_excluded(out, kRosterCharacter[slot])) racer_rows[kRacerItemBase + slot] = 1;
+        for (int i = AP_CUSTOM_RACER_FIRST; i <= last_racer(out) && !out.combined; ++i)
+            if (!racer_excluded(out, i)) racer_rows[out.custom_racers[i - AP_CUSTOM_RACER_FIRST].item + AP_CUSTOM_RACER_ITEM_UNLOCK] = 1;
     }
     // Capability packs (#133 PR 4c): the boost and stat chain rows.
     if (has_capability) capability_settings(p["capability"], out);
-    auto cap_rows = has_capability ? capability_rows(out.capability) : std::map<int64_t, int>{};
+    need(!out.combined || out.capability.boost_mode == 2, "combined racer items need Progressive Boost per racer");
+    need(out.start_rank.empty() || out.capability.stats_mode, "starting ranks need Progressive Stats");
+    auto cap_rows = has_capability ? capability_rows(out) : std::map<int64_t, int>{};
     if (upgrades) {
         const auto &u = p.at("progressive_time_crates");
         fields(u, {"levels", "seed"});
@@ -1611,7 +1989,7 @@ static void validate(const J &p, State &out) {
     };
     const auto entries = table(p.at("entries"), 33); // 27 pads and six boss encounters
     const auto pads = table(p.at("pads"), 32);
-    const auto requirements = table(p.at("requirements"), 70); // 5 hub, 27 manual or stage-1, 27 stage-2, 6 boss
+    const auto requirements = table(p.at("requirements"), 75); // 5 hub, 5 drawn hub gates, 27 manual or stage-1, 27 stage-2, 6 boss
     enum { PAD_REQ_VANILLA, PAD_REQ_RANDOM, PAD_REQ_NO_FOUR_KEYS };
     int pad_mode = PAD_REQ_RANDOM;
     if (has_pad_requirements) {
@@ -1622,6 +2000,42 @@ static void validate(const J &p, State &out) {
                    record["mode"] == "random_without_4_keys" ? PAD_REQ_NO_FOUR_KEYS : -1;
         need(pad_mode >= 0, "pad_requirements.mode is unknown");
     }
+    // `garage_requirements` only where the garages do not follow the pads.
+    int garage_mode = pad_mode;
+    if (own_garages) {
+        const J &mode = p["garage_requirements"];
+        need(has_pad_requirements && (mode == "vanilla" || mode == "randomized") && (mode == "vanilla") != (pad_mode == PAD_REQ_VANILLA),
+             "garage_requirements must differ from the pads' mode");
+        garage_mode = mode == "vanilla" ? PAD_REQ_VANILLA : PAD_REQ_RANDOM;
+    }
+    // Drawn hub gates: a price for each, and one record per way in.
+    static const char *gate_names[AP_GATE_COUNT] = {"valley", "glacier", "citadel", "cups"};
+    const auto way_in = [&](int hub, int physical, bool oxide) -> std::string {
+        const unsigned route = AP_GateRoute(hub - 25, physical);
+        return oxide ? "hub:oxide" : route == AP_GATE_VALLEY ? "hub:valley" : route == AP_GATE_GLACIER ? "hub:glacier" :
+               route & AP_GATE_CITADEL ? "hub:citadel" : route & AP_GATE_CUPS ? "hub:cups" : "free";
+    };
+    if (has_gates) {
+        const J &g = p["hub_gates"];
+        need(g.is_object(), "hub_gates must be a mapping");
+        fields(g, {"valley", "glacier", "citadel", "cups"});
+        out.gates.present = 1;
+        for (int i = 0; i < AP_GATE_COUNT; ++i) {
+            const Price price = price_of(g[gate_names[i]], std::string("hub gate ") + gate_names[i]);
+            need(price.type != 2 || price.count <= 3, "a hub gate asks at most three Keys");
+            out.gates.gate[i] = AP_HubGate{price.mask, price.count};
+        }
+        const J four = J{{"op", "count"}, {"item", 35010014}, {"count", 4}};
+        const std::map<std::string, J> ways = {
+            {"hub:valley", g["valley"]}, {"hub:glacier", g["glacier"]},
+            {"hub:citadel", all_of(J::array({g["glacier"], g["citadel"]}))},
+            {"hub:cups", all_of(J::array({g["valley"], g["cups"]}))},
+            {"hub:oxide", all_of(J::array({g["valley"], four}))}};
+        for (const auto &way : ways)
+            need(requirements.count(way.first) && *requirements.at(way.first) == J{{"id", way.first}, {"predicate", way.second}},
+                 "hub gate record does not match its price: " + way.first);
+    }
+    const size_t gate_requirements = has_gates ? 5 : 0;
     bool fixed_keys = false, fixed_gems = false, fixed_filler = false;
     if (has_fixed) {
         const J &record = p["fixed_items"];
@@ -1646,6 +2060,7 @@ static void validate(const J &p, State &out) {
     size_t boss_requirements = 0; // `boss:<g>`, `oxide:first`, `oxide:final` (#133 PR 6), checked below
     for (const auto &pair : requirements) {
         if (pair.first == "free" || pair.first.rfind("keys:", 0) == 0) continue;
+        if (has_gates && pair.first.rfind("hub:", 0) == 0) continue; // checked above, counted below
         if (pair.first == "boss:0" || pair.first == "boss:1" || pair.first == "boss:2" || pair.first == "boss:3" ||
             pair.first == "oxide:first" || pair.first == "oxide:final") { ++boss_requirements; continue; }
         const bool later = pair.first.rfind("stage2:", 0) == 0;
@@ -1656,7 +2071,7 @@ static void validate(const J &p, State &out) {
         need(std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }) && (digits.size() == 1 || digits[0] != '0'), "malformed pad requirement id");
         need((later ? stage2_ids : drawn ? stage1_ids : manual_ids).emplace(std::stoi(digits), pair.first).second, "duplicate pad requirement");
     }
-    need(requirements.size() == 5 + manual_ids.size() + stage1_ids.size() + stage2_ids.size() + boss_requirements, "requirement registry mismatch");
+    need(requirements.size() == 5 + gate_requirements + manual_ids.size() + stage1_ids.size() + stage2_ids.size() + boss_requirements, "requirement registry mismatch");
     need(has_pad_requirements || stage1_ids.empty(), "a stage 1 record needs the pad_requirements record");
     std::map<int, std::string> gate_ids = stage1_ids;
     for (const auto &pair : manual_ids) need(gate_ids.insert(pair).second, "a manual rule and a drawn requirement on one pad");
@@ -1684,6 +2099,8 @@ static void validate(const J &p, State &out) {
         }
     }
     const int eligible_races = relic_races - (guarded_entry.empty() ? 0 : 1);
+    const J *timed_tiers = has_families && p["track_checks"].contains("relic_time_checks")
+        ? &p["track_checks"]["relic_time_checks"] : nullptr;
     // Item ledger facts the feature list needs before the ledger is read: the
     // five surface items (one generator row 2) and each relic tier's copies.
     bool surface_rows = false, relic_cut = false;
@@ -1714,11 +2131,17 @@ static void validate(const J &p, State &out) {
     if(fam.wumpa)features.push_back("wumpa_checks_v1");
     if(fam.lettersanity)features.push_back("lettersanity_v1");
     if(fam.relic_perfect)features.push_back("relic_perfect_v1");
-    if(!packs.empty())features.push_back("item_packs_v1");
+    if(has_packs)features.push_back("item_packs_v1");
+    for (size_t i = 0; i < out.skins.size(); ++i) packs.emplace(AP_SKIN_ITEM_FIRST + (int64_t)i, 1);
     if(has_racers)features.push_back("character_unlocks_v1");
+    if(has_customs)features.push_back("custom_racers_v1");
+    if(has_team)features.push_back(out.team.size() > 4 ? "racer_team_v2" : "racer_team_v1");
+    if(out.combined)features.push_back("combined_racers_v1");
     if(has_capability)features.push_back("capability_packs_v1");
-    const bool ranked = has_capability && p["capability"].contains("relic_ranks");
-    if (ranked) features.push_back("relic_ranks_v1");
+    const AP_BoostTree &tree = out.capability.tree;
+    if(tree.max_slides || tree.slides || tree.blue_fire || tree.fire_tree)features.push_back("boost_tree_v1");
+    const int relic_version = has_capability ? p["capability"].value("relic_ranks", 0) : 0;
+    if (relic_version) features.push_back(relic_version == 1 ? "relic_ranks_v1" : "relic_ranks_v2");
     if(has_global)features.push_back("global_checks_v1");
     if(has_boxes)features.push_back("item_boxes_v1"); // #133 PR 4e
     if(has_boxes&&p["item_boxes"].is_object()&&p["item_boxes"].contains("spot_sets"))features.push_back("box_spots_v1"); // A3-14
@@ -1729,13 +2152,15 @@ static void validate(const J &p, State &out) {
     if(has_bosses)features.push_back("boss_encounters_v1"); // #133 PR 6
     if(gem_cups)features.push_back("gem_cups_v1");          // one generator row 2
     if(surface_rows)features.push_back("surface_items_v1");
-    if(relic_cut)features.push_back("relic_tier_checks_v1");
+    if(timed_tiers)features.push_back("relic_time_checks_v1");
+    else if(relic_cut)features.push_back("relic_tier_checks_v1");
     if(has_pad_requirements)features.push_back("pad_requirements_v1"); // one generator row 3
     if(has_fixed)features.push_back("fixed_items_v1");                 // one generator row 4
     // Row 5, after every earlier feature and in this order.
     if(has_structure)features.push_back("ctr_first_v1");
     if(out.bosses.extended)features.push_back("boss_opponents_v1");
     if(out.bosses.final_chaos)features.push_back("final_chaos_v1");
+    if(out.bosses.final_record)features.push_back("final_challenge_v1");
     if(has_sanity) {
         need(p["sanity"].is_object() && p["sanity"].contains("itemboxsanity") && p["sanity"].contains("wumpasanity"), "sanity settings missing");
         if(number(p["sanity"]["itemboxsanity"],0,50))features.push_back("itemboxsanity_v1");
@@ -1783,6 +2208,16 @@ static void validate(const J &p, State &out) {
         out.relic_boxes.levels = cap_rows.at(35010216);
         out.relic_boxes.upgrade_seed = p.at("progressive_time_crates").at("seed").get<uint32_t>();
     }
+    const J &grid_pads = p.at("pads");
+    if (std::any_of(grid_pads.begin(), grid_pads.end(), [](const J &pad) { return pad.is_object() && pad.contains("karts"); }))
+        features.push_back("race_grid_v1");
+    if (has_gates) features.push_back("hub_gates_v1");
+    if (own_garages) features.push_back("garage_requirements_v1");
+    if (has_hidden) features.push_back("hidden_mode_v1");
+    if (own_reveal) features.push_back("reveal_v1");
+    if (has_pickup_colours) features.push_back("reveal_pickups_v1");
+    if (has_skins) features.push_back("skin_unlocks_v1");
+    if (allow_chaos) features.push_back("allow_chaos_v1");
     need(p.at("required_features") == features,
          "unsupported or inconsistent required content-plan features");
     for (int i = 0; i <= 4; ++i) {
@@ -2009,12 +2444,18 @@ static void validate(const J &p, State &out) {
         tracker_nodes.emplace(id, garage ? AP_CONTENT_GARAGE_CUP_PAD + physical : physical);
         need(pads.count(id), "missing canonical physical pad: " + id);
         const J &pad = *pads.at(id);
-        fields(pad, {"id", "hub_id", "kind", "entry_id", "entrance_req", "mode_gates", "racer_lock"});
+        const bool grid = pad.is_object() && pad.contains("karts");
+        if (grid) fields(pad, {"id", "hub_id", "kind", "entry_id", "entrance_req", "mode_gates", "racer_lock", "karts"});
+        else fields(pad, {"id", "hub_id", "kind", "entry_id", "entrance_req", "mode_gates", "racer_lock"});
         need(pad["hub_id"] == "hub:" + std::to_string(hub) && pad["kind"] == (garage ? "garage" : "normal") &&
-             pad["entrance_req"] == (keys ? "keys:" + std::to_string(keys) : "free"), "pad hub, gate or kind mismatch");
+             pad["entrance_req"] == (!keys ? "free" : has_gates ? way_in(hub, physical, garage && physical == 4) : "keys:" + std::to_string(keys)),
+             "pad hub, gate or kind mismatch");
         ctr_content_pad scratch{};
         auto &dest = garage ? scratch : out.pads[pi];
         dest.physical = physical; dest.hub = hub; dest.keys = keys;
+        if (has_gates && !garage)
+            for (int i = 0; i < AP_GATE_COUNT; ++i)
+                if (AP_GateRoute(hub - 25, physical) & (1u << i)) dest.gate[dest.gate_count++] = out.gates.gate[i];
         if (!garage)
             out.pad_by_physical.at(physical) = static_cast<unsigned char>(pi + 1);
         dest.retail_id = -1; dest.package_index = -1; dest.named_block = -1;
@@ -2024,18 +2465,26 @@ static void validate(const J &p, State &out) {
         dest.racer_lock = -1;
         if (!pad["racer_lock"].is_null()) {
             need(has_racers && !garage, "a racer lock needs Character Unlocks (the racers record)");
-            dest.racer_lock = number(pad["racer_lock"], 0, 15);
+            dest.racer_lock = number(pad["racer_lock"], 0, last_racer(out));
             need(!racer_excluded(out, dest.racer_lock), "a racer lock names the starting racer, a removed Oxide or no racer");
         }
         if (pad["entry_id"].is_null()) {
             need(pad["mode_gates"] == J::array(), "empty pad has mode gates");
             need(dest.racer_lock < 0, "a racer lock on a pad that opens at the start or holds no entry");
+            need(!grid, "a grid size on a pad without a race");
             continue;
         }
         const auto entry_id = text(pad["entry_id"]);
         need(!garage && entries.count(entry_id) && used_entries.insert(entry_id).second, "invalid or repeated pad entry");
         const J &entry = *entries.at(entry_id);
         const bool crystal=entry.at("kind")=="crystal";
+        if (grid) {
+#ifndef CTR_EXPANDED_AP
+            need(false, "larger race grids need CTR Expanded");
+#endif
+            dest.karts = number(pad["karts"], 9, 16);
+            need(!crystal && entry_id != "entry/gem_cup:4", "a grid size on a crystal arena or the Purple Gem Cup");
+        }
         if (entry.at("kind") == "cup") {
             // Cups (#133 PR 5): `entry/cup:<name index>`, the pool name, four
             // legs `<entry>/leg:<n>`, the player-only roster, eight karts. The
@@ -2172,6 +2621,7 @@ static void validate(const J &p, State &out) {
             mode_bits |= 1u << mode;
             dest.modes[dest.mode_count++] = mode;
         }
+        need(!grid || mode_bits & (1u << AP_CONTENT_MODE_TROPHY | 1u << AP_CONTENT_MODE_CTR), "a grid size on a pad without a race");
         const auto track_id = text(entry["track_id"]);
         need(tracks.count(track_id) && used_tracks.insert(track_id).second, "missing or repeated standalone track");
         const J &track = *tracks.at(track_id);
@@ -2470,9 +2920,10 @@ static void validate(const J &p, State &out) {
                 const bool tt2 = shared_catalog || spots->second.file_sha256 == kToastyTT2Spots;
                 need(toasty_spots == (tt2 || spots->second.file_sha256 == kToastyTT1Spots),
                      "unrecognized or misplaced Toasty Terrace spot catalog");
-                const bool mask_race = tt2 && out.capability.boost_mode &&
+                const int ledge_rank = toasty_spots ? fire_rank(out, out.packages[dest.package_index].super_turbo_pads == 1) : 0;
+                const bool mask_race = tt2 && AP_BoostTreeRanked(&out.capability.tree, out.capability.boost_mode) &&
                     (mode_bits & ((1u << AP_CONTENT_MODE_TROPHY) | (1u << AP_CONTENT_MODE_CTR)));
-                const bool ledges_eligible = mask_race || out.capability.boost_blue_fire;
+                const bool ledges_eligible = mask_race || ledge_rank;
                 if (toasty_spots) {
                     const auto &package = out.packages[dest.package_index];
                     const char *relic_pin = relic_race && package.has_relic_files ? package.relic_lev_sha256 : nullptr;
@@ -2492,6 +2943,7 @@ static void validate(const J &p, State &out) {
                     spot.number = n;
                     if (toasty_spots) {
                         spot.toasty_ledge = toasty_ledge(n);
+                        spot.ledge_rank = ledge_rank;
                         spot.boost_with_mask = spot.toasty_ledge && mask_race;
                     }
                     need(out.box_spots.emplace(code, spot).second, "two box spots share a location");
@@ -2668,7 +3120,9 @@ static void validate(const J &p, State &out) {
     // frozen completion check. A venue raced nowhere else is a trophy-only
     // track record. The requirement predicates need the item ledger and are
     // checked after it.
-    std::map<int, std::vector<J>> boss_hits; // opponent engine id -> Hit routes
+    std::map<int64_t, std::vector<J>> boss_hits; // Hit check of the racer -> its boss routes
+    const auto hit_code = [&](int racer) -> int64_t {
+        return racer < AP_CUSTOM_RACER_FIRST ? 35025000 + racer : out.custom_racers[racer - AP_CUSTOM_RACER_FIRST].item; };
     J boss_requirement_ids = J::array();     // per encounter, checked after the ledger
     if (out.bosses.present) {
         const J &encs = p["encounters"];
@@ -2676,6 +3130,51 @@ static void validate(const J &p, State &out) {
         need(encs.is_array() && encs.size() == count, "encounter count does not match the bosses record");
         std::set<int> drawn;
         J oxide_opponent; // N. Oxide's Challenge's opponent record (J11)
+        // The venue a track id names. A custom one is a track the plan races
+        // elsewhere, with computer racers.
+        const auto open_venue = [&](const std::string &track_id) {
+            ctr_content_venue v{-1, 0, -1, {}};
+            need(track_id.size() < sizeof v.track_id, "unknown boss venue");
+            std::snprintf(v.track_id, sizeof v.track_id, "%s", track_id.c_str());
+            if (track_id == "cortex_vortex") v.cortex = 1;
+            else if (track_id.rfind("custom/", 0) == 0) {
+                need(tracks.count(track_id) && used_tracks.count(track_id), "a custom boss venue the plan does not race");
+                const std::string package_id = text(tracks.at(track_id)->at("package_id"));
+                need(package_index.count(package_id), "a custom boss venue without its package");
+                v.package = package_index.at(package_id);
+                need(out.packages[v.package].ai_nav == 1 && out.packages[v.package].checkpoints >= 2, "a custom boss venue without computer racers");
+            } else {
+                for (int level = 0; level < AP_BOSS_VENUE_TRACKS; ++level) if (track_id == "retail:" + std::to_string(level)) v.retail = level;
+                need(v.retail >= 0, "unknown boss venue");
+            }
+            return v;
+        };
+        // A venue raced nowhere else has a trophy-only record of its own.
+        const auto venue_track = [&](const std::string &track_id, int level) {
+            need(tracks.count(track_id), "a boss venue the plan does not list");
+            if (used_tracks.count(track_id)) return;
+            const J &track = *tracks.at(track_id);
+            if (level == kCortexVenue) {
+                const J &row = registry["cortex_vortex"];
+                // `standalone_laps` (A4-13) is inert on a venue raced
+                // nowhere else; accept it bounds-checked, then compare.
+                J held = track;
+                int ignored_standalone, ignored_relic;
+                cortex_lap_fields(held, ignored_standalone, ignored_relic);
+                need(!cortex_seen && held == J{{"id", row["id"]}, {"origin", "cortex_vortex"}, {"package_id", row["package_id"]},
+                                                {"display_name", row["name"]}, {"laps", row["laps"]}, {"modes", J::array({"trophy"})},
+                                                {"capabilities", J::array({"trophy"})}, {"field_size", 8}},
+                     "a boss venue raced nowhere else is not its trophy-only record");
+                cortex_seen = true;
+            } else {
+                need(retail_ids.insert(level).second &&
+                     track == J{{"id", track_id}, {"origin", "retail"}, {"retail_id", level}, {"display_name", registry["retail"][level]["name"]},
+                                {"laps", AP_CONTENT_RETAIL_LAPS}, {"modes", J::array({"trophy"})},
+                                {"capabilities", J::array({"trophy"})}, {"field_size", 8}},
+                     "a boss venue raced nowhere else is not its trophy-only record");
+            }
+            used_tracks.insert(track_id);
+        };
         for (size_t k = 0; k < count; ++k) {
             const int g = k < 4 ? (int)k : 4, index = k < 5 ? 0 : 1;
             const J &enc = encs[k];
@@ -2711,7 +3210,7 @@ static void validate(const J &p, State &out) {
                 int cup_racer = kBossOpponents[k];
                 if (out.bosses.extended) {
                     cup_racer = boss_opponent(entry["opponent"], k, g, AP_BOSS_VENUE_RESTART_POINTS[AP_BOSS_VENUE_GARAGE[g].homeLevel],
-                                              out.bosses, out.kits[g]);
+                                              out.bosses, out.custom_racers.size(), out.kits[g]);
                     out.bosses.opponent[g] = cup_racer;
                 }
                 const J &legs = entry["legs"];
@@ -2804,7 +3303,7 @@ static void validate(const J &p, State &out) {
                                                               {"display_name", kBossNames[k]}, {"routes", J::array({route})}}).second,
                      "duplicate check identity");
                 J hit = route; hit["award"] = "hit";
-                boss_hits[cup_racer].push_back(hit);
+                boss_hits[hit_code(cup_racer)].push_back(hit);
                 boss_requirement_ids.push_back(enc["requirement_id"]);
                 continue;
             }
@@ -2821,6 +3320,7 @@ static void validate(const J &p, State &out) {
             // served on the garage's home LevelID, by its stated restart point
             // count; Cortex Vortex by its bundled count.
             int custom_package = -1;
+            ctr_content_venue oxide_venue{-1, 0, -1, {}};
             if (g < 4 && track_id.rfind("custom/", 0) == 0) {
                 need(out.bosses.track_shuffle, "a custom boss venue needs track_shuffle");
                 need(tracks.count(track_id) && used_tracks.count(track_id), "a custom boss venue the plan does not race");
@@ -2834,6 +3334,11 @@ static void validate(const J &p, State &out) {
                 out.bosses.venue_package[g] = custom_package;
                 out.bosses.venue_points[g] = pkg.checkpoints;
                 out.bosses.venues[g] = AP_BOSS_VENUE_GARAGE[g].homeLevel;
+            }
+            else if (g == 4) {
+                oxide_venue = open_venue(track_id);
+                need(oxide_venue.package < 0 || out.bosses.final_record, "unknown boss venue");
+                level = oxide_venue.cortex ? kCortexVenue : oxide_venue.retail;
             }
             else if (track_id == "cortex_vortex") level = kCortexVenue;
             else if (track_id.rfind("retail:", 0) == 0 && track_id.size() <= 9) {
@@ -2860,12 +3365,15 @@ static void validate(const J &p, State &out) {
                 need(out.bosses.repeats || drawn.insert(level).second, "boss venues repeat without repeats");
                 out.bosses.venues[g] = level;
             } else if (index == 0) {
-                need(level == kOxideStationLevel, "N. Oxide's Challenge races Oxide Station");
+                need(out.bosses.final_record || level == kOxideStationLevel, "N. Oxide's Challenge races Oxide Station");
+                out.bosses.first = oxide_venue;
             } else {
-                need(level == kOxideStationLevel || level == kCortexVenue,
+                need(out.bosses.final_record || level == kOxideStationLevel || level == kCortexVenue,
                      "N. Oxide's Final Challenge races Cortex Vortex or Oxide Station");
                 out.bosses.final_track = level == kOxideStationLevel ? CTR_CFG_OXIDE_FINAL_OXIDE_STATION
-                                                                          : CTR_CFG_OXIDE_FINAL_CORTEX_VORTEX;
+                                         : level == kCortexVenue ? CTR_CFG_OXIDE_FINAL_CORTEX_VORTEX : CTR_CFG_OXIDE_FINAL_OTHER;
+                out.bosses.final.leg_count = 1;
+                out.bosses.final.legs[0] = oxide_venue;
             }
             // J11 (decisions 7 and 9): the racer this encounter seats and its
             // kit, recomputed where native can and range-checked where the
@@ -2875,11 +3383,11 @@ static void validate(const J &p, State &out) {
             if (out.bosses.extended) {
                 const int points = g == 4 ? 0 : custom_package >= 0 ? out.packages[custom_package].checkpoints
                                                : level == kCortexVenue ? kCortexRestartPoints : AP_BOSS_VENUE_RESTART_POINTS[level];
-                racer = boss_opponent(entry["opponent"], k, g, points, out.bosses, g == 4 ? out.final_kit : out.kits[g]);
+                racer = boss_opponent(entry["opponent"], k, g, points, out.bosses, out.custom_racers.size(), g == 4 ? out.final_kit : out.kits[g]);
                 if (g < 4) {
                     out.bosses.opponent[g] = racer;
                     // character_home_track: the racer races on their own home track.
-                    need(!out.bosses.home_venues || (custom_package < 0 && level == kRacerHomeLevel[racer]),
+                    need(!out.bosses.home_venues || (custom_package < 0 && level == kRacerHomeLevel[racer <= kOxide ? racer : out.custom_racers[racer - AP_CUSTOM_RACER_FIRST].base]),
                          "with character_home_track a garage's venue is not its racer's home track");
                 } else if (index == 0) {
                     out.bosses.final_opponent = racer;
@@ -2887,32 +3395,7 @@ static void validate(const J &p, State &out) {
                 } else
                     need(entry["opponent"] == oxide_opponent, "N. Oxide's two encounters seat different racers or kits");
             }
-            // The venue's track record: a pad track's or a cup leg's, else a
-            // trophy-only record of its own.
-            need(tracks.count(track_id), "a boss venue the plan does not list");
-            if (!used_tracks.count(track_id)) {
-                const J &track = *tracks.at(track_id);
-                if (level == kCortexVenue) {
-                    const J &row = registry["cortex_vortex"];
-                    // `standalone_laps` (A4-13) is inert on a venue raced
-                    // nowhere else; accept it bounds-checked, then compare.
-                    J held = track;
-                    int ignored_standalone, ignored_relic;
-                    cortex_lap_fields(held, ignored_standalone, ignored_relic);
-                    need(!cortex_seen && held == J{{"id", row["id"]}, {"origin", "cortex_vortex"}, {"package_id", row["package_id"]},
-                                                    {"display_name", row["name"]}, {"laps", row["laps"]}, {"modes", J::array({"trophy"})},
-                                                    {"capabilities", J::array({"trophy"})}, {"field_size", 8}},
-                         "a boss venue raced nowhere else is not its trophy-only record");
-                    cortex_seen = true;
-                } else {
-                    need(retail_ids.insert(level).second &&
-                         track == J{{"id", track_id}, {"origin", "retail"}, {"retail_id", level}, {"display_name", registry["retail"][level]["name"]},
-                                    {"laps", AP_CONTENT_RETAIL_LAPS}, {"modes", J::array({"trophy"})},
-                                    {"capabilities", J::array({"trophy"})}, {"field_size", 8}},
-                         "a boss venue raced nowhere else is not its trophy-only record");
-                }
-                used_tracks.insert(track_id);
-            }
+            venue_track(track_id, level);
             if (plan_laps) {
                 std::string title;
                 out.bosses.lap[k] = venue_lap(track_id, title);
@@ -2936,8 +3419,9 @@ static void validate(const J &p, State &out) {
                                                           {"display_name", kBossNames[k]}, {"routes", J::array({route})}}).second,
                  "duplicate check identity");
             // Decision 9: a Hit route follows the racer this encounter seats.
+            // A surprise finalist can take N. Oxide's seat in the final.
             J hit = route; hit["award"] = "hit";
-            boss_hits[racer].push_back(hit);
+            if (k < 5 || !out.bosses.final_record || finale_seats(p["bosses"]["final"], racer)) boss_hits[hit_code(racer)].push_back(hit);
             boss_requirement_ids.push_back(enc["requirement_id"]);
         }
         // Decision 7: the four garage racers and N. Oxide's are pairwise
@@ -2955,6 +3439,58 @@ static void validate(const J &p, State &out) {
                     kits.insert(weapons);
                 }
                 need(kits.size() == 4, "two boss garages carry the same kit");
+            }
+        }
+        ctr_content_final &fin = out.bosses.final;
+        if (out.bosses.oxide_goal != 3 && !out.bosses.final_record) {
+            int ident[AP_HIT_BOSS_CODES];
+            for (int g = 0; g < 4; ++g) ident[g] = out.bosses.opponent[g];
+            ident[4] = ident[5] = out.bosses.final_opponent;
+            AP_RosterChaosLineup(ident, fin.rivals);
+            fin.rival_count = out.bosses.final_chaos ? AP_CONTENT_FINAL_RIVALS : 1;
+        }
+        if (out.bosses.final_record) {
+            const J &f = p["bosses"]["final"];
+            fields(f, {"legs", "rivals", "surprise", "kits"});
+            need(f["legs"].is_array() && (f["legs"].size() == 1 || f["legs"].size() == 2), "bosses.final.legs needs one or two tracks");
+            fin.leg_count = (int)f["legs"].size();
+            need(text(f["legs"][0]) == fin.legs[0].track_id, "bosses.final and its encounter name different tracks");
+            if (fin.leg_count == 2) {
+                const std::string second = text(f["legs"][1]);
+                need(second != fin.legs[0].track_id, "bosses.final races one track twice");
+                fin.legs[1] = open_venue(second);
+                if (fin.legs[1].cortex) out.cortex = true;
+                venue_track(second, fin.legs[1].cortex ? kCortexVenue : fin.legs[1].retail);
+                // Checks other races gave this track are paid here too.
+                for (const auto &use : lap_uses) if (use.track == second) fin.leg_lap = use.code;
+                for (const auto &use : wumpa_uses) if (use.track == second) fin.leg_wumpa = use.code;
+            }
+            const J &rivals = f["rivals"];
+            need(rivals.is_array() && (rivals.size() == 1 || rivals.size() == 2 || rivals.size() == AP_CONTENT_FINAL_RIVALS),
+                 "bosses.final.rivals needs one, two or five racers");
+            fin.rival_count = (int)rivals.size();
+            std::set<int> seated;
+            J hidden = J::array();
+            for (int i = 0; i < fin.rival_count; ++i) {
+                const int racer = fin.rivals[i] = number(rivals[i], 0, kOxide + (int)out.custom_racers.size());
+                need(seated.insert(racer).second, "bosses.final seats a racer twice");
+                fin.hidden[i] = out.surprise.count(racer) != 0;
+                if (fin.hidden[i]) hidden.push_back(racer);
+                const bool garage = racer == out.bosses.final_opponent || std::count(out.bosses.opponent, out.bosses.opponent + 4, racer);
+                need(garage != (fin.hidden[i] != 0), fin.hidden[i] ? "a surprise finalist also races for a garage"
+                                                                  : "a finalist is no garage's racer and no surprise");
+            }
+            need(hidden == f["surprise"], "bosses.final.surprise is not in the order of its rivals");
+            const J &kits = f["kits"];
+            need(kits.is_array() && kits.size() == (fin.rival_count == 2 ? 2u : 1u), "bosses.final.kits does not match its field");
+            for (size_t i = 0; i < kits.size(); ++i) {
+                need(i == 0 || !kits[i].is_null(), "the second finalist has no kit");
+                if (kits[i].is_null()) continue;
+                need(ap_boss_parse_schedule(kits[i], out.finale_kits[i], AP_BOSS_FINAL_SEGMENTS) == AP_BOSS_FINAL_SEGMENTS,
+                     "bosses.final kit is not its segment count of six integers each");
+                const char *why = AP_BossFinalKitProblem(out.finale_kits[i], AP_BOSS_FINAL_SEGMENTS);
+                need(!why, std::string("bosses.final kit: ") + (why ? why : ""));
+                out.finale_kit_on[i] = true;
             }
         }
     }
@@ -3209,7 +3745,7 @@ static void validate(const J &p, State &out) {
         // A boss can be hit in its own boss race (#133 PR 6): its encounters'
         // routes come after the others, and only on its own Hit check.
         if (hit && !routes.empty()) {
-            const auto boss = boss_hits.find((int)(row["location"].get<int64_t>() - 35025000));
+            const auto boss = boss_hits.find(row["location"].get<int64_t>());
             if (boss != boss_hits.end()) for (const auto &r : boss->second) routes.push_back(r);
         }
         else
@@ -3231,8 +3767,15 @@ static void validate(const J &p, State &out) {
         for (size_t i = 0; i < registry["itemsanity"].size(); ++i)
             global_check(registry["itemsanity"][i], "itemsanity", i % 2 ? "use_juiced" : "use", false);
     if (out.hit)
-        for (size_t i = 0; i < registry["hit_character"].size(); ++i)
-            global_check(registry["hit_character"][i], "hit", "hit", true);
+        for (size_t i = 0; i < registry["hit_character"].size(); ++i) {
+            // Nobody hits a teammate or a surprise finalist for a check.
+            const int racer = (int)(registry["hit_character"][i]["location"].get<int64_t>() - 35025000);
+            if (!out.surprise.count(racer) && !out.team.count(racer))
+                global_check(registry["hit_character"][i], "hit", "hit", true);
+        }
+    if (out.hit)
+        for (const auto &racer : out.custom_racers)
+            if (!racer.surprise && (racer.rival_only || out.team.empty())) global_check(J{{"location", racer.item}, {"name", std::string("Hit ") + racer.name}}, "hit", "hit", true);
     // The Wumpa Shop (J11): five hubs in the minted order, `slots` checks each,
     // after every other check family. No route: a slot is bought on its hub's
     // save screen, so no pad routes it. The price is the apworld's draw
@@ -3287,7 +3830,7 @@ static void validate(const J &p, State &out) {
     // A check's `boost` (#133 PR 4c) is the apworld's logic as data: native
     // checks its range and that the plan has Progressive Boost on, and reads
     // it; it does not re-derive which ranks a race needs (the win_logic rule).
-    const int boost_ceiling = out.capability.boost_mode ? (out.capability.boost_blue_fire ? 3 : 2) : 0;
+    const int boost_ceiling = AP_BoostTreeTopRank(&out.capability.tree, out.capability.boost_mode, out.capability.boost_blue_fire);
     // Resolve only the validated legs. Route lookups never infer a leg from a track name.
     std::map<std::string, int> leg_numbers;
     auto index_legs = [&](const ctr_content_pad &cup) {
@@ -3342,7 +3885,7 @@ static void validate(const J &p, State &out) {
             bare.erase("boost_with_mask");
         }
         if (box_spot != out.box_spots.end() && box_spot->second.toasty_ledge)
-            need(!bare.contains("stats") && check.value("boost", 0) == (out.capability.boost_blue_fire ? 3 : 0),
+            need(!bare.contains("stats") && check.value("boost", 0) == box_spot->second.ledge_rank,
                  "Toasty Terrace ledge boost rank disagrees with its capability");
         // A hand-placed box's spot (A3-14): exactly on the box checks of a
         // track with a spot set, its number the one the code was derived
@@ -3365,8 +3908,9 @@ static void validate(const J &p, State &out) {
             found->second.seen = true;
             bare.erase("spot");
         }
-        const bool ranked_relic = ranked && out.capability.stats_mode && bare.contains("kind") &&
-                                  (bare["kind"] == "relic" || bare["kind"] == "perfect");
+        // Existing rooms retain the timed stat requirements they were filled with.
+        const bool ranked_relic = relic_version && out.capability.stats_mode && bare.contains("kind") &&
+                                  ((relic_version == 1 && bare["kind"] == "relic") || bare["kind"] == "perfect");
         if (ranked_relic) {
             need(bare.contains("stats"), "missing Relic stat gate");
             const auto &award = bare.at("routes").at(0).at("award");
@@ -3425,7 +3969,7 @@ static void validate(const J &p, State &out) {
     // Hand-placed box spots (A3-14): every set names a pad track, every spot
     // box carried its spot, and the pads take the positions.
     for (const auto &pair : out.spot_sets) need(pair.second.used, "a box spot set names no pad track");
-    if (p.contains("capability") && (p["capability"].contains("finish_floors") || (carry_rulings && out.capability.boost_mode))) {
+    if (p.contains("capability") && (p["capability"].contains("finish_floors") || (carry_rulings && boost_ceiling))) {
         // The list names exactly the plan's tracks using the Royal Raceway finish ruling.
         std::vector<std::string> reviewed;
         for (const auto &track : p["tracks"]) {
@@ -3441,7 +3985,7 @@ static void validate(const J &p, State &out) {
         for (const auto &id : p["capability"].value("finish_floors", J::array())) named.push_back(id.get<std::string>());
         need(named == reviewed, "capability.finish_floors does not name exactly the reviewed tracks");
     }
-    if (p.contains("capability") && (p["capability"].contains("finish_free") || (carry_rulings && out.capability.boost_mode))) {
+    if (p.contains("capability") && (p["capability"].contains("finish_free") || (carry_rulings && boost_ceiling))) {
         // The list names exactly the plan's tracks using the Green Hill Raceway finish ruling.
         std::vector<std::string> reviewed;
         for (const auto &track : p["tracks"]) {
@@ -3637,9 +4181,25 @@ static void validate(const J &p, State &out) {
          unlock_rows.size() == racer_rows.size() && chain_rows.size() == cap_rows.size() &&
          weapon_seen.size() == weapon_rows.size() && surface_seen.size() == (surface_rows ? (size_t)kSurfaceCount : 0u),
          "item family registry mismatch");
-    // A tier's checks follow its copies, capped by the Relic Races in the seed.
-    for (int t = 0; t < 3; ++t)
-        need(relic_checks[t] == std::min<int64_t>(relic_supply[t], eligible_races), "relic tier checks do not follow the item counts");
+    // Independent tiers cover every eligible race or none. Preserve legacy
+    // rooms whose item counts selected a random subset of races.
+    for (int t = 0; t < 3; ++t) {
+        if (timed_tiers)
+            need(relic_checks[t] == (timed_tiers->at(kRelicTimeTiers[t]).get<bool>() ? eligible_races : 0),
+                 "relic tier checks do not match relic_time_checks");
+        else
+            need(relic_checks[t] == std::min<int64_t>(relic_supply[t], eligible_races), "relic tier checks do not follow the item counts");
+    }
+    if (has_hidden) hidden_places(p["hidden"], out);
+    if (has_pickup_colours)
+        need(has_sanity || std::any_of(out.pads.begin(), out.pads.end(), [](const ctr_content_pad &pad) {
+                 return pad.letter_locations[0] > 0 || pad.letter_locations[1] > 0 || pad.letter_locations[2] > 0; }),
+             "reveal_pickups in a room without pickup checks");
+    if (has_gates)
+        for (int i = 0; i < AP_GATE_COUNT; ++i) {
+            const std::string what = std::string("hub gate ") + gate_names[i];
+            check_price(p["hub_gates"][gate_names[i]], price_of(p["hub_gates"][gate_names[i]], what), out.items.data(), what);
+        }
     // Racer locks (#133 PR 4b), apworld content_plan.lock_eligible: only on an
     // occupied pad that does not open at the start, because its hub gate needs
     // Keys or its stage 1 rule is not met by the starting items (from-pool and
@@ -3753,7 +4313,7 @@ static void validate(const J &p, State &out) {
             const J &pred = requirements.at(rid)->at("predicate");
             // Vanilla garages ask the Trophies that exist, and open free in a
             // seed without base Trophies (row 10i): type 0, always met.
-            if (pad_mode == PAD_REQ_VANILLA && !out.items[0].base) {
+            if (garage_mode == PAD_REQ_VANILLA && !out.items[0].base) {
                 need(pred == J{{"op", "always"}}, "vanilla garages open free without base Trophies");
                 out.bosses.garage_req_type[g] = 0;
                 out.bosses.garage_req_count[g] = 0;
@@ -3761,35 +4321,12 @@ static void validate(const J &p, State &out) {
                 want[rid] = pred;
                 continue;
             }
-            need(pred.is_object() && pred.contains("op") && (pred["op"] == "count" || pred["op"] == "sum"),
-                 "a boss garage requirement is one item count or one family sum");
-            int type = 0, colour = -1;
-            long long supply = 0;
-            if (pred["op"] == "count") {
-                fields(pred, {"op", "item", "count"});
-                const int item = number(pred["item"], 35010000, 35010014) - 35010000;
-                supply = out.items[item].base;
-                if (item == 0) type = 1;
-                else if (item <= 3) { type = 4; colour = item - 1; }
-                else if (item <= 8) { type = 3; colour = item - 4; }
-                else if (item <= 13) { type = 5; colour = item - 9; }
-                else type = 2;
-            } else {
-                fields(pred, {"op", "items", "count"});
-                static const int families[3][3] = {{1, 3, 7}, {4, 8, 6}, {9, 13, 8}}; // first, last, ctr_req Any type
-                for (const auto &family : families) {
-                    J eligible = J::array();
-                    long long sum = 0;
-                    for (int i = family[0]; i <= family[1]; ++i)
-                        if (out.items[i].base) { eligible.push_back(35010000 + i); sum += out.items[i].base; }
-                    if (eligible.size() >= 2 && pred["items"] == eligible) { type = family[2]; supply = sum; }
-                }
-                need(type != 0, "garage sum requirement items are not exactly one family's base items");
-            }
-            const int count = number(pred["count"], 1);
-            need(supply >= 1 && count <= supply, "a boss garage asks for more than the base supply");
+            const Price price = price_of(pred, "a boss garage");
+            check_price(pred, price, out.items.data(), "a boss garage");
+            const int type = price.type, colour = price.colour, count = price.count;
+            const long long supply = out.items[0].base;
             if (type == 1 && !has_pad_requirements) need(count == 4, "a Trophy garage asks exactly four Trophies");
-            if (pad_mode == PAD_REQ_VANILLA)
+            if (garage_mode == PAD_REQ_VANILLA)
                 need(type == 1 && count == std::min<long long>(4 * (g + 1), supply), "vanilla garages ask the Trophy table");
             if (type == 2) need(count > g && count <= 3, "a Key garage asks more than its hub gate and at most three");
             out.bosses.garage_req_type[g] = type;
@@ -3870,7 +4407,10 @@ static int parse_content_plan(const nlohmann::json &j) {
              j.contains("content_plan") && j.contains("ctr_options"), "unsupported or incomplete record fields");
         // Schema 19 carries `track_fill_v1`: the room is the opt-in, so a
         // release client applies its frozen fill without a launch switch.
-        const int schema_version = number(j["schema_version"], 18, 19);
+        // Schema 20 is the 0.4.0 room: track fill is its required feature
+        // only. 18 and 19 still parse so the shared fixtures keep running;
+        // ap_content_plan_room_current decides admission of a live room.
+        const int schema_version = number(j["schema_version"], 18, kRoomSchema);
         const J &co = j["ctr_options"];
         J base=co;
         for(const char *key:{"include_battle_arenas","include_arcade_arenas","crystalsanity"})base.erase(key);
@@ -3882,6 +4422,9 @@ static int parse_content_plan(const nlohmann::json &j) {
                    colors = co.contains("ap_item_type_colors");
         const int send_mask = send ? number(co["death_link_send"], 0, 7) : -1;
         const int display_mode = display ? number(co["warp_pad_item_display"], 0, 1) : 0;
+        const bool has_weapon_roll = co.contains("itemsanity_roll_behavior");
+        const int weapon_roll = has_weapon_roll ? number(co["itemsanity_roll_behavior"], 0, 2) : 0;
+        base.erase("itemsanity_roll_behavior");
         need(!colors || co["ap_item_type_colors"].is_boolean(), "ap_item_type_colors must be true or false");
         for(const char *key:{"death_link_send","warp_pad_item_display","ap_item_type_colors"})base.erase(key);
         // Stat settings (#133 PR 4b), present only when set: the starting
@@ -3930,7 +4473,8 @@ static int parse_content_plan(const nlohmann::json &j) {
         State candidate;
         envelope_box_colours = box_colours && co["color_boxes_by_item"] == true;
         validate(j["content_plan"], candidate);
-        need(has_feature(j["content_plan"], kTrackFill) == (schema_version == 19),
+        need(!weapon_roll || candidate.itemsanity, "itemsanity_roll_behavior needs Itemsanity checks");
+        need(schema_version == kRoomSchema || has_feature(j["content_plan"], kTrackFill) == (schema_version == 19),
              "track fill required feature and room schema disagree");
         bool arenas=false,arcade=false,pickups=false;
         for(const auto &pad:candidate.pads)if(pad.occupied && pad.crystal) {
@@ -3939,7 +4483,7 @@ static int parse_content_plan(const nlohmann::json &j) {
         // Character Unlocks (#133 PR 4b) is on exactly when the plan has its
         // `racers` record, and the envelope's starting racer is the record's.
         need(co["character_unlocks"].get<bool>() == candidate.racers &&
-             (!candidate.racers || number(co["starting_character"], 0, 15) == candidate.starting_character),
+             (!candidate.racers || number(co["starting_character"], 0, last_racer(candidate)) == candidate.starting_character),
              "character envelope disagrees with the plan's racers record");
         // Capability packs (#133 PR 4c): the envelope's two modes are the
         // record's (0 without it), and Progressive Stats sends source 1 with
@@ -3957,6 +4501,7 @@ static int parse_content_plan(const nlohmann::json &j) {
         need(has_box_count == (candidate.item_boxes.present && candidate.item_boxes.box_count != 15) &&
              (!has_box_count || box_count == candidate.item_boxes.box_count), "item_box_count envelope disagrees with plan");
         const size_t optional = (send ? 1u : 0u) + (display ? 1u : 0u) + (colors ? 1u : 0u) +
+                                (has_weapon_roll ? 1u : 0u) +
                                 (stat_class ? 1u : 0u) + (penta ? 1u : 0u) + (trio ? 3u : 0u) +
                                 (box_flag ? 2u : 0u) + (has_box_count ? 1u : 0u) + (relic_progression ? 1u : 0u);
         if(arenas) {
@@ -3973,7 +4518,27 @@ static int parse_content_plan(const nlohmann::json &j) {
         need(number(co["goal_gems"], 0, 5) == candidate.goal_count &&
              number(co["goal_oxide"], 0, 3) == candidate.bosses.oxide_goal &&
              number(co["goal_bosses"], 0, 4) == candidate.bosses.bosses_required, "goal envelope disagrees with plan");
-        ctr_cfg.starting_character = number(co["starting_character"], 0, 15);
+        ctr_cfg.starting_character = number(co["starting_character"], 0, last_racer(candidate));
+        ctr_cfg.custom_racer_count = candidate.playable_customs;
+        need(!outside_team(candidate, ctr_cfg.starting_character), "the starting racer is not in the racer team");
+        ctr_cfg.racer_team = candidate.team.empty() ? 0 : AP_RACER_TEAM_ON;
+        for (const int racer : candidate.team) if (racer < AP_CUSTOM_RACER_FIRST) ctr_cfg.racer_team |= 1u << racer;
+        ctr_cfg.combined_racers = candidate.combined;
+        need(candidate.team_class.empty() || !stat_source, "a team class needs the racers' class stats");
+        std::memset(ctr_cfg.team_class, 0, sizeof ctr_cfg.team_class);
+        for (const auto &row : candidate.team_class) ctr_cfg.team_class[row.first] = (unsigned char)(1 + row.second);
+        std::memset(ctr_cfg.start_rank, 0, sizeof ctr_cfg.start_rank);
+        for (const auto &row : candidate.start_rank)
+            for (int stat = 0; stat < 3; ++stat) ctr_cfg.start_rank[row.first][stat] = (unsigned char)row.second[stat];
+        ctr_cfg.opener_racers = 0;
+        for (const int racer : candidate.openers) ctr_cfg.opener_racers |= 1u << racer;
+        ctr_cfg.surprise_racers = 0;
+        for (const int racer : candidate.surprise) if (racer < AP_CUSTOM_RACER_FIRST) ctr_cfg.surprise_racers |= 1u << racer;
+        ctr_cfg.custom_rival_count = (int)candidate.custom_racers.size() - candidate.playable_customs;
+        for (size_t i = 0; i < candidate.custom_racers.size(); ++i) {
+            ctr_cfg.custom_racer_item[i] = candidate.custom_racers[i].item;
+            ctr_cfg.custom_racer_base[i] = candidate.custom_racers[i].base;
+        }
         // 0 off, 1 mask_reset, 2 any_hit, 3 race_loss (#286), 4 weapon_hit
         // (#483). Before #133 PR 4a this refused race_loss, which the apworld
         // emits for content plans too.
@@ -4022,7 +4587,7 @@ static int parse_content_plan(const nlohmann::json &j) {
                 e.kit = (unsigned char)b.kit_shuffle;
                 e.lossEasing = (unsigned char)b.loss_easing;
                 for (int g = 0; g < 4; ++g) {
-                    e.opponent[g] = (signed char)b.opponent[g];
+                    e.opponent[g] = (short)b.opponent[g];
                     e.composed[g] = (unsigned char)b.kit_shuffle;
                     if (b.kit_shuffle) std::memcpy(e.schedule[g], candidate.kits[g], sizeof e.schedule[g]);
                 }
@@ -4053,13 +4618,16 @@ static int parse_content_plan(const nlohmann::json &j) {
                 e.oxideProfileAll = (unsigned char)b.oxide_profile_all;
                 e.finalPresent = (unsigned char)(b.oxide_goal != 3 && (b.oxide_in_pool || b.oxide_profile_all));
                 e.oxideDisabled = (unsigned char)(b.oxide_goal == 3);
-                e.finalOpponent = (signed char)(e.finalPresent ? b.final_opponent : AP_BOSS_OXIDE_CHARACTER);
+                e.finalOpponent = (short)(e.finalPresent ? b.final_opponent : AP_BOSS_OXIDE_CHARACTER);
                 e.finalComposed = (unsigned char)(e.finalPresent && b.oxide_profile_all);
                 if (e.finalComposed) std::memcpy(e.finalSchedule, candidate.final_kit, sizeof e.finalSchedule);
                 ap_cfg_log("[AP CFG] content_plan bosses: opponents=%d,%d,%d,%d final=%d kit=%d easing=%d%s\n",
                            e.opponent[0], e.opponent[1], e.opponent[2], e.opponent[3], e.finalOpponent, e.kit,
                            e.lossEasing, e.finalComposed ? " oxide composed" : "");
             }
+            // The final's own kits hold in a room without drawn encounters too.
+            for (int i = 0; i < 2; ++i) ctr_boss_encounters.finalKitOn[i] = candidate.finale_kit_on[i];
+            std::memcpy(ctr_boss_encounters.finalKit, candidate.finale_kits, sizeof ctr_boss_encounters.finalKit);
             std::memset(&ctr_cfg.oxide_final_venue, 0, sizeof ctr_cfg.oxide_final_venue);
             ctr_cfg.oxide_final_venue.host_level_id = -1;
             ctr_cfg.oxide_final_venue.location = -1;
@@ -4070,13 +4638,8 @@ static int parse_content_plan(const nlohmann::json &j) {
                 v.track = b.final_track;
                 // The chaos Final Challenge: this seed's five bosses, with or
                 // without drawn encounters.
-                v.chaos = b.final_chaos;
-                {
-                    int ident[AP_HIT_BOSS_CODES];
-                    for (int g = 0; g < 4; ++g) ident[g] = b.opponent[g];
-                    ident[4] = ident[5] = b.final_opponent;
-                    AP_RosterChaosLineup(ident, v.chaos_lineup);
-                }
+                v.chaos = b.final.rival_count == AP_CONTENT_FINAL_RIVALS;
+                std::memcpy(v.chaos_lineup, b.final.rivals, sizeof v.chaos_lineup);
                 v.host_level_id = CTR_CFG_CORTEX_HOST_LEVEL;
                 v.location = 35011105;
                 std::snprintf(v.lev_sha256, sizeof v.lev_sha256, "%s", CTR_CFG_CORTEX_LEV_SHA256);
@@ -4103,6 +4666,7 @@ static int parse_content_plan(const nlohmann::json &j) {
         // Capability packs (#133 PR 4c): the kart reads these like a normal room's.
         ctr_cfg.boost_mode = candidate.capability.boost_mode;
         ctr_cfg.boost_blue_fire = candidate.capability.boost_blue_fire;
+        ctr_cfg.boost_tree = candidate.capability.tree;
         ctr_cfg.stats_mode = candidate.capability.stats_mode;
         if (candidate.capability.present) {
             ctr_cfg.logic_difficulty = candidate.capability.logic_difficulty;
@@ -4126,6 +4690,7 @@ static int parse_content_plan(const nlohmann::json &j) {
         // Itemsanity (#133 PR 4d): the runtime keys on the room holding the use
         // checks (AP_ItemsanityActive); the flag feeds the tracker panel.
         ctr_cfg.itemsanity = candidate.itemsanity ? 1 : 0;
+        ctr_cfg.itemsanity_roll_behavior = weapon_roll;
         // Hit Character: the normal room's parser with the content-plan Key
         // fallback, then the fallback must be exactly the guests whose unlock
         // wins are not in the plan (the apworld derives it the same way).
@@ -4191,8 +4756,12 @@ static int parse_content_plan(const nlohmann::json &j) {
 }
 
 extern "C" int ap_content_plan_present(void) {
-    return content_plan::state.parsed && (ctr_cfg.schema_version == 18 || ctr_cfg.schema_version == 19)
-        && !ctr_cfg.seed_rejected;
+    return content_plan::state.parsed && ctr_cfg.schema_version >= 18 &&
+        ctr_cfg.schema_version <= content_plan::kRoomSchema && !ctr_cfg.seed_rejected;
+}
+// 0.4.0 admits only rooms its own apworld made.
+extern "C" int ap_content_plan_room_current(void) {
+    return ap_content_plan_present() && ctr_cfg.schema_version == content_plan::kRoomSchema;
 }
 extern "C" int ap_content_track_fill_available(const char *lev_sha, const char *vrm_sha, unsigned int laps) {
     const auto *entry = content_plan::bundled_fill(lev_sha, vrm_sha, laps);
@@ -4360,6 +4929,16 @@ extern "C" const ctr_content_item_boxes *ap_content_plan_item_boxes(void) {
     static const ctr_content_item_boxes none{};
     return ap_content_plan_active() ? &content_plan::state.item_boxes : &none;
 }
+extern "C" const ctr_custom_racer *ap_content_plan_custom_racers(int *count) {
+    const auto &racers = content_plan::state.custom_racers;
+    *count = ap_content_plan_active() ? (int)racers.size() : 0;
+    return *count ? racers.data() : nullptr;
+}
+extern "C" const ctr_content_skin *ap_content_plan_skins(int *count) {
+    const auto &skins = content_plan::state.skins;
+    *count = ap_content_plan_active() ? (int)skins.size() : 0;
+    return *count ? skins.data() : nullptr;
+}
 extern "C" const ctr_content_item *ap_content_plan_item(int64_t item) {
     return ap_content_plan_active() && item >= 35010000 && item <= 35010014 ? &content_plan::state.items[item - 35010000] : nullptr;
 }
@@ -4376,6 +4955,24 @@ extern "C" int ap_content_plan_goal(const int received_gems[5]) {
 extern "C" const ctr_content_bosses *ap_content_plan_bosses(void) {
     static const ctr_content_bosses none{};
     return ap_content_plan_active() ? &content_plan::state.bosses : &none;
+}
+extern "C" const AP_HubGates *ap_content_plan_hub_gates(void) {
+    static const AP_HubGates none{};
+    return ap_content_plan_active() ? &content_plan::state.gates : &none;
+}
+extern "C" const ctr_content_hidden *ap_content_plan_hidden(void) {
+    static const ctr_content_hidden none{};
+    return ap_content_plan_active() ? &content_plan::state.hidden : &none;
+}
+extern "C" const ctr_content_reveal *ap_content_plan_reveal(void) {
+    static const ctr_content_reveal none{};
+    return ap_content_plan_active() ? &content_plan::state.reveal : &none;
+}
+extern "C" int ap_content_plan_allow_chaos(void) {
+    return ap_content_plan_active() && content_plan::state.allow_chaos;
+}
+extern "C" int ap_content_plan_reveal_pickups(void) {
+    return ap_content_plan_active() ? content_plan::state.reveal_pickups : (int)AP_REVEAL_NEVER;
 }
 extern "C" const ctr_content_wumpa *ap_content_plan_wumpa(void) {
     static const ctr_content_wumpa none{};

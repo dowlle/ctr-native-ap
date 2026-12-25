@@ -96,6 +96,7 @@ static nlohmann::json plan_room(APClient *m)
 {
 	std::ifstream in("tools/fixtures/content-plan/baseline.json");
 	nlohmann::json d = nlohmann::json::parse(in);
+	d["schema_version"] = d["ctr_options"]["schema_version"] = 20;
 	d["ctr_options"]["death_link"] = 3;
 	d["ctr_options"]["death_link_send"] = 7;
 	std::set<int64_t> ids;

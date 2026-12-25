@@ -13,6 +13,8 @@
 #include <platform/native_custom_package.h>
 #include <platform/native_custom_music.h>
 #include <zlib.h>
+#endif
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 #include <future>
 #endif
 
@@ -556,8 +558,8 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 	return ok;
 }
 #else
-#ifdef CTR_CUSTOM_PACKAGES
-// Package builds carry the CA-trust and timeout fixes from the custom content
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
+// Package and Expanded builds carry the CA-trust and timeout fixes from the custom content
 // campaign (SteamOS lacks the build host's OPENSSLDIR, and a stalled catalogue
 // request must not hold the Track Manager forever). A build without packages
 // keeps the plain resolver below.
@@ -683,7 +685,7 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 		stream.set_verify_mode(asio::ssl::verify_peer);
 		stream.set_verify_callback(asio::ssl::host_name_verification(host));
 		asio::ip::tcp::resolver resolver(io);
-#ifdef CTR_CUSTOM_PACKAGES
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(35);
 		auto endpoints = saphi_await(io, resolver.async_resolve(host, "443", asio::use_future), deadline);
 		saphi_await(io, asio::async_connect(stream.next_layer(), endpoints, asio::use_future), deadline);
@@ -696,7 +698,7 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 		                            ap_client_user_agent_header() +
 		                            "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
 		if (!track_request_allowed(permission, error)) return false;
-#ifdef CTR_CUSTOM_PACKAGES
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 		saphi_await(io, asio::async_write(stream, asio::buffer(request), asio::use_future), deadline);
 #else
 		asio::write(stream, asio::buffer(request));
@@ -706,7 +708,7 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 		asio::error_code ec;
 		for (;;)
 		{
-#ifdef CTR_CUSTOM_PACKAGES
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 			size_t got = saphi_await(io, stream.async_read_some(asio::buffer(chunk),
 			                         asio::redirect_error(asio::use_future, ec)), deadline);
 #else

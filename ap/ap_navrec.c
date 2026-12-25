@@ -13,7 +13,13 @@
 #include "ap_navrec_label_logic.h"
 #include "ap_navrec_lane_logic.h"
 #include "ap_navrec_playback_logic.h"
+#ifdef CTR_EXPANDED_AP
+#include "ap_seedcfg.h"
+#include "ap_lap_upload.h"
+void AP_LogLine(const char *msg);
+#else
 #include "ap_hooks.h"               // AP_LogLine, ctr_cfg
+#endif
 #include "ap_version.h"             // CTR_AP_VERSION
 #ifdef CTR_AP
 #include "ap_capability.h"
@@ -21,7 +27,9 @@
 #include "ap_surface.h"
 #include "ap_traps.h"
 #endif
+#ifndef CTR_EXPANDED_AP
 #include "platform/native_config.h" // g_config.navRecord / navUseRecorded / navDriverName
+#endif
 #ifdef CTR_CUSTOM_TRACKS
 #include <platform/native_custom_tracks.h> // serving predicates, re-read after a restore
 #endif
@@ -106,6 +114,7 @@ struct AP_NavRecScratch
 	unsigned int           stamps[AP_NAVREC_MAX_LAPS][AP_NAVREC_MAX_NODES];
 };
 
+#ifndef CTR_EXPANDED_AP
 // Playback storage. This one CANNOT be allocated on demand: the engine keeps the
 // pointers we hand it for as long as the race runs, and a free would pull the
 // nav data out from under the AI. It is static for the process lifetime, which
@@ -151,6 +160,7 @@ struct AP_NavRecFetchCtx
 	const char              *onlyKey;
 };
 
+#endif
 static struct AP_NavRecScratch *s_navrecScratch;
 
 // Mirrors g_config.navRecord. Starts at 0, the option's own default, so a build
@@ -185,6 +195,7 @@ static unsigned int s_navrecTrackKind = AP_NAVREC_TRACK_NONAV;
 
 static short s_navrecCharacterId = -1;
 
+#ifndef CTR_EXPANDED_AP
 // Set while recorded lanes are the live nav data, with the level they belong to.
 // Read only by the savestate restore path.
 static int s_navrecLanesLive;
@@ -213,6 +224,7 @@ static char         s_navrecLaneDriverName[AP_NAVREC_LANES][AP_NAVREC_NAME_FIELD
 static unsigned int s_navrecLaneFileIndex[AP_NAVREC_LANES];
 static int          s_navrecLaneLapIndex[AP_NAVREC_LANES];
 
+#endif
 static unsigned char s_navrecActiveIdentityKind;
 static unsigned char s_navrecActiveTrackUuid[AP_NAVREC_TRACK_UUID_BYTES];
 static unsigned int  s_navrecActiveNavRevision;
@@ -311,6 +323,7 @@ static void AP_NavRec_DescribeIdentity(unsigned char kind, const unsigned char *
 
 // A failed or partial load must not leave the previous track's contributors
 // painted above bots now driving someone else's lines, or the level's own.
+#ifndef CTR_EXPANDED_AP
 static void AP_NavRec_ClearLaneIdentity(void)
 {
 	int lane;
@@ -324,6 +337,7 @@ static void AP_NavRec_ClearLaneIdentity(void)
 	}
 }
 
+#endif
 // Same portable shape native_memcard.c uses for its own save directory, kept
 // local rather than widening a platform API for one caller.
 static int AP_NavRec_MakeDir(const char *path)
@@ -344,6 +358,7 @@ static void AP_NavRec_PathForIndex(int levelID, unsigned int index, char *out, s
 	snprintf(out, cap, AP_NAVREC_DIR "/navpath-%d-%03u.navlap", levelID, index);
 }
 
+#ifndef CTR_EXPANDED_AP
 static void AP_NavRec_PoolPath(int levelID, unsigned int fileIndex, char *out, size_t cap)
 {
 	if (s_navrecActiveIdentityKind == AP_NAVREC_IDENTITY_CUSTOM)
@@ -394,6 +409,7 @@ static void AP_NavRec_ScanCustomFiles(unsigned char *files)
 #endif
 }
 
+#endif
 static int AP_NavRec_FileExists(const char *path)
 {
 	FILE *f = fopen(path, "rb");
@@ -490,11 +506,15 @@ static unsigned int AP_NavRec_HighestIndex(int levelID)
 // a file whichever way it arrived.
 static void AP_NavRec_ResolveDriverName(char *out, unsigned int cap)
 {
+#ifdef CTR_EXPANDED_AP
+	AP_NavRecFormat_SanitizeName(HostLapName(), out, cap);
+#else
 	AP_NavRecFormat_SanitizeName(g_config.navDriverName, out, cap);
 #ifdef CTR_AP
 	if (out[0] != '\0')
 		return;
 	AP_NavRecFormat_SanitizeName(g_config.slot, out, cap);
+#endif
 #endif
 }
 
@@ -556,7 +576,7 @@ void AP_NavRec_ResetCapture(void)
 	s_navrecFreshWumpa = 0;
 	s_navrecLiveWumpa = 0;
 	s_navrecLastWumpa = 0;
-#ifdef CTR_AP
+#if defined(CTR_AP) && !defined(CTR_EXPANDED_AP)
 	AP_CapabilityResetLapObservation();
 	AP_SurfaceResetLapObservation();
 #endif
@@ -572,7 +592,9 @@ void AP_NavRec_ResetCapture(void)
 // they turn it OFF, not only when they turn it on.
 static int AP_NavRecWanted(void)
 {
-#ifdef CTR_AP_LAP_UPLOAD
+#ifdef CTR_EXPANDED_AP
+	return HostSaveLaps() || apShareAI;
+#elif defined(CTR_AP_LAP_UPLOAD)
 	return g_config.navRecord || apShareAI;
 #else
 	return g_config.navRecord;
@@ -869,6 +891,13 @@ static void AP_NavRec_Write(int levelID)
 	if (!AP_NavRecIdentity_MayRecord(AP_NavRec_LoadIdentityOutcome()))
 		return;
 
+#ifdef CTR_EXPANDED_AP
+	// Expanded's custom IDs start at 256. Legacy readers only enumerate
+	// the 18 host slots. NAV3 matches the UUID and revision, never the slot.
+	if (s_navrecActiveIdentityKind == AP_NAVREC_IDENTITY_CUSTOM)
+		levelID = (int)(s_navrecActiveNavRevision % 18u);
+#endif
+
 	selected = AP_NavRec_SelectLaps(order);
 	if (selected == 0)
 	{
@@ -933,7 +962,9 @@ static void AP_NavRec_Write(int levelID)
 	meta.clientVersion = CTR_AP_VERSION;
 	meta.driverName = name;
 	meta.characterId = s_navrecCharacterId;
-#ifdef CTR_AP
+#ifdef CTR_EXPANDED_AP
+	meta.difficultyPreset = HostLapDifficulty();
+#elif defined(CTR_AP)
 	meta.difficultyPreset = (short)g_config.aiDifficulty;
 #else
 	meta.difficultyPreset = 0; // no AI difficulty option without AP: vanilla
@@ -963,7 +994,11 @@ static void AP_NavRec_Write(int levelID)
 
 #ifdef CTR_AP_LAP_UPLOAD
 	if (apShareAI && s_navrecMayShare) AP_ContributeLap(buf, size);
+#ifdef CTR_EXPANDED_AP
+	if (!HostSaveLaps()) { free(buf); return; }
+#else
 	if (!g_config.navRecord) { free(buf); return; }
+#endif
 #endif
 	if (!AP_NavRec_MakeDir(AP_NAVREC_DIR))
 	{
@@ -1035,6 +1070,7 @@ static void AP_NavRec_Write(int levelID)
 // Reading and lane assembly
 // ============================================================================
 
+#ifndef CTR_EXPANDED_AP
 static void AP_NavRec_PublishLane(int lane, unsigned int nodes)
 {
 	s_navrecLaneNodes[lane] = nodes;
@@ -1844,12 +1880,14 @@ static void AP_NavRec_RebindBots(int force)
 	}
 }
 
+#endif
 static unsigned int AP_NavRec_ActiveBoosts(const struct Driver *d)
 {
 	return (d->reserves != 0 ? AP_NAVREC_GRANT_RESERVES : 0u) |
 	       (d->actionsFlagSet & ACTION_MASK_WEAPON ? AP_NAVREC_GRANT_MASK : 0u);
 }
 
+#ifndef CTR_EXPANDED_AP
 void AP_NavRec_AfterCheckpointRestore(void)
 {
 	int levelID;
@@ -2072,6 +2110,7 @@ void AP_NavRec_DrawBotNames(void)
 //
 // Firing the Mask does NOT make a lap dirty. It is a legitimate way to drive a
 // lap and the count is what lets a later consumer decide what to do about it.
+#endif
 void AP_NavRec_NoteItemFire(struct Driver *d, int weaponID)
 {
 	if (!s_navrecArmed || (s_navrecScratch == NULL) || (d == NULL))
@@ -2207,7 +2246,11 @@ void AP_NavRec_Tick(struct GameTracker *gGT)
 	if (d == NULL)
 		return;
 
+#ifdef CTR_EXPANDED_AP
+	s_navrecCharacterId = (short)data.characterIDs[0];
+#else
 	s_navrecCharacterId = (short)d->driverID;
+#endif
 
 	atEnd = ((gGT->gameMode1 & END_OF_RACE) != 0);
 	impaired = AP_NavRec_KartImpaired(d);

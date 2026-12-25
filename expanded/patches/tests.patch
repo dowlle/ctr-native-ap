@@ -1,0 +1,779 @@
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 79e37795c1b14837b0b7a10d98e0de3c45d81fb4..3e41d1800d5e4c2c08538ac878f87b789456060b 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -81,11 +81,132 @@ ctr_add_test_suite(test_gte_gpl_shift SOURCES gte_gpl_shift_regression.c)
+ ctr_add_test_suite(test_vs_quip SOURCES hud/test_vs_quip.c)
+ ctr_add_test_suite(test_matrix_to_rot SOURCES test_matrix_to_rot.c)
+ ctr_add_test_suite(test_memcard_helpers SOURCES test_memcard_helpers.c)
++if(CTR_EXPANDED_AP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    ctr_add_test_suite(test_hosted_finish SOURCES archipelago/test_hosted_finish.c)
++    ctr_add_test_suite(test_ap_venue
++        SOURCES archipelago/test_ap_venue.c ${CMAKE_SOURCE_DIR}/platform/native_external_file.c
++        LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_venue PRIVATE CTR_AP)
++    target_include_directories(test_ap_venue PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    ctr_add_test_suite(test_ap_shop SOURCES archipelago/test_ap_shop.c)
++    target_compile_definitions(test_ap_shop PRIVATE CTR_AP)
++    target_include_directories(test_ap_shop PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    ctr_add_test_suite(test_ap_weapons SOURCES archipelago/test_ap_weapons.c LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_weapons PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_weapons PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_weapons PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_weapons PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_reserve SOURCES archipelago/test_ap_reserve.c)
++    target_compile_definitions(test_ap_reserve PRIVATE CTR_AP)
++    target_include_directories(test_ap_reserve PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    ctr_add_test_suite(test_ap_seed_import SOURCES archipelago/test_ap_seed_import.c
++        ${CMAKE_SOURCE_DIR}/platform/custom-content/ap_seed_import.c LIBRARIES SDL3::SDL3)
++    target_include_directories(test_ap_seed_import PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    foreach(_ap_suite boxes feed fill hit letters prize hidden seats surface trial_letters laps collections discord verify)
++        ctr_add_test_suite(test_ap_${_ap_suite} SOURCES archipelago/test_ap_${_ap_suite}.c LIBRARIES SDL3::SDL3)
++        target_compile_definitions(test_ap_${_ap_suite} PRIVATE CTR_AP CTR_EXPANDED_AP)
++        target_include_directories(test_ap_${_ap_suite} PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++        target_compile_options(test_ap_${_ap_suite} PRIVATE -ffunction-sections -fdata-sections)
++        target_link_options(test_ap_${_ap_suite} PRIVATE -Wl,--gc-sections)
++    endforeach()
++    target_compile_definitions(test_ap_laps PRIVATE CTR_AP_LAP_UPLOAD)
++    target_link_libraries(test_ap_laps PRIVATE m)
++    ctr_add_test_suite(test_ap_view SOURCES archipelago/test_ap_view.c)
++    target_compile_definitions(test_ap_view PRIVATE CTR_EXPANDED_AP)
++    target_link_libraries(test_ap_view PRIVATE m)
++    ctr_add_test_suite(test_ap_traps SOURCES archipelago/test_ap_traps.c
++        "${CTR_AP_NATIVE_DIR}/ap/ap_traps.c" "${CTR_AP_NATIVE_DIR}/ap/ap_democam.c" LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_traps PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_traps PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_traps PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_traps PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_deathlink SOURCES archipelago/test_ap_deathlink.c "${CTR_AP_NATIVE_DIR}/ap/ap_deathlink.c" LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_deathlink PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_deathlink PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_deathlink PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_deathlink PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_grid_results SOURCES archipelago/test_ap_grid_results.c "${CTR_AP_NATIVE_DIR}/ap/ap_expanded_route.c")
++    target_compile_definitions(test_ap_grid_results PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_grid_results PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_grid_results PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_grid_results PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_crates SOURCES archipelago/test_ap_crates.c "${CTR_AP_NATIVE_DIR}/ap/ap_relic_runtime.c"
++        ${CMAKE_SOURCE_DIR}/platform/graphics/native_vram_extension.c LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_crates PRIVATE CTR_AP CTR_EXPANDED_AP CTR_AP_RELIC_CALIBRATION)
++    target_include_directories(test_ap_crates PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_crates PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_crates PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_sanity SOURCES archipelago/test_ap_sanity.c "${CTR_AP_NATIVE_DIR}/ap/ap_hooks_sanity.c" LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_sanity PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_sanity PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_sanity PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_sanity PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_bosskit SOURCES archipelago/test_ap_bosskit.c ${CMAKE_SOURCE_DIR}/game/PickupBots.c LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_bosskit PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_bosskit PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_bosskit PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_bosskit PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_weaken SOURCES archipelago/test_ap_weaken.c)
++    target_compile_definitions(test_ap_weaken PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_weaken PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_weaken PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_weaken PRIVATE -Wl,--gc-sections)
++    # The drift alone: whatever else that file calls stays unresolved.
++    ctr_add_test_suite(test_ap_drift SOURCES archipelago/test_ap_drift.c)
++    target_compile_definitions(test_ap_drift PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_drift PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_drift PRIVATE -ffunction-sections -fdata-sections -fno-pie)
++    target_link_options(test_ap_drift PRIVATE -no-pie -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all)
++    target_sources(test_ap_boxes PRIVATE ${CMAKE_SOURCE_DIR}/platform/graphics/native_vram_extension.c)
++    ctr_add_test_suite(test_ap_update SOURCES archipelago/test_ap_update.c ${CMAKE_SOURCE_DIR}/platform/native_ini.c
++        ${CMAKE_SOURCE_DIR}/platform/native_external_file.c LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_update PRIVATE CTR_EXPANDED_AP _GNU_SOURCE)
++    target_include_directories(test_ap_update PRIVATE "${CTR_AP_NATIVE_DIR}/ap" ${CMAKE_SOURCE_DIR}/platform)
++    target_compile_options(test_ap_update PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_update PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_roster SOURCES archipelago/test_ap_roster.c)
++    # Takes the menu and header it checks as arguments.
++    add_executable(test_ap_seed_requirements archipelago/test_ap_seed_requirements.c)
++    target_compile_definitions(test_ap_seed_requirements PRIVATE CTR_AP)
++    target_include_directories(test_ap_seed_requirements PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/include
++        ${CMAKE_CURRENT_SOURCE_DIR} "${CTR_AP_NATIVE_DIR}/ap")
++    set_target_properties(test_ap_seed_requirements PROPERTIES C_STANDARD 17 RUNTIME_OUTPUT_DIRECTORY "${CTR_TEST_OUTPUT_DIR}")
++    add_test(NAME test_ap_seed_requirements COMMAND test_ap_seed_requirements
++        ${CMAKE_SOURCE_DIR}/game/230/MM_Archipelago.c ${CMAKE_SOURCE_DIR}/game/230/custom-content/APSeedRequirements.h)
++    ctr_add_test_suite(test_ap_card
++        SOURCES archipelago/test_ap_card.c ${CMAKE_SOURCE_DIR}/platform/archipelago_card.c
++                ${CMAKE_SOURCE_DIR}/platform/native_memcard.c ${CMAKE_SOURCE_DIR}/platform/native_ini.c
++                ${CMAKE_SOURCE_DIR}/platform/native_external_file.c
++        LIBRARIES SDL3::SDL3)
++    target_include_directories(test_ap_card PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_card PRIVATE -ffunction-sections -fdata-sections)
++    target_compile_definitions(test_ap_card PRIVATE CTR_INTERNAL CTR_EXPANDED_AP)
++    target_link_options(test_ap_card PRIVATE -Wl,--gc-sections -Wl,--wrap=open)
++    ctr_add_test_suite(test_ap_autosave
++        SOURCES archipelago/test_ap_autosave.c ${CMAKE_SOURCE_DIR}/platform/archipelago_card.c
++                ${CMAKE_SOURCE_DIR}/platform/config/native_config.c
++                ${CMAKE_SOURCE_DIR}/platform/adventure-rules/native_adventure_rules_toml.c
++        LIBRARIES SDL3::SDL3 tomlc17)
++    target_include_directories(test_ap_autosave PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_autosave PRIVATE -ffunction-sections -fdata-sections)
++    target_compile_definitions(test_ap_autosave PRIVATE CTR_INTERNAL CTR_EXPANDED_AP)
++    target_link_options(test_ap_autosave PRIVATE -Wl,--gc-sections)
++    set(_ap_autosave_home "${CMAKE_CURRENT_BINARY_DIR}/ap-autosave-home")
++    set_tests_properties(test_ap_autosave PROPERTIES
++        ENVIRONMENT "HOME=${_ap_autosave_home};XDG_DATA_HOME=${_ap_autosave_home}")
++    # It expects empty slots, so give each run a new data folder and leave the player's own alone.
++    set(_ap_card_home "${CMAKE_CURRENT_BINARY_DIR}/ap-card-home")
++    add_test(NAME test_ap_card_clean COMMAND ${CMAKE_COMMAND} -E rm -rf "${_ap_card_home}")
++    set_tests_properties(test_ap_card_clean PROPERTIES FIXTURES_SETUP ap_card_home)
++    set_tests_properties(test_ap_card PROPERTIES FIXTURES_REQUIRED ap_card_home
++        ENVIRONMENT "HOME=${_ap_card_home};XDG_DATA_HOME=${_ap_card_home}")
++endif()
+ ctr_add_test_suite(test_character_select_grid SOURCES character-select/test_character_select_grid.c)
+ ctr_add_test_suite(test_character_select_list SOURCES character-select/test_character_select_list.c)
+ ctr_add_test_suite(test_character_policy SOURCES custom-characters/test_character_policy.c)
+ ctr_add_test_suite(test_lap_clock SOURCES test_lap_clock.c)
+ ctr_add_test_suite(test_frame_clock SOURCES graphics/test_frame_clock.c)
++ctr_add_test_suite(test_fullscreen SOURCES graphics/test_fullscreen.c)
+ ctr_add_test_suite(test_final_lap SOURCES hud/test_final_lap.c)
+ ctr_add_test_suite(test_end_tick SOURCES test_end_tick.c)
+ ctr_add_test_suite(test_autosave SOURCES test_autosave.c)
+@@ -228,6 +349,10 @@ ctr_add_test_suite(test_adventure_door
+     SOURCES adventure-rules/test_adventure_door.c
+ )
+ 
++ctr_add_test_suite(test_garage_door
++    SOURCES adventure-rules/test_garage_door.c
++)
++
+ ctr_add_test_suite(test_adventure_session
+     SOURCES adventure-rules/test_adventure_session.c
+ )
+@@ -340,7 +465,7 @@ ctr_add_test_suite(test_scene SOURCES graphics/test_scene.c)
+ ctr_add_test_suite(test_expanded_credits SOURCES test_expanded_credits.c LIBRARIES tomlc17)
+ target_compile_definitions(test_expanded_credits PRIVATE CTR_CREDIT_FILE="${CMAKE_SOURCE_DIR}/resources/credits/expanded.toml")
+ ctr_add_test_suite(test_intro_scale SOURCES graphics/test_intro_scale.c LIBRARIES SDL3::SDL3)
+-target_compile_definitions(test_intro_scale PRIVATE CTR_INTRO_DIR="${CMAKE_SOURCE_DIR}/resources/intro")
++target_compile_definitions(test_intro_scale PRIVATE CTR_INTRO_DIR="${CMAKE_BINARY_DIR}/resources/intro")
+ ctr_add_test_suite(test_render_scale
+     SOURCES graphics/test_render_scale.c
+ )
+@@ -390,6 +515,8 @@ ctr_add_test_suite(test_vehicle_spawn
+     SOURCES test_vehicle_spawn.c
+ )
+ 
++ctr_add_test_suite(test_drift_meter SOURCES test_drift_meter.c)
++
+ ctr_add_test_suite(test_chaos_pickup
+     SOURCES chaos/test_chaos_pickup.c
+ )
+@@ -456,6 +583,9 @@ ctr_add_test_suite(test_native_config
+     LIBRARIES SDL3::SDL3
+ )
+ target_compile_definitions(test_native_config PRIVATE CTR_PRESET_SOURCE_DIR="${CMAKE_SOURCE_DIR}/resources/presets")
++if(CTR_EXPANDED_AP)
++    target_compile_definitions(test_native_config PRIVATE CTR_EXPANDED_AP)
++endif()
+ 
+ ctr_add_test_suite(test_native_controls
+     SOURCES config/test_native_controls.c
+diff --git a/tests/adventure-rules/retail_fixture.h b/tests/adventure-rules/retail_fixture.h
+index 234ef04d866be74b24c31b327203d351ed87bbbf..05f64f948c2dbb22bfe7b26d89b437a133dd15aa 100644
+--- a/tests/adventure-rules/retail_fixture.h
++++ b/tests/adventure-rules/retail_fixture.h
+@@ -13,12 +13,14 @@
+ #include <platform/custom-tracks/native_track_registry.c>
+ 
+ // The installed custom tracks: none unless a test adds some.
++#ifndef TEST_INSTALLED_TRACK_LIBRARY
+ static struct NativeTrackRegistry *s_fixtureTracks;
+ const struct NativeTrackRegistry *NativeTrackLibrary_Current(void) { return s_fixtureTracks; }
+ int NativeTrackLibrary_AllowsDetectedMode(const struct NativeTrackMetadata *track, unsigned int mode)
+ {
+ 	return track != NULL && (track->detectedModes & mode) != 0;
+ }
++#endif
+ 
+ struct RetailFixture
+ {
+diff --git a/tests/adventure-rules/test_adventure_door.c b/tests/adventure-rules/test_adventure_door.c
+index 27c309f0bbbb32ebc0ed1f368c16ed2d40cdbf08..0599c5e84a1b877c527b764ddc48153891a2cdb1 100644
+--- a/tests/adventure-rules/test_adventure_door.c
++++ b/tests/adventure-rules/test_adventure_door.c
+@@ -90,6 +90,18 @@ static void TestDoor(AdventureHubDoorID id, bool skip, bool seen)
+ 	}
+ 
+ 	const int frames = AH_DOOR_KEY_SPIN_FRAMES + AH_DOOR_OPEN_ROTATION / AH_DOOR_OPEN_ROTATION_STEP + 1;
++	static const struct AdventurePadHost host = {0};
++	AdventureSession_SetPadHost(&host);
++	g_config.unlockAllGates = true;
++	GAME_DOOR_ACCESS_FLAGS |= AH_DOOR_ACCESS_FLAG;
++	for (int i = 0; i < frames; i++)
++	{
++		AH_Door_ThTick(&thread);
++	}
++	CTR_TEST_CHECK(!(GAME_DOOR_ACCESS_FLAGS & AH_DOOR_ACCESS_FLAG), "local override cannot open a hosted gate");
++	CTR_TEST_CHECK(!AdventureSession_DoorOpen(AdventureSession_FindDoor(tracker.levelID, id)), "hosted gate leaves the local card unchanged");
++	g_config.unlockAllGates = false;
++	AdventureSession_SetPadHost(NULL);
+ 	for (int i = 0; i < frames; i++)
+ 	{
+ 		AH_Door_ThTick(&thread);
+diff --git a/tests/adventure-rules/test_adventure_session.c b/tests/adventure-rules/test_adventure_session.c
+index 1768aabfc295517e112c6e75e18d57ddefed7dc4..8eba7b9ea34abf1a4b80e006101c5f84c4a46cd7 100644
+--- a/tests/adventure-rules/test_adventure_session.c
++++ b/tests/adventure-rules/test_adventure_session.c
+@@ -1,5 +1,6 @@
+ #include <shared/ctr_test.h>
+ #include <string.h>
++#include <character_reference.h>
+ #include "retail_fixture.h"
+ #include <ovr_232.h>
+ 
+@@ -92,6 +93,167 @@ static int ActivePercent(void)
+ 	return summary.percent;
+ }
+ 
++// A room with one garage in N. Sanity Beach, which seats Pinstripe with Ripper Roo's weapons.
++static struct
++{
++	bool available, enterable;
++	int entries, arrivals, wonBoss, wonLevel;
++} s_room;
++
++static void RoomGarage(int hubLevel, struct AdventureGarageView *view)
++{
++	if (hubLevel == N_SANITY_BEACH && s_room.available)
++	{
++		*view = (struct AdventureGarageView){.available = true, .enterable = s_room.enterable, .level = CRASH_COVE,
++		                                     .boss = {.character = PINSTRIPE, .weapons = ADV_BOSS_RIPPER_ROO}};
++	}
++}
++
++static int RoomEnterGarage(int hubLevel)
++{
++	s_room.entries++;
++	return hubLevel == N_SANITY_BEACH && s_room.enterable ? CRASH_COVE : -1;
++}
++
++static void RoomArrive(int hubLevel)
++{
++	(void)hubLevel;
++	s_room.arrivals++;
++}
++
++static void RoomBossWin(int bossID, int level)
++{
++	s_room.wonBoss = bossID;
++	s_room.wonLevel = level;
++}
++
++static struct AdventureRewardTotals s_inventory;
++
++static struct AdventureRewardTotals RoomTotals(void)
++{
++	return s_inventory;
++}
++
++static int RoomOpponents(struct CharacterReference *out, int capacity)
++{
++	if (capacity >= 2)
++	{
++		out[0] = (struct CharacterReference){.baseID = POLAR};
++		out[1] = (struct CharacterReference){.baseID = PURA};
++	}
++	return 2;
++}
++
++static void TestSessionOpponents(void)
++{
++	static const struct AdventurePadHost room = {.opponents = RoomOpponents};
++	static const struct AdventurePadHost silent = {0};
++	struct CharacterReference lineup[2];
++	AdventureSession_SetPadHost(&silent);
++	CTR_TEST_CHECK_EQ(AdventureSession_Opponents(lineup, 2), 0, "a host can leave the grid to the game");
++	AdventureSession_SetPadHost(&room);
++	CTR_TEST_CHECK_EQ(AdventureSession_Opponents(lineup, 2), 2, "the host supplies only opponents");
++	CTR_TEST_CHECK(lineup[0].baseID == POLAR && lineup[1].baseID == PURA, "the host order is preserved");
++	CTR_TEST_CHECK_EQ(AdventureSession_Opponents(lineup, 1), 0, "a host cannot return an oversized field");
++	CTR_TEST_CHECK_EQ(AdventureSession_Opponents(NULL, 2), 0, "an absent buffer is not passed to the host");
++	AdventureSession_SetPadHost(NULL);
++	CTR_TEST_CHECK_EQ(AdventureSession_Opponents(lineup, 2), 0, "detach restores local selection");
++}
++
++static void TestSessionTotals(void)
++{
++	static const struct AdventurePadHost room = {.totals = RoomTotals};
++	static const struct AdventurePadHost silent = {0};
++	CTR_TEST_SECTION("Session totals and local progress");
++	AdventureSession_EndCustom();
++	memset(&GAME_ADV_PROGRESS, 0, sizeof(GAME_ADV_PROGRESS));
++	UNLOCK_ADV_BIT(GAME_ADV_PROGRESS.rewards, ADV_REWARD_FIRST_TROPHY);
++	CTR_TEST_CHECK_EQ(AdventureSession_Totals().trophies, 1, "retail trophies follow the active slot");
++	AdventureSession_SetPadHost(&silent);
++	CTR_TEST_CHECK_EQ(AdventureSession_Totals().trophies, 0, "an empty host cannot inherit local trophies");
++	s_inventory = (struct AdventureRewardTotals){.trophies = 7, .keys = 2, .sapphireRelics = 3, .goldRelics = 1, .platinumRelics = 2};
++	AdventureSession_SetPadHost(&room);
++	const struct AdventureRewardTotals first = AdventureSession_Totals();
++	int grades[ADV_RULES_RELIC_GRADE_COUNT];
++	AdventureSession_RelicCounts(grades);
++	CTR_TEST_CHECK(grades[ADV_RELIC_SAPPHIRE] == 3 && grades[ADV_RELIC_GOLD] == 1 && grades[ADV_RELIC_PLATINUM] == 2,
++	               "a hosted pause counts the prizes by grade");
++	s_inventory.trophies++;
++	CTR_TEST_CHECK(first.trophies == 7 && AdventureSession_Totals().trophies == 8, "reads follow inventory changes without changing earlier snapshots");
++	struct AdventureSummary saved;
++	AdventureSession_Summary(GAME_ADV_PROGRESS.rewards, &saved);
++	CTR_TEST_CHECK(saved.trophies == 1 && !saved.keys, "hosted rewards never enter the slot summary");
++	AdventureSession_SetPadHost(NULL);
++	CTR_TEST_CHECK_EQ(AdventureSession_Totals().trophies, 1, "detach restores local counts");
++	AdventureSession_BeginCustom(AdventureSession_RetailRules());
++	AdventureSession_SetPadHost(&room);
++	CTR_TEST_CHECK_EQ(AdventureSession_Totals().trophies, 8, "reconnecting shows the hosted inventory");
++	AdventureSession_SetPadHost(NULL);
++	CTR_TEST_CHECK_EQ(AdventureSession_Totals().trophies, 0, "a fresh custom slot has its own counts");
++	AdventureSession_EndCustom();
++}
++
++static void TestHostedGarage(void)
++{
++	static const struct AdventurePadHost room = {
++		.garage = RoomGarage, .enterGarage = RoomEnterGarage, .arriveGarage = RoomArrive, .bossWin = RoomBossWin};
++	static const struct AdventurePadHost silent = {0};
++	struct AdventureGarageView view;
++
++	CTR_TEST_SECTION("Hosted garages");
++	AdventureSession_EndCustom();
++	memset(&GAME_ADV_PROGRESS, 0, sizeof(GAME_ADV_PROGRESS));
++	AdventureSession_Garage(N_SANITY_BEACH, &view);
++	CTR_TEST_CHECK(view.available && !view.enterable && view.level == ROO_TUBES && view.boss.character == RIPPER_ROO,
++	               "without a host the session's rules answer");
++	CTR_TEST_CHECK(AdventureSession_BeginGarage(N_SANITY_BEACH) && AdventureSession_GarageBegun() &&
++	                   AdventureSession_EnterGarage(N_SANITY_BEACH) == ROO_TUBES,
++	               "and the race needs no commitment");
++	CTR_TEST_CHECK(!AdventureSession_HostedBossWin(0, ROO_TUBES), "nor is its win reported");
++
++	struct AdventureRules custom = *AdventureSession_RetailRules();
++	custom.bosses[ADV_HUB_N_SANITY_BEACH].character = PAPU_PAPU;
++	AdventureSession_BeginCustom(&custom);
++	AdventureSession_SetPadHost(&silent);
++	AdventureSession_Garage(N_SANITY_BEACH, &view);
++	CTR_TEST_CHECK(!view.available && !view.enterable && !AdventureSession_BeginGarage(N_SANITY_BEACH) && !AdventureSession_GarageBegun(),
++	               "a host without garages keeps them shut");
++	CTR_TEST_CHECK_EQ(AdventureSession_Boss(0)->character, RIPPER_ROO, "a local adventure's boss never enters a room");
++
++	AdventureSession_SetPadHost(&room);
++	CTR_TEST_CHECK(!AdventureSession_HostedBoss(N_SANITY_BEACH), "unnamed AP opponent has no portrait");
++	s_room.available = true;
++	const struct AdventureBoss *portrait = AdventureSession_HostedBoss(N_SANITY_BEACH);
++	CTR_TEST_CHECK(portrait && portrait->character == PINSTRIPE, "load the room portrait before the garage is born");
++	CTR_TEST_CHECK(!AdventureSession_HostedBoss(GEM_STONE_VALLEY), "no default face for an unknown finale");
++	CTR_TEST_CHECK(AdventureSession_Rules()->bosses[ADV_HUB_N_SANITY_BEACH].character == PAPU_PAPU, "portrait lookup preserves local rules");
++	AdventureSession_Garage(N_SANITY_BEACH, &view);
++	CTR_TEST_CHECK(!view.enterable && !AdventureSession_BeginGarage(N_SANITY_BEACH) && !AdventureSession_GarageBegun(), "a refusal starts no fade");
++	s_room.enterable = true;
++	s_room.entries = 0;
++	CTR_TEST_CHECK(AdventureSession_BeginGarage(N_SANITY_BEACH) && AdventureSession_BeginGarage(N_SANITY_BEACH) && s_room.entries == 1,
++	               "the host commits once for the whole fade");
++	s_room.available = s_room.enterable = false;
++	CTR_TEST_CHECK(AdventureSession_HostedBoss(N_SANITY_BEACH) == portrait, "remember the revealed portrait while disconnected");
++	CTR_TEST_CHECK(AdventureSession_GarageBegun() && AdventureSession_EnterGarage(N_SANITY_BEACH) == CRASH_COVE,
++	               "a room that drops out keeps the committed track");
++	CTR_TEST_CHECK(!AdventureSession_GarageBegun() && AdventureSession_EnterGarage(N_SANITY_BEACH) == -1, "which loads once");
++	CTR_TEST_CHECK(AdventureSession_Boss(0)->character == PINSTRIPE && AdventureSession_Boss(0)->weapons == ADV_BOSS_RIPPER_ROO,
++	               "the race seats the room's boss");
++	const struct AdventureProgress before = *AdventureSession_Progress();
++	CTR_TEST_CHECK(AdventureSession_HostedBossWin(0, CRASH_COVE) && s_room.wonBoss == 0 && s_room.wonLevel == CRASH_COVE, "the host gets the win");
++	CTR_TEST_CHECK(!AdventureSession_GrantBoss(0) && memcmp(&before, AdventureSession_Progress(), sizeof(before)) == 0,
++	               "and local progress stays as it was");
++	s_room.enterable = true;
++	AdventureSession_BeginGarage(N_SANITY_BEACH);
++	AdventureSession_ArriveGarage(N_SANITY_BEACH);
++	CTR_TEST_CHECK(s_room.arrivals == 1 && !AdventureSession_GarageBegun(), "arriving at the hub drops an unused commitment");
++	AdventureSession_SetPadHost(NULL);
++	CTR_TEST_CHECK_EQ(AdventureSession_Boss(0)->character, PAPU_PAPU, "leaving the room restores the local boss");
++	CTR_TEST_CHECK(!AdventureSession_HostedBoss(N_SANITY_BEACH), "clear the room portrait on exit");
++	AdventureSession_EndCustom();
++}
++
+ int main(void)
+ {
+ 	struct RetailFixture retail;
+@@ -305,6 +467,8 @@ int main(void)
+ 	AdventureSession_RelicCounts(relicCounts);
+ 	CTR_TEST_CHECK(relicCounts[ADV_RELIC_SAPPHIRE] == 0 && relicCounts[ADV_RELIC_GOLD] == 0 && relicCounts[ADV_RELIC_PLATINUM] == 0,
+ 	               "a platinum time that gives a trophy and tokens adds no relics");
++	CTR_TEST_CHECK(AdventureSession_Totals().trophies == 1 && AdventureSession_Totals().tokensTotal == 2,
++	               "custom totals count the prizes before the ceremony");
+ 	s16 groupModel = AdventureSession_ShowPrize();
+ 	const struct AdventureAward *award = AdventureSession_Award();
+ 	CTR_TEST_CHECK(award->count == ADV_RULES_RELIC_GRADE_COUNT && !memcmp(positions, award->rewards, award->count),
+@@ -764,5 +928,8 @@ int main(void)
+ 	CTR_TEST_CHECK_EQ(AdventureRulesFiles_LoadSaved("blocked", &error), ADV_RULES_IMPORT_BLOCKED, "from the library too");
+ 	CTR_TEST_CHECK(!AdventureSession_IsCustom() && s_librarySaves == 0, "and nothing changes");
+ 
++	TestSessionOpponents();
++	TestSessionTotals();
++	TestHostedGarage();
+ 	return CtrTest_Summary();
+ }
+diff --git a/tests/chaos/chaos_fixture.h b/tests/chaos/chaos_fixture.h
+index 2423e4d8799085bb9a76f71a2179c6d9fc6b5541..4e02b46acd68eee42bfaf353174a7a6eb93ae38f 100644
+--- a/tests/chaos/chaos_fixture.h
++++ b/tests/chaos/chaos_fixture.h
+@@ -748,10 +748,13 @@ void VehStuckProc_Tumble_Init(struct Thread *thread, struct Driver *driver)
+ 	(void)driver;
+ 	CtrTest_Bail("Clock Curse must select spin damage");
+ }
++static int s_smallMotorFrames;
++static int s_largeMotorFrames;
++
+ void GAMEPAD_ShockFreq(struct Driver *driver, int frame, int value)
+ {
+ 	(void)driver;
+-	(void)frame;
++	s_smallMotorFrames += frame;
+ 	(void)value;
+ }
+ void OtherFX_Play_Echo(u32 soundID, int flags, int echoFlag)
+@@ -884,7 +887,7 @@ void GhostTape_WriteBoosts(int addReserve, u32 type, int speedCap)
+ void GAMEPAD_ShockForce1(struct Driver *driver, int frame, int value)
+ {
+ 	(void)driver;
+-	(void)frame;
++	s_largeMotorFrames += frame;
+ 	(void)value;
+ }
+ 
+@@ -990,6 +993,8 @@ struct Particle *Particle_Init(u32 flags, struct IconGroup *icons, struct Partic
+ 
+ static void SetupRace(int trigger)
+ {
++	s_smallMotorFrames = 0;
++	s_largeMotorFrames = 0;
+ 	s_chaosOwnerMemoryUsed = 0;
+ 	s_timeStopCrateSounds = 0;
+ 	s_timeStopTickSounds = 0;
+diff --git a/tests/chaos/test_chaos_effects.c b/tests/chaos/test_chaos_effects.c
+index d092d0e05b94dfa6408d85c1851e54794a80eb06..2b26b810aafc610f69c6ef76402abd064afd0497 100644
+--- a/tests/chaos/test_chaos_effects.c
++++ b/tests/chaos/test_chaos_effects.c
+@@ -2606,6 +2606,39 @@ static void TestWobbleSteering(void)
+ 	    "replacement preserves unrelated item restrictions");
+ }
+ 
++static void TestBoostRumble(void)
++{
++	CTR_TEST_SECTION("sustained fire only pulses the motors when a boost starts");
++	SetupRace(CHAOS_TRIGGER_EXTERNAL);
++	struct Thread kart = {.modelIndex = DYNAMIC_PLAYER};
++	struct Instance inst = {.thread = &kart};
++	struct Driver driver = {.instSelf = &inst, .kartState = KS_NORMAL, .VehFire_AudioCooldown = 1};
++	struct Instance left = {0}, right = {0};
++	struct Turbo turbo = {.driver = &driver, .inst = &right};
++	struct Thread fire = {.object = &turbo, .inst = &left};
++	s_tracker.threadBuckets[TURBO].thread = &fire;
++
++	for (int frame = 0; frame < 60; ++frame)
++	{
++		driver.actionsFlagSetPrevFrame = driver.actionsFlagSet;
++		driver.actionsFlagSet &= ~ACTION_NEW_BOOST;
++		VehFire_Increment(&driver, 1000, TURBO_PAD | FREEZE_RESERVES_ON_TURBO_PAD, 128);
++	}
++	CTR_TEST_CHECK_EQ(s_smallMotorFrames, 4, "remaining on a pad requests only one short small motor pulse");
++	CTR_TEST_CHECK_EQ(s_largeMotorFrames, 8, "remaining on a pad cannot keep renewing the large motor");
++	CTR_TEST_CHECK_EQ(driver.numTurbos, 1, "continuous pad contact still counts once");
++	VehFire_Increment(&driver, 1000, POWER_SLIDE_HANG_TIME, 128);
++	CTR_TEST_CHECK_EQ(s_smallMotorFrames, 8, "a separate drift boost with fire still active gives a fresh pulse");
++	CTR_TEST_CHECK_EQ(s_largeMotorFrames, 16, "a separate drift boost requests both motors");
++	driver.actionsFlagSetPrevFrame = 0;
++	VehFire_Increment(&driver, 1000, TURBO_PAD | SUPER_ENGINE, 128);
++	driver.actionsFlagSetPrevFrame = driver.actionsFlagSet;
++	VehFire_Increment(&driver, 1000, TURBO_PAD | SUPER_ENGINE, 128);
++	CTR_TEST_CHECK_EQ(s_smallMotorFrames, 12, "Super Engine starts one small motor pulse after a gap");
++	CTR_TEST_CHECK_EQ(s_largeMotorFrames, 24, "Super Engine starts one large motor pulse after a gap");
++	s_tracker.threadBuckets[TURBO].thread = NULL;
++}
++
+ static void TestDefectiveBoosts(void)
+ {
+ 	CTR_TEST_SECTION("Defective Boosts inverts fire speed while retaining ordinary reserve grants");
+@@ -4838,6 +4871,7 @@ int main(void)
+ 	TestTimeStopPotionContacts();
+ 	TestWobbleSteering();
+ 	TestNoReserves();
++	TestBoostRumble();
+ 	TestDefectiveBoosts();
+ 	TestThisIsFire();
+ 	TestNoItems();
+diff --git a/tests/config/test_config_menu.c b/tests/config/test_config_menu.c
+index c8d829f74327b01390bc3dc166b6b71d81cf1f27..1a30785ccc8d84f842c88da0de6ee4641056b9a0 100644
+--- a/tests/config/test_config_menu.c
++++ b/tests/config/test_config_menu.c
+@@ -1386,7 +1386,8 @@ static void TestEditing(enum ConfigMenuContext context)
+ 		else
+ 		{
+ 			*(int *)entry->valuePtr = entry->min + entry->step;
+-			snprintf(expectedBuffer, sizeof(expectedBuffer), strcmp(entry->key, "kart_count") == 0 ? "%d" : "%d%%", EntryValue(entry));
++			const bool count = strcmp(entry->key, "kart_count") == 0 || strcmp(entry->key, "arcade_drift_boosts") == 0;
++			snprintf(expectedBuffer, sizeof(expectedBuffer), count ? "%d" : "%d%%", EntryValue(entry));
+ 			expectedText = expectedBuffer;
+ 		}
+ 		const int before = EntryValue(entry);
+diff --git a/tests/config/test_native_config.c b/tests/config/test_native_config.c
+index 7931d048c2801e4adf138891db2e475e043f148c..f5e3c8753912e274b3355daa2d859ddebf44e6a1 100644
+--- a/tests/config/test_native_config.c
++++ b/tests/config/test_native_config.c
+@@ -445,6 +445,8 @@ static void TestPresetFile(void)
+ 	    "[Interface]\nshow_reserves_meter = false\nunknown = true\n",
+ 	    "[Interface]\nshow_reserves_meter = perhaps\n",
+ 	    "[Vehicle]\nspeed_stat_multiplier = 999\n",
++	    "[Race]\narcade_drift_boosts = 0\n",
++	    "[Race]\narcade_drift_boosts = 6\n",
+ 	    "[Video]\nrender_scale = 99\n",
+ 	    "[General\nshow_reserves_meter = false\n",
+ 	};
+@@ -500,6 +502,43 @@ static void TestAdventureOptionsWithoutLegacyMigration(void)
+ 	g_config = initial;
+ }
+ 
++static void TestArcadeDriftBoosts(void)
++{
++	CTR_TEST_SECTION("Arcade drift boost limit");
++	const NativeConfig initial = g_config;
++	CTR_TEST_CHECK_EQ(g_config.arcadeDriftBoosts, 3, "the default keeps the three retail attempts");
++	int index = 0;
++	while (index < g_numConfigEntries && strcmp(g_configEntries[index].key, "arcade_drift_boosts") != 0)
++	{
++		index++;
++	}
++	CTR_TEST_CHECK(index > 0 && index < g_numConfigEntries, "the Arcade limit is a configuration entry");
++	if (index > 0 && index < g_numConfigEntries)
++	{
++		const ConfigEntry *entry = &g_configEntries[index];
++		CTR_TEST_CHECK(strcmp(entry->section, "Race") == 0 && strcmp(entry[-1].section, "Race") == 0 &&
++		               strcmp(entry[-1].key, "kart_count") == 0,
++		               "the Arcade limit follows the kart count in the Race section");
++		CTR_TEST_CHECK(entry->type == CFG_INT && entry->valuePtr == &g_config.arcadeDriftBoosts &&
++		               entry->min == 1 && entry->max == 5 && entry->step == 1,
++		               "the Arcade limit steps from one to five");
++		CTR_TEST_CHECK(entry->intSuffix != NULL && entry->intSuffix[0] == '\0', "the Arcade limit is a count, not a percentage");
++		CTR_TEST_CHECK(!entry->availableDuringPause, "the Arcade limit is read-only while paused");
++	}
++	char path[512];
++	NativePath_Join(path, sizeof(path), NativeStr8_FromCString(s_testBaseDir), NATIVE_STR8_LIT("config.ini"));
++	for (int limit = 1; limit <= 5; limit++)
++	{
++		g_config.arcadeDriftBoosts = limit;
++		NativeConfig_Save();
++		g_config.arcadeDriftBoosts = 0;
++		CTR_TEST_CHECK(NativeConfig_Load() == CONFIG_LOAD_OK && g_config.arcadeDriftBoosts == limit,
++		               "the Arcade limit survives saving and loading");
++	}
++	remove(path);
++	g_config = initial;
++}
++
+ static void TestRaceKartCount(void)
+ {
+ 	CTR_TEST_SECTION("race kart count default and persistence");
+@@ -764,9 +803,38 @@ static void TestSharedIni(void)
+ 	remove(path);
+ }
+ 
++#if defined(CTR_EXPANDED_AP)
++static void TestRoomRules(void)
++{
++	const NativeConfig before = g_config;
++	const NativeConfig defaults = s_defaults;
++	g_config.raceKartCount = defaults.raceKartCount == 8 ? 12 : 8;
++	g_config.arcadeDriftBoosts = 5;
++	g_config.maskProtectsFromDamage = !defaults.maskProtectsFromDamage;
++	g_config.extendedMultiplayer = !defaults.extendedMultiplayer;
++	g_config.showReservesMeter = !defaults.showReservesMeter;
++	const NativeConfig local = g_config;
++	NativeConfig_EnterAP();
++	CTR_TEST_CHECK(g_config.raceKartCount == defaults.raceKartCount, "room isolates the Race section");
++	CTR_TEST_CHECK_EQ(g_config.arcadeDriftBoosts, 3, "the room ignores the local Arcade drift limit");
++	CTR_TEST_CHECK(g_config.maskProtectsFromDamage == defaults.maskProtectsFromDamage, "room isolates Masks");
++	CTR_TEST_CHECK(g_config.extendedMultiplayer == defaults.extendedMultiplayer, "room isolates Multiplayer");
++	CTR_TEST_CHECK(g_config.showReservesMeter == local.showReservesMeter, "room keeps presentation settings");
++	NativeConfig_LeaveAP();
++	CTR_TEST_CHECK_EQ(g_config.arcadeDriftBoosts, 5, "leaving restores the local Arcade drift limit");
++	CTR_TEST_CHECK(g_config.raceKartCount == local.raceKartCount &&
++	               g_config.maskProtectsFromDamage == local.maskProtectsFromDamage &&
++	               g_config.extendedMultiplayer == local.extendedMultiplayer, "exit restores local rules");
++	g_config = before;
++}
++#endif
++
+ int main(void)
+ {
+ 	CtrTestScratch_Open(s_testBaseDir, sizeof(s_testBaseDir), "config-tests", NULL);
++#if defined(CTR_EXPANDED_AP)
++	TestRoomRules();
++#endif
+ 	TestSharedIni();
+ 	TestIniSave();
+ 	TestIniUpdate();
+@@ -776,6 +844,7 @@ int main(void)
+ 	TestFrameRateOption();
+ 	TestExpandedModesOption();
+ 	TestRaceKartCount();
++	TestArcadeDriftBoosts();
+ 	TestDeveloperDefaultsAreImmutable();
+ 	TestProfileStartup();
+ 	TestConfigPresetPrecedence();
+diff --git a/tests/test_autosave_card.c b/tests/test_autosave_card.c
+index af0493315c90b8e429a27fb12d14ffbdddbae381..826af56a45de0ba7d2c2afdb631f492e407f3570 100644
+--- a/tests/test_autosave_card.c
++++ b/tests/test_autosave_card.c
+@@ -51,7 +51,9 @@ static char *TestStage(const char *path, NativeExternalFileWriter writer, const
+ 
+ struct sData sdata_static;
+ struct Data data;
++#ifndef TEST_AUTOSAVE_REAL_RULES
+ NativeConfig g_config;
++#endif
+ 
+ #include <game/GAMEPROG.c>
+ #include <game/RefreshCard.c>
+@@ -70,6 +72,7 @@ void AdventureSession_ExportCustom(struct AdventureSaveRecord *record) { (void)r
+ void AdventureSession_EndCustom(void) {}
+ const struct AdventureRules *AdventureSession_Rules(void) { return NULL; }
+ void AdventureSession_Summary(const u32 *rewards, struct AdventureSummary *summary) { (void)rewards; memset(summary, 0, sizeof(*summary)); }
++#ifndef TEST_AUTOSAVE_REAL_RULES
+ enum NativeAdventureRulesStorageResult NativeAdventureRulesStorage_Save(int slot, const struct AdventureRules *rules, uint32_t *digest)
+ {
+ 	(void)slot;
+@@ -84,6 +87,7 @@ void NativeAdventureRulesStorage_Finish(int slot, const uint32_t *previous, cons
+ 	(void)next;
+ 	(void)committed;
+ }
++#endif
+ const struct NativeCharacterMetadata *NativeCharacterLibrary_Find(const char *identity) { (void)identity; return NULL; }
+ const char *NativeCharacterLibrary_ModelPath(const struct NativeCharacterMetadata *entry, int detail) { (void)entry; (void)detail; return NULL; }
+ void LOAD_PrepareCharacterIcons(void) {}
+diff --git a/tests/test_boss_cutscenes.c b/tests/test_boss_cutscenes.c
+index e47db71f32fe2e5b703b402fab50c7cb36dc321a..957a551b51e4e48321d8d78248a231ad57547cc5 100644
+--- a/tests/test_boss_cutscenes.c
++++ b/tests/test_boss_cutscenes.c
+@@ -107,6 +107,11 @@ bool AdventureSession_PodiumBeatBoss(void)
+ 	return s_beatBoss;
+ }
+ 
++bool AdventureSession_HasPadHost(void)
++{
++	return false;
++}
++
+ // A fresh adventure has not beaten Oxide twice.
+ bool AdventureSession_FinaleWon(void)
+ {
+diff --git a/tests/test_lap_clock.c b/tests/test_lap_clock.c
+index 706b9c996ea14a94b17422487606ba73350d3281..7ea7f85e75e77b7e9b975f2fa93965a00c399f7a 100644
+--- a/tests/test_lap_clock.c
++++ b/tests/test_lap_clock.c
+@@ -45,6 +45,7 @@ s32 DecalFont_GetLineWidth(char *str, s16 font)
+ }
+ 
+ int GAMEPROG_AdventureTimeLimit(int time) { return time; }
++bool AdventureSession_HasPadHost(void) { return false; }
+ int GAMEPROG_RelicTargetTime(int levelID, int tier) { (void)levelID; relicTargetsDrawn |= 1u << tier; return 1000; }
+ b32 MainGameEnd_GotAllTimeCrates(struct GameTracker *gGT) { (void)gGT; return false; }
+ int AdventureSession_RelicBest(int level) { (void)level; return -1; }
+diff --git a/tests/test_load_roster.c b/tests/test_load_roster.c
+index e09181fc6d464af905fb7a607e58e1c504a0d7f5..fa598e32ce89fec75fb5be956e918e055e268e2f 100644
+--- a/tests/test_load_roster.c
++++ b/tests/test_load_roster.c
+@@ -304,10 +304,94 @@ static void TestSkinRoster(void)
+ 	LOAD_RosterRelease(&roster);
+ }
+ 
++static void TestOrderedRoster(void)
++{
++	CTR_TEST_SECTION("explicit ordered lineups");
++	data.MetaDataCharacters[PAPU_PAPU].name_Debug = "papu";
++	s_characterCount = 2;
++	struct NativeCharacterMetadata *human = &s_characters[0], *bot = &s_characters[1];
++	memset(s_characters, 0, sizeof(s_characters));
++	strcpy(human->identity, "human");
++	strcpy(bot->identity, "opponent");
++	strcpy(human->base, "papu");
++	strcpy(bot->base, "papu");
++	strcpy(bot->models[NATIVE_CHARACTER_MODEL_HI], "model.ctr");
++	const struct CharacterReference lineup[] = {
++		{.baseID = POLAR, .identity = bot->identity}, {.baseID = PAPU_PAPU}, {.baseID = POLAR, .identity = "missing"},
++		{.baseID = PAPU_PAPU, .identity = bot->identity}, {.baseID = POLAR},
++	};
++	const int humans = 2;
++	const int total = humans + (int)len(lineup);
++	for (int driver = 0; driver < RACE_FIELD_CONFIG_MAX_RACERS; driver++)
++	{
++		data.characterIDs[driver] = PAPU_PAPU;
++		CustomCharacter_Select(driver, human);
++	}
++	struct CustomCharacterSelection savedHumans[2];
++	memcpy(savedHumans, sdata->customCharacters, sizeof(savedHumans));
++	s_randomCalls = 0;
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(humans, lineup, len(lineup)), total, "the result counts humans and opponents");
++	CTR_TEST_CHECK_EQ(s_randomCalls, 0, "an explicit lineup draws nothing at random");
++	for (int i = 0; i < (int)len(lineup); i++)
++	{
++		CTR_TEST_CHECK(LOAD_RosterDriverMatchesReference(humans + i, lineup[i]), "the seated racer matches its reference");
++		const char *identity = i == 0 || i == 3 ? bot->identity : "";
++		CTR_TEST_CHECK(data.characterIDs[humans + i] == (i == 0 ? PAPU_PAPU : lineup[i].baseID) &&
++		               strcmp(sdata->customCharacters[humans + i].identity, identity) == 0,
++		               "every opponent keeps its position, duplicates included, and replaces any stale custom");
++	}
++	CTR_TEST_CHECK(!LOAD_RosterDriverMatchesReference(humans, lineup[1]), "same-base retail and custom racers differ");
++	CTR_TEST_CHECK(!LOAD_RosterDriverMatchesReference(-1, lineup[0]) && !LOAD_RosterDriverMatchesReference(RACE_FIELD_CONFIG_MAX_RACERS, lineup[0]),
++	               "a seat outside the field cannot match");
++	CTR_TEST_CHECK(memcmp(&sdata->customCharacters[humans], &sdata->customCharacters[humans + 3], sizeof(savedHumans[0])) == 0 &&
++	               strcmp(sdata->customCharacters[humans].modelPaths[NATIVE_CHARACTER_MODEL_HI], "model.ctr") == 0,
++	               "duplicate customs each hold the complete resource snapshot");
++	CTR_TEST_CHECK(data.characterIDs[0] == PAPU_PAPU && data.characterIDs[1] == PAPU_PAPU &&
++	               memcmp(savedHumans, sdata->customCharacters, sizeof(savedHumans)) == 0,
++	               "humans keep their characters and resource snapshots");
++	CTR_TEST_CHECK(CustomCharacter_IsSelected(total), "selection leaves the unused tail to finalization");
++	LOAD_RosterFinalize(humans, total);
++	CTR_TEST_CHECK(!CustomCharacter_IsSelected(total) && CustomCharacter_IsSelected(total - 2) && CustomCharacter_IsSelected(1),
++	               "finalization clears only the stale tail");
++
++	CTR_TEST_SECTION("ordered lineup bounds");
++	const int invalidBases[] = {-1, GAME_CHARACTER_COUNT};
++	for (int i = 0; i < (int)len(invalidBases); i++)
++	{
++		const struct CharacterReference truncated[] = {{.baseID = POLAR}, {.baseID = invalidBases[i]}, {.baseID = POLAR}};
++		data.characterIDs[2] = data.characterIDs[3] = PAPU_PAPU;
++		CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(1, truncated, len(truncated)), 2, "an invalid base ends the lineup");
++		CTR_TEST_CHECK(data.characterIDs[1] == POLAR && data.characterIDs[2] == PAPU_PAPU && data.characterIDs[3] == PAPU_PAPU,
++		               "opponents after an invalid base are not shifted forward");
++	}
++
++	struct CharacterReference oversized[RACE_FIELD_CONFIG_MAX_RACERS + 1];
++	for (int i = 0; i < (int)len(oversized); i++) { oversized[i] = (struct CharacterReference){.baseID = POLAR}; }
++	data.characterIDs[0] = PAPU_PAPU;
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(1, oversized, len(oversized)), RACE_FIELD_CONFIG_MAX_RACERS,
++	                  "an oversized lineup stops at the last driver slot");
++	CTR_TEST_CHECK(data.characterIDs[0] == PAPU_PAPU && data.characterIDs[RACE_FIELD_CONFIG_MAX_RACERS - 1] == POLAR,
++	               "a full field still starts after the human");
++
++	s16 savedIDs[RACE_FIELD_CONFIG_MAX_RACERS];
++	memcpy(savedIDs, data.characterIDs, sizeof(savedIDs));
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(-1, lineup, len(lineup)), 0, "a negative player count fields nobody");
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(RACE_FIELD_CONFIG_MAX_RACERS + 1, lineup, len(lineup)), RACE_FIELD_CONFIG_MAX_RACERS,
++	                  "an excessive player count is clamped");
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(RACE_FIELD_CONFIG_MAX_RACERS, lineup, len(lineup)), RACE_FIELD_CONFIG_MAX_RACERS,
++	                  "a field full of humans has no room for opponents");
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(humans, NULL, len(lineup)), humans, "a missing lineup keeps only the humans");
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(humans, lineup, 0), humans, "an empty lineup keeps only the humans");
++	CTR_TEST_CHECK_EQ(LOAD_RosterSelectOrdered(humans, lineup, -1), humans, "a negative opponent count keeps only the humans");
++	CTR_TEST_CHECK(memcmp(savedIDs, data.characterIDs, sizeof(savedIDs)) == 0, "rejected lineups assign no driver");
++	LOAD_RosterFinalize(0, 0);
++}
++
+ int main(void)
+ {
+ 	TestRetailRoster();
+ 	TestCustomRoster();
+ 	TestSkinRoster();
++	TestOrderedRoster();
+ 	return CtrTest_Summary();
+ }

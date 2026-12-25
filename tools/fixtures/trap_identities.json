@@ -30,6 +30,9 @@
     {"item_id": 35010211, "key": "mud_season", "name": "Mud Season", "native_effect": "AP_TRAP_MUD_SEASON"},
     {"item_id": 35010212, "key": "limp_mode", "name": "Limp Mode", "native_effect": "AP_TRAP_LIMP_MODE"},
     {"item_id": 35010213, "key": "stuck_steering", "name": "Stuck Steering", "native_effect": "AP_TRAP_STUCK_STEERING"},
-    {"item_id": 35010214, "key": "wumpa_leak", "name": "Wumpa Leak", "native_effect": "AP_TRAP_WUMPA_LEAK"}
+    {"item_id": 35010214, "key": "wumpa_leak", "name": "Wumpa Leak", "native_effect": "AP_TRAP_WUMPA_LEAK"},
+    {"item_id": 35010268, "key": "classic_gta", "name": "Classic GTA", "native_effect": "AP_TRAP_CLASSIC_GTA"},
+    {"item_id": 35010269, "key": "wrong_kart_game", "name": "Wrong Kart Game", "native_effect": "AP_TRAP_WRONG_KART_GAME"},
+    {"item_id": 35010270, "key": "tilt_panic", "name": "Tilt Panic", "native_effect": "AP_TRAP_TILT_PANIC"}
   ]
 }

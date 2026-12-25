@@ -60,7 +60,7 @@ int main()
 	if (!mkdtemp(base))
 		return 2;
 	const std::string dir = base;
-	const std::string exe = dir + "/ctr_native_ap";
+	const std::string exe = dir + "/" AP_UPDATE_EXECUTABLE;
 	mkdir((dir + "/solo-runtime").c_str(), 0755);
 	mkdir((dir + "/solo").c_str(), 0755);
 	put(exe, "OLD EXE");
@@ -70,7 +70,7 @@ int main()
 	put(dir + "/solo/room.archipelago", "PLAYER SEED");
 
 	const std::vector<InstallFile> files = {
-		file("ctr_native_ap", "NEW EXE", true),
+		file(AP_UPDATE_EXECUTABLE, "NEW EXE", true),
 		file("ctr.apworld", "NEW WORLD"),
 		file("solo-runtime/RUNTIME.txt", "NEW ID"),
 		file("solo-runtime/ctr_solo.py", "NEW RUNTIME FILE"),

@@ -76,8 +76,44 @@ static inline unsigned AP_TrackerReqMask(int type, int colour)
 	}
 }
 
+// With slide boosts or Blue Fire apart, a rank is no number of Boost items any
+// more: name the first missing part. Returns how many parts are missing.
+static inline int AP_TrackerTreePart(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int rank, int racer,
+	char *out, size_t size)
+{
+	const AP_BoostTree *t = &env->boost_tree;
+	const AP_BoostState s = AP_WinLogicBoostState(wl, env, racer);
+	const int level = rank < AP_BR_USF ? rank : AP_BR_USF, slides = AP_BoostTreeRankSlides(t, rank);
+	const int missing = (s.level < level) + (s.slides < slides) + (s.level + s.stage < rank && rank > AP_BR_USF);
+	if (s.level < level)
+		snprintf(out, size, "%s", AP_BoostTierName(t, level));
+	else if (s.slides < slides)
+		snprintf(out, size, "%d SLIDE BOOST%s", slides, slides == 1 ? "" : "S");
+	else
+		snprintf(out, size, "%s", AP_BoostTierName(t, rank));
+	return missing;
+}
+
+static inline void AP_TrackerTreeText(const AP_WinLogic *wl, const AP_WinLogicEnv *env, int rank, int racer,
+	const char *const *racers, char *out, size_t size)
+{
+	const AP_BoostTree *t = &env->boost_tree;
+	char part[32];
+	if (racer < 0 && (env->boost_mode == 2 || t->slides == AP_BT_PER_RACER || t->fire_tree == AP_BT_PER_RACER))
+	{
+		int fewest = 4;
+		for (int c = 0; c < AP_WinLogicRacers(env); ++c)
+		{
+			const int missing = AP_WinLogicDriveable(wl, env, c) ? AP_TrackerTreePart(wl, env, rank, c, part, sizeof part) : 4;
+			if (missing < fewest) { fewest = missing; racer = c; }
+		}
+	}
+	AP_TrackerTreePart(wl, env, rank, racer < 0 ? 0 : racer, part, sizeof part);
+	snprintf(out, size, "%s%sNEEDS %s", racer < 0 ? "" : racers[racer], racer < 0 ? "" : " ", part);
+}
+
 static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
-	const AP_WinLogicNode *leaf, const char *const racers[16], char *out, size_t size)
+	const AP_WinLogicNode *leaf, const char *const *racers, char *out, size_t size)
 {
 	static const char *const upgrades[] = {
 		"STAT", "TOP SPEED", "ACCELERATION", "SPEED AND ACCEL", "TURNING",
@@ -95,7 +131,7 @@ static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinL
 		else
 		{
 			int fewest = 4;
-			for (int c = 0; c < 16; ++c)
+			for (int c = 0; c < AP_WinLogicRacers(env); ++c)
 			{
 				if (!AP_WinLogicCap(wl, env, boost, c)) continue;
 				unsigned need = 7u ^ AP_WinLogicStatUpgrades(wl, env, c, stats);
@@ -112,6 +148,8 @@ static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinL
 		else
 			snprintf(out, size, "NEEDS %s %s", upgrades[missing], upgrade);
 	}
+	else if (env->boost_tree.max_slides || env->boost_tree.slides || env->boost_tree.blue_fire || env->boost_tree.fire_tree)
+		AP_TrackerTreeText(wl, env, boost, racer, racers, out, size);
 	else if (racer >= 0)
 		snprintf(out, size, "%s NEEDS %d BOOST%s", racers[racer], boost, boost == 1 ? "" : "S");
 	else if (env->boost_mode == 2)
@@ -121,7 +159,7 @@ static inline void AP_TrackerCapabilityText(const AP_WinLogic *wl, const AP_WinL
 }
 
 static inline void AP_TrackerItemGateText(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
-	const AP_WinLogicNode *leaf, const char *const racers[16], const int64_t *letters,
+	const AP_WinLogicNode *leaf, const char *const *racers, const int64_t *letters,
 	char *out, size_t size)
 {
 	unsigned mask = 0;
@@ -132,10 +170,16 @@ static inline void AP_TrackerItemGateText(const AP_WinLogic *wl, const AP_WinLog
 			snprintf(out, size, "NEEDS MASK");
 			return;
 		}
-		for (int racer = 0; racer < 16; ++racer)
-			if (wl->ids[leaf->b] == AP_WL_UNLOCK_ITEM[racer])
+		for (int racer = 0; racer < AP_WinLogicRacers(env); ++racer)
+			if (wl->ids[leaf->b] == AP_WinLogicUnlockItem(env, racer))
 			{
 				snprintf(out, size, "UNLOCK %s", racers[racer]);
+				return;
+			}
+		for (int i = env->custom_racers; i < env->custom_racers + env->custom_rivals; ++i)
+			if (wl->ids[leaf->b] == env->custom_racer_item[i] + AP_CUSTOM_RACER_ITEM_RIVAL)
+			{
+				snprintf(out, size, "NEEDS RIVAL: %s", racers[AP_CUSTOM_RACER_FIRST + i]);
 				return;
 			}
 	}
@@ -173,7 +217,7 @@ static inline void AP_TrackerItemGateText(const AP_WinLogic *wl, const AP_WinLog
 }
 
 static inline void AP_TrackerLogicReason(const AP_WinLogic *wl, const AP_WinLogicEnv *env,
-	long code, const char *const racers[16], const int64_t *letters, char *out, size_t size)
+	long code, const char *const *racers, const int64_t *letters, char *out, size_t size)
 {
 	out[0] = '\0';
 	if (wl->state != AP_WL_VALID || env->unreliable) return;

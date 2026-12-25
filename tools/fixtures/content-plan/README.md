@@ -277,3 +277,24 @@ apworld PR). Country Speedway has 14 spots, numbers 1 to 15 without 6, and its
 package has no weapon crates, so every box it has comes from the spot file.
 `test-content-plan.cpp` checks codes, numbers (with the gap), positions and the
 boost spots, and three refusals.
+
+`final-two-races.json` is slot data the paired apworld emitted (0.4.0 options
+`oxide_final_rivals: duel`, `oxide_final_format: two_races`, no Relics asked):
+the Final Challenge against N. Oxide on Cortex Vortex, then Oxide Station.
+`test-content-features.cpp` checks the record and its refusals, and
+`test-expanded-boss.cpp` races it, with a retry from the first race.
+
+`racer-team.json` is slot data the paired apworld emitted (0.4.0 options
+`team_mode: custom` with Velo, Crash, Ripper Roo and Polar, one more custom
+racer as a rival, Character Unlocks, Hit Character and per-racer Boost and
+stats). `test-content-features.cpp` checks the record and its refusals.
+
+`team-classes.json` (`team_mode: bandicoots`, `team_classes` for Coco and Polar,
+`starting_stat_class: turning` for Crash) and `combined-racers.json`
+(`team_mode: misfits`, `progressive_characters`, stats per racer) come from the
+same generator and are checked by the same test.
+
+`tree-bundle.json` (five slide boosts and both Blue Fire stages in one item line
+per racer), `tree-shared.json` (two slide boosts, Blue Fire from super pads only,
+each with a shared line) and `tree-slides.json` (Progressive Boost off, slide
+boosts per racer) come from the same generator and are checked by the same test.

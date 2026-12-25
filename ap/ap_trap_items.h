@@ -30,7 +30,7 @@
 // Highest registered trap item index. The verifier's
 // inventory projection is sized from this, so the table growing at the top does
 // not need a second edit somewhere else.
-#define AP_TRAP_ITEM_INDEX_MAX 214
+#define AP_TRAP_ITEM_INDEX_MAX 270
 
 typedef struct
 {
@@ -73,6 +73,9 @@ static const AP_TrapItemRow AP_TRAP_ITEM_MAP[] = {
 	{212, AP_TRAP_LIMP_MODE},
 	{213, AP_TRAP_STUCK_STEERING},
 	{214, AP_TRAP_WUMPA_LEAK},
+	{268, AP_TRAP_CLASSIC_GTA},
+	{269, AP_TRAP_WRONG_KART_GAME},
+	{270, AP_TRAP_TILT_PANIC},
 };
 
 #define AP_TRAP_ITEM_MAP_COUNT \
@@ -157,6 +160,9 @@ static const char *const AP_TRAP_EFFECT_KEY[AP_TRAP_EFFECT_COUNT] = {
 	"limp_mode",
 	"stuck_steering",
 	"wumpa_leak",
+	"classic_gta",
+	"wrong_kart_game",
+	"tilt_panic",
 };
 
 // First slot_data schema whose seeds carry `trap_identities` and must be read

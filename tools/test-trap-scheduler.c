@@ -793,6 +793,9 @@ static const TrapIdRow TRAP_IDS[] = {
 	{35010212, AP_TRAP_LIMP_MODE, 1},
 	{35010213, AP_TRAP_STUCK_STEERING, 1},
 	{35010214, AP_TRAP_WUMPA_LEAK, 1},
+	{35010268, AP_TRAP_CLASSIC_GTA, 1},
+	{35010269, AP_TRAP_WRONG_KART_GAME, 1},
+	{35010270, AP_TRAP_TILT_PANIC, 1},
 };
 #define TRAP_ID_COUNT ((int)(sizeof TRAP_IDS / sizeof TRAP_IDS[0]))
 
@@ -829,7 +832,7 @@ static void case_item_id_map(void)
 {
 	int i, idx;
 
-	expect("the table holds all trap identities", AP_TRAP_ITEM_MAP_COUNT, 29);
+	expect("the table holds all trap identities", AP_TRAP_ITEM_MAP_COUNT, 32);
 
 	for (i = 0; i < TRAP_ID_COUNT; i++)
 	{
@@ -858,7 +861,7 @@ static void case_item_id_map(void)
 		int buildable = 0;
 		for (i = 0; i < TRAP_ID_COUNT; i++)
 			buildable += AP_TrapItemIsBuildable(TRAP_IDS[i].effect);
-		expect("all identities are buildable", buildable, 29);
+		expect("all identities are buildable", buildable, 32);
 	}
 
 	// No two identities share an effect, which a copy-paste slip in the table would
@@ -894,8 +897,8 @@ static void case_item_id_map(void)
 				wrong++;
 			traps += AP_TrapItemIndexIsTrap(idx);
 		}
-		expect("no index in 0..193 is misclassified", wrong, 0);
-		expect("exactly 29 indices are traps", traps, 29);
+		expect("no index through Tilt Panic is misclassified", wrong, 0);
+		expect("exactly 32 indices are traps", traps, 32);
 	}
 }
 
@@ -916,7 +919,7 @@ static void case_shipped_identity_receipt(void)
 		expect("every identity is accepted by the registry",
 		       AP_TrapSchedReceive(&s, effect) >= 0, 1);
 	}
-	expect("all 29 fit in the registry", slots_used(&s), 29);
+	expect("all 32 fit in the registry", slots_used(&s), 32);
 
 	run_ms(&s, &w, 2000);
 	drain(&s);
@@ -1129,13 +1132,14 @@ static void case_complete_roster(void)
 		AP_TRAP_ALWAYS_JUMPING, AP_TRAP_NO_DRIFTING, AP_TRAP_RIVAL_SURGE,
 		AP_TRAP_MUD_SEASON, AP_TRAP_LIMP_MODE, AP_TRAP_STUCK_STEERING,
 		AP_TRAP_WUMPA_LEAK,
+		AP_TRAP_CLASSIC_GTA, AP_TRAP_WRONG_KART_GAME, AP_TRAP_TILT_PANIC,
 	};
 	int i;
 
 	AP_TrapSchedReset(&s);
 	for (i = 0; i < (int)(sizeof active / sizeof active[0]); i++)
 		expect("implemented effect is active", AP_TrapSchedIsEnabled(&s, active[i]), 1);
-	expect("the roster is twenty active effects",
+	expect("every roster effect is active",
 	       (int)(sizeof active / sizeof active[0]), AP_TRAP_EFFECT_COUNT);
 }
 
@@ -2565,8 +2569,29 @@ static void case_pause_accessibility_connect_reset_no_leak(void)
 	       AP_TrapEffectVisible(AP_TrapSchedActive(&s, AP_TRAP_MIRROR_MODE), race.paused), 1);
 }
 
+static void case_expanded_traps(void)
+{
+	AP_TrapSched s;
+	AP_TrapWorld w = world_in(AP_TRAP_CTX_RACE);
+	AP_TrapSchedReset(&s);
+	AP_TrapSchedReceive(&s, AP_TRAP_CLASSIC_GTA);
+	AP_TrapSchedReceive(&s, AP_TRAP_TILT_PANIC);
+	AP_TrapSchedReceive(&s, AP_TRAP_WRONG_KART_GAME);
+	run_ms(&s, &w, 2000);
+	expect("overhead camera fires", AP_TrapSchedActive(&s, AP_TRAP_CLASSIC_GTA), 1);
+	expect("Tilt cannot stack with GTA", AP_TrapSchedActive(&s, AP_TRAP_TILT_PANIC), 0);
+	expect("locked slides keep drift effect armed", AP_TrapSchedArmedCount(&s, AP_TRAP_WRONG_KART_GAME), 1);
+	w.conditions = AP_TRAP_COND_CAN_SLIDE;
+	run_ms(&s, &w, 2000);
+	expect("unlocked slides release drift effect", AP_TrapSchedActive(&s, AP_TRAP_WRONG_KART_GAME), 1);
+	run_ms(&s, &w, 14000);
+	expect("overhead camera expires", AP_TrapSchedActive(&s, AP_TRAP_CLASSIC_GTA), 0);
+	expect("deferred Tilt fires at bit 31", AP_TrapSchedActive(&s, AP_TRAP_TILT_PANIC), 1);
+}
+
 int main(void)
 {
+	case_expanded_traps();
 	case_warning_then_fire();
 	case_armed_on_ineligible_receipt();
 	case_demo_camera_waits_for_safe_target();

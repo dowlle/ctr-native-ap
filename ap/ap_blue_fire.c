@@ -5,6 +5,12 @@
 #include "ap_blue_fire.h"
 #include "ap_blue_fire_logic.h"
 #include "ap_capability.h"
+#ifdef CTR_EXPANDED_AP
+#include "ap_helpers_host.h"
+#define AP_FlameSwap AP_FlameHostSwap
+#else
+#define AP_FlameSwap(where, to, from) LoadImage(where, to)
+#endif
 
 // Palette data and NTSC VRAM positions adapted from Retro-Fueled's Blue Fire
 // implementation. This is the visual half of the tier-3 mechanical capstone;
@@ -58,13 +64,13 @@ void AP_BlueFireTick(struct GameTracker *gGT)
 		g_apBlueFirePaletteState = AP_BLUE_FIRE_PALETTE_UNKNOWN;
 		break;
 	case AP_BLUE_FIRE_ACTION_RED:
-		LoadImage(&g_apFlamesPos, g_apRedFlamesClut);
-		LoadImage(&g_apPlumesPos, g_apRedPlumesClut);
+		AP_FlameSwap(&g_apFlamesPos, g_apRedFlamesClut, g_apBlueFlamesClut);
+		AP_FlameSwap(&g_apPlumesPos, g_apRedPlumesClut, g_apBluePlumesClut);
 		g_apBlueFirePaletteState = AP_BLUE_FIRE_PALETTE_RED;
 		break;
 	case AP_BLUE_FIRE_ACTION_BLUE:
-		LoadImage(&g_apFlamesPos, g_apBlueFlamesClut);
-		LoadImage(&g_apPlumesPos, g_apBluePlumesClut);
+		AP_FlameSwap(&g_apFlamesPos, g_apBlueFlamesClut, g_apRedFlamesClut);
+		AP_FlameSwap(&g_apPlumesPos, g_apBluePlumesClut, g_apRedPlumesClut);
 		g_apBlueFirePaletteState = AP_BLUE_FIRE_PALETTE_BLUE;
 		break;
 	default:

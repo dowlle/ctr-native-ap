@@ -30,6 +30,9 @@ enum
 	AP_UPD_FAILED_RESTORE   // swap failed AND the undo failed: previous files wait as .old copies
 };
 
+// 0 when this build has no release line of its own (ap_update_names.h): startup
+// and the check then do nothing.
+int ap_update_enabled(void);
 // Before startup: the folder the game reads its assets from (the Cortex Vortex
 // files install under it). An empty or relative path keeps <exe folder>/assets.
 void ap_update_set_asset_dir(const char *dir);

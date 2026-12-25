@@ -1814,8 +1814,8 @@ for name, change in [
 assert "final_only_venue_v1" in lap_boss_base["content_plan"]["required_features"]
 # A plan with laps off that declares the feature.
 alter("lap-feature on a plan without laps", lambda p: p["required_features"].append("lap_checks_v1"))
-# One generator row 2: Gem Cups first, surface items and relic checks that
-# follow the item counts, then forgeries of each.
+# One generator row 2: Gem Cups first, surface items and independent relic
+# checks, then forgeries of each.
 from worlds.ctr.test.test_content_plan_row2 import plan_options, relic_options
 row2_base = None
 for count in (1, 3, 5, 7):
@@ -1866,7 +1866,10 @@ for name, change in [
         ("surface pack dropped together", row2_drop_all_surface),
         ("surface feature dropped", lambda p: p["required_features"].remove("surface_items_v1")),
         ("surface extra copy", lambda p: row2_row(p, 35010021).update(extra=1, remaining=2, receipt_cap=2)),
-        ("relic feature dropped", lambda p: p["required_features"].remove("relic_tier_checks_v1")),
+        ("relic feature dropped", lambda p: p["required_features"].remove("relic_time_checks_v1")),
+        ("relic selection incomplete", lambda p: p["track_checks"]["relic_time_checks"].pop("gold")),
+        ("relic selection nonboolean", lambda p: p["track_checks"]["relic_time_checks"].update(gold=1)),
+        ("relic selection forged", lambda p: p["track_checks"]["relic_time_checks"].update(gold=False)),
         ("relic check dropped", row2_extra_relic_check),
         ]:
     row2_alter(name, change)

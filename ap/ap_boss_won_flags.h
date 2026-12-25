@@ -61,7 +61,9 @@
 #define AP_BOSS_WON_BOSS_ALL   0x0Fu
 #define AP_BOSS_WON_OXIDE_FIRST 0x10u
 #define AP_BOSS_WON_PRESENT    0x20u
-#define AP_BOSS_WON_ALL        0x3Fu
+// The surprise finalists stood on the starting grid once: their names may show.
+#define AP_BOSS_WON_FINAL_SEEN 0x40u
+#define AP_BOSS_WON_ALL        0x7Fu
 #define AP_BOSS_WON_BIT(b) \
 	(((b) >= 0 && (b) < AP_BOSS_WON_BOSS_COUNT) ? (1u << (b)) : 0u)
 

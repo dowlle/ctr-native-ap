@@ -127,6 +127,7 @@ public:
 	void set_set_reply_handler(std::function<void(const std::string &, const nlohmann::json &, const nlohmann::json &)> h) { set_reply_ = std::move(h); }
 	void set_items_received_handler(std::function<void(const std::list<NetworkItem> &)> h) { items_received_ = std::move(h); }
 	void set_location_checked_handler(std::function<void(const std::list<int64_t> &)> h) { location_checked_ = std::move(h); }
+	void set_print_json_handler(std::function<void(const nlohmann::json &)>) {}
 	void set_bounced_handler(std::function<void(const nlohmann::json &)> h) { bounced_ = std::move(h); }
 
 	// ── outbound (recorded) ──

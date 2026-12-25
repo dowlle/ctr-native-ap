@@ -1,0 +1,487 @@
+diff --git a/platform/config/native_config.c b/platform/config/native_config.c
+index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476dd2f55f6f 100644
+--- a/platform/config/native_config.c
++++ b/platform/config/native_config.c
+@@ -281,6 +281,16 @@ const ConfigEntry g_configEntries[] = {
+         .type = CFG_BOOL,
+         .valuePtr = &g_config.skipIntro
+     },
++#if defined(CTR_EXPANDED_AP)
++    {
++        .section = CONFIG_SECTION_GENERAL,
++        .key = "discord_status",
++        .availableDuringPause = true,
++        .lngKey = LNG_EXPANDED_CONFIG_DISCORD_STATUS,
++        .type = CFG_BOOL,
++        .valuePtr = &g_config.discordStatus
++    },
++#endif
+     {
+         .section = CONFIG_SECTION_GENERAL,
+         .key = "skip_podium_ceremonies",
+@@ -372,6 +382,17 @@ const ConfigEntry g_configEntries[] = {
+         .step = 1,
+         .intSuffix = ""
+     },
++    {
++        .section = CONFIG_SECTION_RACE,
++        .key = "arcade_drift_boosts",
++        .lngKey = LNG_EXPANDED_CONFIG_ARCADE_DRIFT_BOOSTS,
++        .type = CFG_INT,
++        .valuePtr = &g_config.arcadeDriftBoosts,
++        .min = 1,
++        .max = 5,
++        .step = 1,
++        .intSuffix = ""
++    },
+     {
+         .section = CONFIG_SECTION_RACE,
+         .key = "bot_selection_mode",
+@@ -752,6 +773,57 @@ const ConfigEntry g_configEntries[] = {
+ 
+ const int g_numConfigEntries = sizeof(g_configEntries) / sizeof(g_configEntries[0]);
+ 
++#if defined(CTR_EXPANDED_AP)
++static NativeConfig s_localConfig;
++static bool s_usingAPRules;
++
++// Use one policy for the AP menu, the running game and every config.ini save.
++// Presentation and controls keep their normal live values on both sides.
++bool NativeConfig_APRule(const ConfigEntry *e)
++{
++    if (e->type == CFG_ACTION || e->type == CFG_SUBSECTION) { return false; }
++    if (!strcmp(e->section, CONFIG_SECTION_GENERAL))
++    {
++        return e->valuePtr != &g_config.skipIntro && e->valuePtr != &g_config.skipPodiumCeremonies;
++    }
++    if (!strcmp(e->section, CONFIG_SECTION_ADVENTURE))
++    {
++        return e->valuePtr != &g_config.skipHints && e->valuePtr != &g_config.bossCutscenes &&
++               e->valuePtr != &g_config.saveAnywhere;
++    }
++    return !strcmp(e->section, CONFIG_SECTION_RACE) || !strcmp(e->section, CONFIG_SECTION_MULTIPLAYER) ||
++           !strcmp(e->section, CONFIG_SECTION_MASKS) || !strcmp(e->section, CONFIG_SECTION_VEHICLE) ||
++           !strcmp(e->section, CONFIG_SECTION_WEAPONS) || !strcmp(e->section, CONFIG_SECTION_UNLOCKS) ||
++           !strcmp(e->section, CONFIG_SECTION_DEVELOPER_HACKS);
++}
++
++static void NativeConfig_CopyRules(const NativeConfig *source)
++{
++    for (int i = 0; i < g_numConfigEntries; ++i)
++    {
++        const ConfigEntry *e = &g_configEntries[i];
++        if (!NativeConfig_APRule(e)) { continue; }
++        const size_t offset = (const char *)e->valuePtr - (const char *)&g_config;
++        memcpy(e->valuePtr, (const char *)source + offset, e->type == CFG_BOOL ? sizeof(bool) : sizeof(int));
++    }
++}
++
++void NativeConfig_EnterAP(void)
++{
++    if (s_usingAPRules) { return; }
++    s_localConfig = g_config;
++    NativeConfig_CopyRules(&s_defaults);
++    s_usingAPRules = true;
++}
++
++void NativeConfig_LeaveAP(void)
++{
++    if (!s_usingAPRules) { return; }
++    NativeConfig_CopyRules(&s_localConfig);
++    s_usingAPRules = false;
++}
++#endif
++
+ // Developer hacks are an umbrella switch: while developerHacksEnabled is off,
+ // every other option in the section is restored to its default so a hidden
+ // option can never silently alter gameplay.
+@@ -843,6 +915,9 @@ static void *NativeConfig_ConfigDestination(const ConfigEntry *entry, void *cont
+ 
+ ConfigLoadResult NativeConfig_ReadPresetDefaults(const char *path)
+ {
++#if defined(CTR_EXPANDED_AP)
++    if (s_usingAPRules) { return CONFIG_LOAD_INVALID; }
++#endif
+     NativeConfig candidate = g_config;
+     ConfigLoadResult result = NativeConfig_ReadFile(path, &candidate, NativeConfig_ConfigDestination,
+                                                      g_configEntries, g_numConfigEntries, CONFIG_PARSE_STRICT,
+@@ -888,6 +963,9 @@ static bool NativeConfig_AnyRead(const char *section, const bool *entryRead)
+ 
+ ConfigLoadResult NativeConfig_Load(void)
+ {
++#if defined(CTR_EXPANDED_AP)
++    if (s_usingAPRules) { return CONFIG_LOAD_INVALID; }
++#endif
+     printf("[Config] Base:       %s\n", NativeAssets_GetBaseDir());
+     char path[512];
+     NativePath_Join(path, sizeof(path), NativeStr8_FromCString(NativeAssets_GetBaseDir()), NATIVE_STR8_LIT("config.ini"));
+@@ -944,7 +1022,14 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
+             lastSection = e->section;
+         }
+ 
+-        if (!NativeConfig_WriteValue(file, e, e->valuePtr, NativeConfig_LanguageNameOverride))
++        const void *value = e->valuePtr;
++#if defined(CTR_EXPANDED_AP)
++        if (s_usingAPRules && NativeConfig_APRule(e))
++        {
++            value = NativeConfig_ConfigDestination(e, &s_localConfig);
++        }
++#endif
++        if (!NativeConfig_WriteValue(file, e, value, NativeConfig_LanguageNameOverride))
+         {
+             return false;
+         }
+diff --git a/platform/config/native_config_defaults.inc b/platform/config/native_config_defaults.inc
+index 74afbb5b928c1e53cc1d1336e272107784ba5cf4..95b5a355812c5f419b2c759b5a7cca4c72caa8df 100644
+--- a/platform/config/native_config_defaults.inc
++++ b/platform/config/native_config_defaults.inc
+@@ -3,6 +3,7 @@
+ .voiceLanguage = NATIVE_LANGUAGE_ENGLISH,
+ .retailTextPriority = RETAIL_TEXT_PRIORITY_EXPANDED,
+ .skipIntro = false,
++.discordStatus = false,
+ .rememberCamera = false,
+ .loadingScreen = LOADING_SCREEN_VANILLA,
+ .menuAnimationSpeed = MENU_ANIMATION_SPEED_VANILLA,
+@@ -24,6 +25,7 @@
+ .turnMultiplier = 100,
+ .jumpMultiplier = 100,
+ .reserveMultiplier = 100,
++.arcadeDriftBoosts = 3,
+ .missileSpeedMultiplier = 100,
+ .bombSpeedMultiplier = 100,
+ .warpballSpeedMultiplier = 100,
+diff --git a/platform/native_checkpoint.c b/platform/native_checkpoint.c
+index 98d4184996843a5bd12802a01c37fef7802c56a8..dc1604bf2c56b54e0dd69ad8eba9bf2ef31b9f26 100644
+--- a/platform/native_checkpoint.c
++++ b/platform/native_checkpoint.c
+@@ -1,4 +1,7 @@
+ #include "platform/native_checkpoint.h"
++#if defined(CTR_AP_LAP_UPLOAD)
++#include <platform/archipelago_laps.h>
++#endif
+ #include <platform/native_audio.h>
+ 
+ #include <common.h>
+@@ -2296,6 +2299,9 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
+ 
+ 	RenderHistory_Reset();
+ 	// Stop writes to the outgoing arena before replacing it and the driver selections.
++#if defined(CTR_AP_LAP_UPLOAD)
++	APLaps_LeaveTrack();
++#endif
+ 	LOAD_FinishCharacterModelBuilds();
+ 
+ 	// The next HOWL update rebinds music after all song pointers are relocated.
+diff --git a/platform/native_credits.c b/platform/native_credits.c
+index 19cfacb8f4bbd6eb91ed53264b091989c28c9045..a7ad29501d64024d70b39174e9521a84ef75c374 100644
+--- a/platform/native_credits.c
++++ b/platform/native_credits.c
+@@ -42,8 +42,9 @@ void NativeCredits_Release(void)
+ 	s_creditDocument = (toml_result_t){0};
+ }
+ 
+-const struct NativeCredits *NativeCredits_Load(void)
++const struct NativeCredits *NativeCredits_LoadText(void)
+ {
++	if (s_credits.lines) { return NULL; }
+ 	const char *base = SDL_GetBasePath();
+ 	char *path = NULL;
+ 	if (!base || SDL_asprintf(&path, "%sresources/credits/expanded.toml", base) < 0)
+@@ -65,6 +66,12 @@ const struct NativeCredits *NativeCredits_Load(void)
+ 		NativeCredits_Release();
+ 		return NULL;
+ 	}
+-	s_credits.logo = NativeCredits_LoadLogo(base);
++	return &s_credits;
++}
++
++const struct NativeCredits *NativeCredits_Load(void)
++{
++	if (!NativeCredits_LoadText()) { return NULL; }
++	s_credits.logo = NativeCredits_LoadLogo(SDL_GetBasePath());
+ 	return &s_credits;
+ }
+diff --git a/platform/native_gpu.c b/platform/native_gpu.c
+index c91c37cbaa61dfe818ec63e09823bd7697f42041..7ef881377a6adb3f6a929b7d755854dda6f9c96d 100644
+--- a/platform/native_gpu.c
++++ b/platform/native_gpu.c
+@@ -12,6 +12,7 @@
+ #include <platform/graphics/native_text_vertices.h>
+ #include <platform/graphics/native_level_faces.h>
+ #include <platform/graphics/native_model_stream.h>
++#include <platform/graphics/native_tint.h>
+ #include <platform/graphics/native_projected_quad.h>
+ #include "platform/native_gpu.h"
+ 
+@@ -548,6 +549,9 @@ void MakeTexcoordQuad(GrVertex *vertex, const u8 *uv0, const u8 *uv1, const u8 *
+ 	assert(uv2);
+ 	assert(uv3);
+ 
++#if defined(CTR_EXPANDED_AP)
++	dither |= (u8)(NativeTint_FromPage((u16)page) << 1);
++#endif
+ 	const u8 bright = 2;
+ 	const short texPage = GetTPageBase(page);
+ 
+@@ -601,6 +605,9 @@ void MakeTexcoordTriangle(GrVertex *vertex, const u8 *uv0, const u8 *uv1, const
+ 	assert(uv1);
+ 	assert(uv2);
+ 
++#if defined(CTR_EXPANDED_AP)
++	dither |= (u8)(NativeTint_FromPage((u16)page) << 1);
++#endif
+ 	const u8 bright = 2;
+ 	const short texPage = GetTPageBase(page);
+ 
+@@ -931,6 +938,11 @@ internal bool NativeGpu_RectOverlaps(int ax, int ay, int aw, int ah, int bx, int
+ internal bool NativeGpu_TPageOverlapsActiveDrawPage(int tpage)
+ {
+ 	if (s_gpu.overrideTexture != 0) { return false; }
++#if defined(CTR_EXPANDED_AP)
++	// AP crates use direct-colour extension pages below both PS1 draw
++	// buffers. Aliasing a draw page here would force framebuffer copies.
++	if (tpage & TPAGE_EXTENSION_BIT) { return false; }
++#endif
+ 	const int pageX = (tpage & 0xf) << 6;
+ 	const int pageY = (tpage & 0x10) ? 0x100 : 0;
+ 	const int pageW = 0x100;
+diff --git a/platform/native_input.c b/platform/native_input.c
+index 45cb54a10ddeda3f1a92d9681c4ca6581524a4d6..2066cf1695b3226c884cb5dcd898267458c3c015 100644
+--- a/platform/native_input.c
++++ b/platform/native_input.c
+@@ -1,4 +1,7 @@
+ #include <platform/native_input.h>
++#ifdef CTR_EXPANDED_AP
++#include <platform/text/native_text_edit.h>
++#endif
+ 
+ #include <macros.h>
+ 
+@@ -411,6 +414,11 @@ internal u16 NativeInput_ReadKeyboard(int device)
+ // up to the caller.
+ internal s32 NativeInput_KeyboardSuppressed(void)
+ {
++#ifdef CTR_EXPANDED_AP
++	// SDL text owns the keyboard during entry. Leave a physical pad live for
++	// accepting or cancelling without interpreting typed keys as buttons.
++	if (NativeTextEdit_Result() != NATIVE_TEXT_EDIT_IDLE) { return 1; }
++#endif
+ 	if (s_keyboardState == NULL)
+ 	{
+ 		return 0;
+diff --git a/platform/native_platform.c b/platform/native_platform.c
+index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b5484fcd8 100644
+--- a/platform/native_platform.c
++++ b/platform/native_platform.c
+@@ -10,6 +10,12 @@
+ #include "platform/native_input.h"
+ #include "platform/config/native_config.h"
+ #include "platform/native_log.h"
++#if defined(CTR_EXPANDED_AP)
++#include <game/adventure-rules/ArchipelagoSession.h>
++#include <platform/archipelago_card.h>
++#include <platform/archipelago_solo.h>
++#include "native_build_info.h"
++#endif
+ #include "platform/native_perf.h"
+ #include "platform/native_tick_trace.h"
+ #include "platform/native_renderer.h"
+@@ -163,7 +169,9 @@ global_variable int s_platformInitialized = 0;
+ 
+ internal void Platform_GetWindowName(const char *appName, char *buffer, size_t bufferSize)
+ {
+-#ifdef CTR_INTERNAL
++#if defined(CTR_EXPANDED_AP)
++	snprintf(buffer, bufferSize, "%s | Archipelago %s", appName, NativeBuildInfo_GetTitleVersion());
++#elif defined(CTR_INTERNAL)
+ 	snprintf(buffer, bufferSize, "%s | Internal", appName);
+ #else
+ 	snprintf(buffer, bufferSize, "%s", appName);
+@@ -194,17 +202,7 @@ internal void Platform_UpdateCursorVisibility(void)
+ 	}
+ }
+ 
+-internal void Platform_HandleFullscreenToggle(void)
+-{
+-	bool fullscreen = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
+-
+-	g_config.fullscreen = !fullscreen;
+-	SDL_SetWindowFullscreen(g_window, g_config.fullscreen);
+-	SDL_GetWindowSize(g_window, &g_windowWidth, &g_windowHeight);
+-	Platform_UpdateCursorVisibility();
+-	NativeRenderer_ResetDevice();
+-	NativeConfig_Save();
+-}
++#include "graphics/native_fullscreen.c"
+ 
+ internal void Platform_UpdateHostAltKeyState(const s32 key, const s8 down)
+ {
+@@ -348,11 +346,24 @@ void Platform_Init(const char *title, int width, int height)
+ 		return;
+ 	}
+ 
++	Platform_InitFullscreen();
+ 	atexit(Platform_Shutdown);
+ 	Platform_UpdateCursorVisibility();
+ 	Platform_InputInit();
+ }
+ 
++#if defined(CTR_EXPANDED_AP)
++// The transport's log sink (ap_net.cpp declares it extern "C"). Each message
++// carries its own newline. The transport calls it only on the game thread.
++void AP_LogLine(const char *msg)
++{
++	if (msg != NULL)
++	{
++		Platform_Log("%s", msg);
++	}
++}
++#endif
++
+ void Platform_Shutdown(void)
+ {
+ 	if (s_platformInitialized == 0)
+@@ -361,6 +372,11 @@ void Platform_Shutdown(void)
+ 	}
+ 
+ 	s_platformInitialized = 0;
++#if defined(CTR_EXPANDED_AP)
++	ArchipelagoSession_Close();
++	ArchipelagoSolo_Shutdown();
++	APCard_Close();
++#endif
+ 	// A preview helper must not outlive the game, or hold the review folder open.
+ 	NativeTrackPreview_CancelCapture();
+ #if defined(CTR_INTERNAL)
+@@ -391,16 +407,7 @@ void Platform_BeginFrame(void)
+ 	// Keep the renderer's live filtering flag synchronized with the persisted option.
+ 	g_cfg_bilinearFiltering = g_config.textureFiltering ? 1 : 0;
+ 
+-	// Sync g_config.fullscreen with actual window state.
+-	bool isFullscreen = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
+-	if (g_config.fullscreen != isFullscreen)
+-	{
+-		SDL_SetWindowFullscreen(g_window, g_config.fullscreen);
+-		SDL_GetWindowSize(g_window, &g_windowWidth, &g_windowHeight);
+-		Platform_UpdateCursorVisibility();
+-		NativeRenderer_ResetDevice();
+-		s_refreshDirty = true;
+-	}
++	Platform_SyncFullscreen();
+ 	const enum NativePresentationMode mode = NativePresentation_Mode();
+ 	if (mode != s_visualMode)
+ 	{
+diff --git a/platform/native_renderer.c b/platform/native_renderer.c
+index 497d280d7687939d6a4b7280d293f64287058487..4624641f1881048977ffd8173969de5acca5ff9d 100644
+--- a/platform/native_renderer.c
++++ b/platform/native_renderer.c
+@@ -10,6 +10,7 @@
+ #include <SDL3/SDL.h>
+ 
+ #include "platform/native_gpu.h"
++#include <platform/graphics/native_tint.h>
+ #include <platform/graphics/native_level_faces.h>
+ #include <platform/graphics/native_model_stream.h>
+ #include "platform/native_glad.h"
+@@ -1208,7 +1209,7 @@ GLint u_viewPaletteLoc;
+ 	    "			color = v_format < 0.0 ? anisotropicTextureSample(v_texcoord.xy) : bilinearTextureSample(v_texcoord.xy);\n"                             \
+ 	    "			if(discardForSemiTransPass(sampledVisible, sampledStp, sampledNonStp)) { discard; }\n"                                                   \
+ 	    "		} else { color = nearestTextureSample(v_texcoord.xy); }\n"                                                                                 \
+-	    "		fragColor = dither(tone(color * v_color));\n"                                                                                                    \
++	    "		fragColor = dither(tone(tintColor(color * v_color, v_tint)));\n" \
+ 	    "		fragColor.a = (psxDrawMaskSet != 0 || (psxTextureOutputStp != 0 && sampledStp >= 0.5)) ? 1.0 : 0.0;\n"                                     \
+ 	    "#if __VERSION__ >= 330\n" \
+ 	    "		blendWeight = vec4(v_mixedStp != 0 && sampledStp >= 0.5 && sampledNonStp < 0.5 ? 0.5 : 1.0);\n" \
+@@ -1231,6 +1232,7 @@ global_variable const char *gpu_shader_common = "	varying vec4 v_texcoord;\n"
+                                                 "	noperspective varying vec2 v_ditherCoord;\n"
+                                                 "	flat varying vec4 v_page_clut;\n"
+                                                 "	flat varying int v_mixedStp;\n"
++                                                "	flat varying int v_tint; // enum NativeTint, above the dither bit of a_texcoord.w\n"
+                                                 "	flat varying float v_format;\n";
+ 
+ const char *gte_shader_psx = GPU_FRAGMENT_SAMPLE_SHADER;
+@@ -1326,6 +1328,7 @@ const char *gte_shader_32_rgba = "	uniform sampler2D s_texture;\n"
+ 	"        vec2 offset = vec2(ivec2(int(b.y << 16), int(b.y)) >> 16);\n" \
+ 	"        uint uv = corner == 2 ? c.y : c.x >> (16 * corner);\n" \
+ 	"        v_texcoord = vec4(uv & 255u, (uv >> 8) & 255u, 2.0, (c.y >> 16) & 255u);\n" \
++	"        v_tint = 0;\n" \
+ 	"        vec4 p;\n" \
+ 	"        if ((c.y & 0x01000000u) != 0u) {\n" \
+ 	"            p = vec4(texelFetch(levelPoints, slot).xyz, 1.0);\n" \
+@@ -1347,6 +1350,8 @@ const char *gte_shader_32_rgba = "	uniform sampler2D s_texture;\n"
+ 	"            return;\n" \
+ 	"        }\n" \
+ 	"        v_texcoord = a_texcoord;\n" \
++	"        v_tint = int(v_texcoord.w * 0.5);\n" \
++	"        v_texcoord.w -= float(v_tint * 2);\n" \
+ 	"        v_texcoord.xy += a_extra.xy * 0.5;\n" \
+ 	"        v_color = a_color;\n" \
+ 	"        if (a_color.a > 0.0 && a_color.a < 1.0) {\n" \
+@@ -1465,7 +1470,7 @@ internal ShaderID NativeRenderer_Shader_Compile(const char *source, bool isPsxSh
+ 	}
+ 
+ 	const char *vs_list_psx[] = {version, GLSL_HEADER_VERT, extra_vs_defines, gpu_shader_common, GTE_VERTEX_SHADER};
+-	const char *fs_list_psx[] = {version, GLSL_HEADER_FRAG, extra_fs_defines, gpu_shader_common, GPU_DITHERING, source};
++	const char *fs_list_psx[] = {version, GLSL_HEADER_FRAG, extra_fs_defines, gpu_shader_common, GPU_DITHERING NATIVE_TINT_GLSL, source};
+ 	const char *vs_list_src[] = {
+ 	    version, GLSL_HEADER_VERT,
+ 	    extra_vs_defines,
+diff --git a/platform/native_replay_scheduler.c b/platform/native_replay_scheduler.c
+index 222befa16b906bae2dc3a5f2aa4caef3981db30c..b6ff7f5728777db3ef97f534ff062c394dcb8c21 100644
+--- a/platform/native_replay_scheduler.c
++++ b/platform/native_replay_scheduler.c
+@@ -734,8 +734,17 @@ internal s32 NativeReplayScheduler_MemcardActionBlocksRootSwitch(s16 action)
+ 	return (action != 0) && (action != MC_ACTION_GetInfo);
+ }
+ 
++#if defined(CTR_EXPANDED_AP)
++#include <platform/archipelago_card.h>
++#endif
+ internal s32 NativeReplayScheduler_MemcardIdleForRootSwitch(void)
+ {
++#if defined(CTR_EXPANDED_AP)
++	if (APCard_Active())
++	{
++		return 0;
++	}
++#endif
+ 	if (sdata == NULL)
+ 	{
+ 		return 1;
+@@ -1401,6 +1410,12 @@ int NativeReplayScheduler_IsCapturing(void)
+ 
+ int NativeReplayScheduler_RequestStart(void)
+ {
++#if defined(CTR_EXPANDED_AP)
++	if (APCard_Active())
++	{
++		return 0;
++	}
++#endif
+ 	if (s_mode == NATIVE_REPLAY_MODE_RECORD)
+ 	{
+ 		Platform_Log("[CTR Replay] report recording is already active\n");
+diff --git a/platform/native_savestate.c b/platform/native_savestate.c
+index 071dacae7a32c1df9cbf59648f94f26a24a2d322..2d1162815d681a109ebbbb2da8f7becc32fe28c8 100644
+--- a/platform/native_savestate.c
++++ b/platform/native_savestate.c
+@@ -164,8 +164,18 @@ void NativeSaveState_RequestLoad(void)
+ 	}
+ }
+ 
++#if defined(CTR_EXPANDED_AP)
++#include <platform/archipelago_card.h>
++#endif
+ void NativeSaveState_BeginFrame(void)
+ {
++#if defined(CTR_EXPANDED_AP)
++	if (APCard_Active())
++	{
++		s_quickLoadRequested = s_quickSaveRequested = 0;
++		return;
++	}
++#endif
+ 	if ((s_quickSaveRequested || s_quickLoadRequested) && AdventureSlots_WritePending())
+ 	{
+ 		return;

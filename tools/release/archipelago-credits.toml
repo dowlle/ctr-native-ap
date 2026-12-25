@@ -1,0 +1,29 @@
+"Thanks for playing" = ["CTR Archipelago"]
+"CTR Archipelago" = ["Randomizer design and development", "Appie"]
+"Original Randomizer Design" = ["Icebound777", "Taor"]
+"Archipelago" = [
+    "Cortex Vortex by Lockheart",
+    "Box art by JurnthReinal",
+    "Logo by Krista Corkos",
+    "and Christopher Wilson",
+    "Logo mesh from MMRecompRando",
+]
+"AP Mods" = [
+    "Always Jumping by AlienGenie",
+    "Retro-Fueled Boost by TheRedHotBR",
+    "Blue Fire palette by Avery",
+]
+"AP Libraries" = [
+    "apclientpp by black-sliver",
+    "and FelicitusNeko",
+    "wswrap by black-sliver",
+    "JSON by Niels Lohmann",
+    "WebSocket++ by Peter Thorson",
+    "Asio by Chris Kohlhoff",
+]
+"Play Solo" = [
+    "Archipelago by LLCoolDave",
+    "and Berserker66",
+    "CPython by the PSF",
+]
+"Community Testing" = ["CTR Archipelago testers", "and bug reporters"]
