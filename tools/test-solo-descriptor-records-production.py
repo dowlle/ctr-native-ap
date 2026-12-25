@@ -80,11 +80,13 @@ static std::set<std::string> g_installed; // MR2: versions the Relic pins are in
 std::set<std::string> AP_SoloInstalledVersionsByPins(const nlohmann::json &) { return g_installed; }
 namespace {
 '''
-for signature in ("bool SoloRootIsLink()", "std::string ReadSmallPlainFile(const fs::path &path, size_t limit)",
+for signature in ("std::string FileSha256(const fs::path &path)",
+                  "bool SoloRootIsLink()", "std::string ReadSmallPlainFile(const fs::path &path, size_t limit)",
                   "int WriteNewFile(const fs::path &path, const std::string &text)"):
     fixture += function(signature)
 fixture += between("// Keeps `json` as solo/<folder>/<name>; true once the file holds it.",
                    "// solo/needs-laps/<track key>__<revision>.json of a listed row")
+fixture += function("std::vector<fs::path> LooseFolders(")
 fixture += function("bool PinnedFilePresent(const std::string &key, const nlohmann::json &pin)")
 fixture += function("bool HiddenTrackDescriptor(")
 fixture += "}\n"

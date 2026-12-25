@@ -277,6 +277,7 @@ public:
 	}
 	void test_set_checked(const std::set<int64_t> &s) { checked_ = s; }
 	void set_receive_own_locations(bool enabled) { receiveOwnLocations_ = enabled; }
+	bool get_receive_own_locations() const { return receiveOwnLocations_; }
 	void test_set_missing(const std::set<int64_t> &s) { missing_ = s; }
 
 private:

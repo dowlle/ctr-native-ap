@@ -173,7 +173,8 @@ static void test_production(void)
 	const std::string menu = source_of("game/230/MM_ConfigMenu.c");
 	expect(solo.find("ap_net_set_solo_session_query(AP_Solo_SessionOwnsConnection);") != std::string::npos,
 	       "the client registers the query");
-	expect(dl.find("AP_DeathLinkResolveSession(AP_Solo_SessionOwnsConnection(),") != std::string::npos,
+	expect(dl.find("#define AP_DL_SOLO     AP_Solo_SessionOwnsConnection()") != std::string::npos &&
+	           dl.find("AP_DeathLinkResolveSession(AP_DL_SOLO,") != std::string::npos,
 	       "the game side asks the same question");
 	expect(menu.find("AP_Solo_SessionOwnsConnection()") != std::string::npos, "so do the OPTIONS rows");
 	const size_t at = solo.find("int AP_Solo_SessionOwnsConnection(void)");

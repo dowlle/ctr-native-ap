@@ -21,6 +21,12 @@ fixture = r"""
 AP_WinLogic ctr_win_logic;
 static struct {
     int boost_mode, starting_character, character_unlocks;
+    AP_BoostTree boost_tree;
+    unsigned racer_team;
+    int combined_racers;
+    unsigned char start_rank[AP_RACER_MAX][3];
+    int custom_racer_count, custom_rival_count;
+    long custom_racer_item[AP_CUSTOM_RACER_MAX];
 } ctr_cfg;
 
 static int AP_ComposedBossesWon(void) { return 0; }

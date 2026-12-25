@@ -42,6 +42,7 @@ static void AP_LogLine(const char *) {}
 #define AP_NET_GUARD(name, expr) expr
 static void ap_solo_journal_append(int64_t) { assert(timing); journal++; }
 static bool ap_net_try_send_location(int64_t) { assert(!timing); sent++; return true; }
+static bool ap_net_skip_check(int64_t code) { return code == 4; }
 """ + body + """
 int main()
 {
@@ -53,7 +54,9 @@ int main()
     ap_net_hold_checks(0);
     ap_net_send_location(3); ap_net_send_goal();
     assert(sent == 2 && goals == 2 && journal == 2 && hosted == 2);
-    assert(g_send_attempts == 3 && !timing);
+    ap_net_send_location(4);
+    assert(sent == 2 && journal == 2 && hosted == 2 && retained == 0);
+    assert(g_send_attempts == 4 && !timing);
     return 0;
 }
 """
