@@ -1312,7 +1312,7 @@ static int CustomTrack_ApplyDescriptor(const struct CustomTrackSeedDescriptor *d
 	// A package route hands its music pin over right before arming; the
 	// bundled Cortex Vortex route never does. So a pending pin means a
 	// downloaded package, even one whose bytes equal a bundled pair (CV1:
-	// Saphi 1.1.5 and 1.1.6 are both bundled now).
+	// both Saphi 1.2.0 pairs are bundled).
 	if (s_pendingMusic.path[0] == '\0' && CustomTrack_DescriptorIsCortex())
 		CustomTrack_LoadCortexMusic(s_customTrackLev.path);
 	else

@@ -74,11 +74,13 @@ def repair_legacy_cortex(doc):
     vrm = getattr(vortex, 'CORTEX_RELIC_VRM_SHA256', None)
     if not lev or not vrm:
         return doc
+    relic_levs = (lev, getattr(vortex, 'CORTEX_PREVIOUS_RELIC_LEV_SHA256', lev))
     relic_only = []
     for entry in candidates:
         files = entry.get('files')
         if isinstance(files, list) and all(isinstance(pin, dict) for pin in files):
-            if [(pin.get('role'), pin.get('sha256')) for pin in files] == [('lev', lev), ('vrm', vrm)]:
+            if [(pin.get('role'), pin.get('sha256')) for pin in files] in [
+                    [('lev', known), ('vrm', vrm)] for known in relic_levs]:
                 relic_only.append(entry)
     if not relic_only:
         return doc
@@ -261,11 +263,11 @@ def bundled_cortex(assets, targets, cortex):
                              format='ctr-' + role, format_version=1))
     except (KeyError, OSError):
         return None
-    return dict(id='package/cortex-vortex/1.1.5', content_id=cortex.CORTEX_TRACK_KEY,
-                uuid=str(uuid.uuid5(uuid.NAMESPACE_URL, 'https://www.projectsaphi.com/tracks/44#1.1.5')),
-                revision='1.1.5', display_name=cortex.CORTEX_VORTEX, author='Lockheart', laps=plan.CORTEX_LAPS,
+    return dict(id='package/cortex-vortex/1.2.0', content_id=cortex.CORTEX_TRACK_KEY,
+                uuid=str(uuid.uuid5(uuid.NAMESPACE_URL, 'https://www.projectsaphi.com/tracks/44#1.2.0')),
+                revision='1.2.0', display_name=cortex.CORTEX_VORTEX, author='Lockheart', laps=plan.CORTEX_LAPS,
                 capabilities=dict(arcade=True, time_trial=True, ctr_tokens=True, relic=True, wumpa=True),
-                files=pins[:2], relic_files=pins[2:], relic_revision='1.1.6', relic_targets=targets, evidence=[])
+                files=pins[:2], relic_files=pins[2:], relic_revision='1.2.0-relic', relic_targets=targets, evidence=[])
 
 def relic_pair_ready(assets, entry):
     root = os.path.join(assets, 'tracks')
@@ -313,7 +315,9 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
         entry = row['descriptor']
         if selection and identity(entry) not in wanted:
             continue
-        if (entry['files'][0]['sha256'] in (vortex.CORTEX_LEV_SHA256, vortex.CORTEX_RELIC_LEV_SHA256)
+        if (entry['files'][0]['sha256'] in (vortex.CORTEX_LEV_SHA256, vortex.CORTEX_RELIC_LEV_SHA256,
+                                            getattr(vortex, 'CORTEX_PREVIOUS_LEV_SHA256', None),
+                                            getattr(vortex, 'CORTEX_PREVIOUS_RELIC_LEV_SHA256', None))
                 and 'relic_files' not in entry):
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: use the merged Cortex Vortex build")

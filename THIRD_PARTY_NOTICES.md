@@ -283,21 +283,21 @@ Paths: `assets/tracks/cortex-vortex/CVortex Arcade All.lev`,
 Cortex Vortex was created by **Lockheart**, with music by **arbee**. These exact
 files are bundled for use as the N. Oxide Final Challenge venue, as a randomized
 track and for its own music, with the author's permission. The track files are the author's
-Project Saphi releases 1.1.5 (`CVortex Arcade All`, every mode except the
-Relic Race) and 1.1.6 (`CVortex Relic`, the Relic Race); the music is the
+Project Saphi release 1.2.0 (`CVortex Arcade All`, every mode except the
+Relic Race, and `CVortex Relic`, the Relic Race); the music is the
 author-supplied file. They are redistributed unchanged and are not relicensed
 by this project.
 
 License: author permission for redistribution inside CTR AP for the described
 Final Challenge and randomized-track uses. No broader license is claimed.
 
-1.1.5 LEV SHA-256: `cabeba054ad1416a67ab2af2dcaad46e8ded71213319035750377b244fd9aa1a`
+1.2.0 main LEV SHA-256: `d187e661fe4c125a7f1409e6dd63b07b9d56ab4c91282e497a6ea0d415c03f15`
 
-1.1.5 VRM SHA-256: `a81cb4aa483d884b4d6b616bb12e0e8778439c1f4075d79b3807682a19dbe914`
+1.2.0 main VRM SHA-256: `a81cb4aa483d884b4d6b616bb12e0e8778439c1f4075d79b3807682a19dbe914`
 
-1.1.6 LEV SHA-256: `08afeda329194b737014f29324d0930bafbd0b940d02e72b29b37b0e9cded911`
+1.2.0 relic LEV SHA-256: `d528d4137d26a60e9c74d3ae1e5fe53fe8302fffb888e444f5fbecf761273786`
 
-1.1.6 VRM SHA-256: `9e15a816e547b8a3b3d913a1767d58b1866e9b9d643f11cd3411381da6255500`
+1.2.0 relic VRM SHA-256: `9e15a816e547b8a3b3d913a1767d58b1866e9b9d643f11cd3411381da6255500`
 
 SCA SHA-256: `ddde81cf1be8042400c717edeeded0d8727e3bb8ba24f0100201708372ef8b1c`
 
