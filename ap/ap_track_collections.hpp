@@ -139,7 +139,7 @@ extern "C" const CustomTrackLibrary *AP_CollectionSnapshot()
 		{
 			c.files = std::string(CTR_CFG_CORTEX_LEV_SHA256) + ":" + CTR_CFG_CORTEX_VRM_SHA256 + ":" +
 			          CTR_CFG_CORTEX_RELIC_LEV_SHA256 + ":" + CTR_CFG_CORTEX_RELIC_VRM_SHA256;
-			version = "1.1.5";
+			version = "1.2.0";
 		}
 		if (!CollectionKeyValid(c.files) || !CollectionText(title, 640) || !CollectionText(version, 64)) { continue; }
 		if (!expandedLibraryEnabled.count(c.files.substr(0, 129))) { continue; }

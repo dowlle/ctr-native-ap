@@ -1,5 +1,5 @@
 // The custom tracks of a room on an Expanded host: plan policy, edition check
-// and load check. Reports are synthetic, no track files are used.
+// and load check. Reports are synthetic, except for the bundled Cortex Vortex.
 // cc -std=gnu17 -Wall -Wextra -DCTR_AP -DCTR_CUSTOM_TRACKS -I ap -I include -I . tools/test-expanded-venue.c -o /tmp/test-expanded-venue
 #define _XOPEN_SOURCE 700
 #ifndef CTR_AP
@@ -45,6 +45,31 @@ static void expect(int condition, const char *name)
 {
 	checks++;
 	if (!condition) { failures++; printf("FAIL %s\n", name); }
+}
+
+// The compiled pins against the files the client ships, sizes too: the game skips
+// an installed track of another size before it reads it. Runs from the repository root.
+static void bundled(int source, const char *levFile, const char *vrmFile, const char *name)
+{
+	char path[2][256], why[160] = "";
+	const char *const files[2] = {levFile, vrmFile};
+	const struct CustomContentVerification synthetic = s_report;
+	const int ok = s_files_ok;
+	ap_xvenue_pin pin;
+	expect(ap_xvenue_pin_of(source, &pin), name);
+	for (int i = 0; i < 2; ++i)
+	{
+		snprintf(path[i], sizeof path[i], "assets/tracks/cortex-vortex/%s", files[i]);
+		FILE *file = fopen(path[i], "rb");
+		long size = -1;
+		if (file) { fseek(file, 0, SEEK_END); size = ftell(file); fclose(file); }
+		expect(size == (long)(i ? pin.vrm_bytes : pin.lev_bytes), files[i]);
+	}
+	s_files_ok = RealVerifyFiles(path[0], path[1], &s_report, why, sizeof why);
+	expect(s_files_ok && ap_xvenue_check_files(&pin, path[0], path[1], why, sizeof why), name);
+	if (*why) printf("     %s: %s\n", name, why);
+	s_report = synthetic;
+	s_files_ok = ok;
 }
 
 static void room(void)
@@ -198,8 +223,8 @@ int main(void)
 	       ap_xvenue_pad_source(&s_pads[0], AP_CONTENT_MODE_TROPHY) == -1, "each race loads its own files");
 	expect(ap_xvenue_pin_of(1, &pin) && !strcmp(pin.lev_sha256, s_pkg[0].relic_lev_sha256), "and pins them");
 	expect(!ap_xvenue_pin_of(3, &pin) && pin.source == -1 && !ap_xvenue_pin_of(-1, &pin) && !ap_xvenue_pin_of(AP_XVENUE_SOURCES, &pin), "no such source");
-	expect(ap_xvenue_pin_of(AP_XVENUE_CORTEX, &pin) && pin.lev_bytes == 2484904, "Cortex Vortex has compiled pins");
-	expect(ap_xvenue_pin_of(AP_XVENUE_CORTEX_RELIC, &pin) && pin.lev_bytes == 2490444, "and so has its Relic Race");
+	bundled(AP_XVENUE_CORTEX, CTR_CFG_CORTEX_LEV_FILE, CTR_CFG_CORTEX_VRM_FILE, "Cortex Vortex");
+	bundled(AP_XVENUE_CORTEX_RELIC, CTR_CFG_CORTEX_RELIC_LEV_FILE, CTR_CFG_CORTEX_RELIC_VRM_FILE, "its Relic Race");
 	s_pkg[0].has_relic_files = 0;
 	expect(!ap_xvenue_pin_of(1, &pin), "a package without a second pair has no such source");
 
