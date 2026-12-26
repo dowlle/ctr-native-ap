@@ -136,6 +136,17 @@ def main() -> None:
             "apworld_run_id": os.environ["APWORLD_RUN_ID"],
             "apworld_source_commit": os.environ["APWORLD_SOURCE_COMMIT"],
         }
+    elif mode == "world":
+        # Expanded packages use the clients of their own run and only need a world.
+        companion, required = os.environ.get("APWORLD_COMPANION_BRANCH", ""), False
+        if os.environ.get("PR_NUMBER"):
+            event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+            companion, required = pr_companion(event["pull_request"]["body"] or "", companion)
+        world_ids, world_sha = choose_apworld(
+            os.environ["APWORLD_REPO"], os.environ["APWORLD_BRANCH"], companion, required,
+            allow_pull_request=bool(os.environ.get("PR_NUMBER")),
+        )
+        selected = {"apworld_run_ids": " ".join(map(str, world_ids)), "apworld_source_commit": world_sha}
     elif mode == "rehearsal":
         repo = os.environ["GITHUB_REPOSITORY"]
         apworld_repo = os.environ["APWORLD_REPO"]

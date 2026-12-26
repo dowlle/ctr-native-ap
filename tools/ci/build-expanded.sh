@@ -62,6 +62,29 @@ objcopy --strip-unneeded "$work/build/$exe" "$out/$name/$exe"
 (cd "$out" && objcopy "--add-gnu-debuglink=$exe.debug" "$name/$exe")
 python3 tools/ci/check-expanded.py "$platform" "$version" "$out/$name/$exe" "$out/$exe.debug" "$src" "$work"
 cp "$work/engine.txt" "$out/$name/ENGINE.txt"
+# License texts of everything linked into the client.
+licenses=$out/LICENSES-AP
+mkdir "$licenses"
+cp ap/vendor/apclientpp/LICENSE "$licenses/apclientpp.txt"
+cp ap/vendor/wswrap/LICENSE "$licenses/wswrap.txt"
+cp ap/vendor/asio/LICENSE_1_0.txt "$licenses/asio.txt"
+cp ap/vendor/json/LICENSE.MIT "$licenses/json.txt"
+cp "$work/engine/externals/tomlc17/LICENSE" "$licenses/tomlc17.txt"
+cp tools/apbox-texture/LICENSE-archipelago-icon.txt "$licenses/archipelago-icon.txt"
+if [ "$platform" = windows ]; then
+  texts=$MINGW_PREFIX/share/licenses
+  cp "$texts/openssl/LICENSE" "$licenses/openssl.txt"
+  cp "$texts/openssl/LICENSE" "$licenses/apache-2.0.txt"
+  cp "$texts/zlib/LICENSE" "$licenses/zlib.txt"
+  cp "$texts/gcc/COPYING3" "$licenses/gcc-gpl3.txt"
+  cp "$texts/gcc/COPYING.RUNTIME" "$licenses/gcc-runtime-exception.txt"
+  cp "$texts/crt/COPYING.MinGW-w64-runtime.txt" "$licenses/mingw-runtime.txt"
+  cp "$texts/winpthreads/COPYING" "$licenses/winpthreads.txt"
+else
+  cp /usr/share/doc/libssl-dev/copyright "$licenses/openssl.txt"
+  cp /usr/share/common-licenses/Apache-2.0 "$licenses/apache-2.0.txt"
+  cp /usr/share/doc/zlib1g-dev/copyright "$licenses/zlib.txt"
+fi
 (cd "$out" && python3 -c '
 import hashlib, sys
 from pathlib import Path
