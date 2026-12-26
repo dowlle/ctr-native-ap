@@ -267,7 +267,7 @@ def bundled_cortex(assets, targets, cortex):
                 uuid=str(uuid.uuid5(uuid.NAMESPACE_URL, 'https://www.projectsaphi.com/tracks/44#1.2.0')),
                 revision='1.2.0', display_name=cortex.CORTEX_VORTEX, author='Lockheart', laps=plan.CORTEX_LAPS,
                 capabilities=dict(arcade=True, time_trial=True, ctr_tokens=True, relic=True, wumpa=True),
-                files=pins[:2], relic_files=pins[2:], relic_revision='1.2.0', relic_targets=targets, evidence=[])
+                files=pins[:2], relic_files=pins[2:], relic_revision='1.2.0-relic', relic_targets=targets, evidence=[])
 
 def relic_pair_ready(assets, entry):
     root = os.path.join(assets, 'tracks')

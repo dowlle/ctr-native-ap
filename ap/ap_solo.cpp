@@ -3674,7 +3674,7 @@ std::vector<APSoloModePair> AP_SoloKnownModePairs()
 	cortex.raceVrm = CTR_CFG_CORTEX_VRM_SHA256;
 	cortex.raceLevBytes = 2484904;
 	cortex.raceVrmBytes = 458808;
-	cortex.relicRevision = "1.2.0";
+	cortex.relicRevision = "1.2.0-relic";
 	cortex.relicLev = CTR_CFG_CORTEX_RELIC_LEV_SHA256;
 	cortex.relicVrm = CTR_CFG_CORTEX_RELIC_VRM_SHA256;
 	cortex.relicLevBytes = 2494240;
