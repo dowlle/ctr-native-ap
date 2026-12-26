@@ -13,7 +13,7 @@ bash expanded/prepare-engine.sh ../ctr-expanded-ap-engine
 bash ap/vendor/fetch-deps.sh
 cmake -S ../ctr-expanded-ap-engine -B ../ctr-expanded-ap-build \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-  -DCRASH_TEAM_RACING_EXPANDED_VERSION=0.4.0-alpha1 \
+  -DCRASH_TEAM_RACING_EXPANDED_VERSION=0.4.0-alpha2 \
   -DCMAKE_C_FLAGS=-m32 -DCMAKE_CXX_FLAGS=-m32 \
   -DCTR_EXPANDED_AP=ON -DCTR_AP_NATIVE_DIR="$PWD" \
   -DCTR_AP_TEST_DEFAULTS=OFF
