@@ -48,60 +48,64 @@ def check_distribution(root, extra_roots=()):
             if marker in raw or marker.decode().encode("utf-16le") in raw:
                 raise ValueError(f"Private build path in {name}")
     for path in root.rglob('*'):
-        if path.is_file():
+        # Upstream built its xdelta3 release on a GitHub runner too. The engine
+        # checks that download against a pinned hash.
+        if path.is_file() and path.relative_to(root).as_posix() not in ('assets/tools/xdelta3', 'assets/tools/xdelta3.exe'):
             check(path.read_bytes(), path.name)
             if path.suffix in ('.apworld', '.zip'):
                 with zipfile.ZipFile(path) as archive:
                     for m in archive.namelist():
                         check(archive.read(m), m)
-    notices = (root/'THIRD_PARTY_NOTICES.md').read_text()
+    notices = (root/'THIRD_PARTY_NOTICES.md').read_text(encoding="utf-8")
     for entry in ("Lockheart", "JurnthReinal", "MMRecompRando", "apclientpp", "WebSocket++"):
         if entry not in notices:
             raise ValueError(f"Missing credit {entry}")
 
 
-def add_notices(src, target, platform):
-    notices=(src/"native/THIRD_PARTY_NOTICES.md").read_text()
-    def section(start,end):
+LICENSES = ("apache-2.0", "apclientpp", "archipelago-icon", "asio", "json", "openssl", "tomlc17", "wswrap", "zlib")
+WINDOWS_LICENSES = ("gcc-gpl3", "gcc-runtime-exception", "mingw-runtime", "winpthreads")
+
+
+def add_notices(native, target, platform, licenses):
+    """Add the AP credits, notices, intro cards and license texts to an Expanded kit."""
+    notices = (native / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+
+    def section(start, end):
         return notices[notices.index(start):notices.index(end)].strip()
-    extras=[
-    '## CTR Archipelago for Expanded',
-    'The AP client uses the networking libraries listed below. Notices for tomlc17, apclientpp, wswrap, Asio, nlohmann/json, OpenSSL and zlib are in LICENSES-AP. The separate Play Solo runtime lists its components in solo-runtime/RUNTIME.txt and includes their licenses under solo-runtime/LICENSES.',
-    section('### apclientpp','### valijson'),
-    section('## Archipelago Logo Marker','Box Author Mode')+'\n\n'+section('The Archipelago logo itself','## AP Box Texture'),
-    section('## AP Box Texture','## Cortex Vortex track'),
-    '## Cortex Vortex by Lockheart',
-    'The two track folders under assets/tracks contain Lockheart’s unchanged Project Saphi 1.1.5 Arcade All and 1.1.6 Relic LEV and VRM files for CTR AP. The author permitted their distribution for the N. Oxide Final Challenge and randomized track use within CTR AP. No music file is included. No broader permission is claimed.',
-    section('1.1.5 LEV SHA-256','SCA SHA-256'),
-    section('## CTR ModSDK Retro-Fueled','## CTR Native Expanded controls'),
-    section('## Always Jumping trap','## SDL3')]
-    for tr in (target/'assets/tracks').glob('*/*'):
-        if hashlib.sha256(tr.read_bytes()).hexdigest() not in extras[7]:
-            raise ValueError(f'Unrecognized track in distribution: {tr.name}')
-    with (target/'THIRD_PARTY_NOTICES.md').open('a') as out:
-        out.write('\n\n'+'\n\n'.join(extras)+'\n')
-    dest=target/'LICENSES-AP'
-    dest.mkdir()
-    for name,source in {'apclientpp':'native/ap/vendor/apclientpp/LICENSE','wswrap':'native/ap/vendor/wswrap/LICENSE',
-        'asio':'native/ap/vendor/asio/LICENSE_1_0.txt','json':'native/ap/vendor/json/LICENSE.MIT',
-        'tomlc17':'engine/externals/tomlc17/LICENSE','archipelago-icon':'native/tools/apbox-texture/LICENSE-archipelago-icon.txt',
-        'openssl':'/usr/share/doc/libssl3t64/copyright','apache-2.0':'/usr/share/common-licenses/Apache-2.0',
-        'zlib':'/usr/share/doc/zlib1g/copyright'}.items():
-        if platform == "windows" and name in ("openssl", "zlib"):
-            continue  # The MinGW packager supplies these from the Windows toolchain.
-        shutil.copyfile(src/source,dest/(name+'.txt'))
-    write_credits(src, target)
-    # Expanded stages its own intro first. Replace both cards in the AP kit.
+    tracks = section("1.2.0 main LEV SHA-256", "SCA SHA-256")
+    extras = [
+        "## CTR Archipelago for Expanded",
+        "The AP client uses the networking libraries listed below. Notices for tomlc17, apclientpp, wswrap, Asio, nlohmann/json, OpenSSL and zlib are in LICENSES-AP. The separate Play Solo runtime lists its components in solo-runtime/RUNTIME.txt and includes their licenses under solo-runtime/LICENSES.",
+        section("### apclientpp", "### valijson"),
+        section("## Archipelago Logo Marker", "Box Author Mode") + "\n\n" + section("The Archipelago logo itself", "## AP Box Texture"),
+        section("## AP Box Texture", "## Cortex Vortex track"),
+        "## Cortex Vortex by Lockheart",
+        "The two track folders under assets/tracks contain Lockheart\u2019s unchanged Project Saphi 1.2.0 Arcade All and Relic LEV and VRM files for CTR AP. The author permitted their distribution for the N. Oxide Final Challenge and randomized track use within CTR AP. No music file is included. No broader permission is claimed.",
+        tracks,
+        section("## CTR ModSDK Retro-Fueled", "## CTR Native Expanded controls"),
+        section("## Always Jumping trap", "## SDL3")]
+    for track in (target / "assets/tracks").glob("*/*"):
+        if track.name != "track.ini" and hashlib.sha256(track.read_bytes()).hexdigest() not in tracks:
+            raise ValueError(f"Unrecognized track in distribution: {track.name}")
+    with (target / "THIRD_PARTY_NOTICES.md").open("a", encoding="utf-8", newline="\n") as out:
+        out.write("\n\n" + "\n\n".join(extras) + "\n")
+    expected = {name + ".txt" for name in LICENSES + (WINDOWS_LICENSES if platform == "windows" else ())}
+    found = {path.name for path in licenses.iterdir() if path.stat().st_size}
+    if found != expected:
+        raise ValueError(f"License texts differ: missing {sorted(expected - found)}, extra {sorted(found - expected)}")
+    shutil.copytree(licenses, target / "LICENSES-AP")
+    write_credits(native, target)
+    # Expanded packages its own intro first. Replace both cards in the AP kit.
     for page in ("presents", "copyright"):
-        shutil.copyfile(src / f"native/tools/release/{page}-ap.png",
-                        target / f"resources/intro/{page}.png")
+        shutil.copyfile(native / f"tools/release/{page}-ap.png", target / f"resources/intro/{page}.png")
 
 
-def write_credits(src, target):
+def write_credits(native, target):
     """Identify the lead of each project in the combined roll."""
-    base = (src / "engine/resources/credits/expanded.toml").read_text(encoding="utf-8")
+    roll = target / "resources/credits/expanded.toml"
+    base = roll.read_text(encoding="utf-8")
     base = base.replace('"Project Lead and Development"', '"CTR Expanded Lead and Development"')
-    ap = (src / "native/tools/release/archipelago-credits.toml").read_text(encoding="utf-8")
+    ap = (native / "tools/release/archipelago-credits.toml").read_text(encoding="utf-8")
     combined = ap.rstrip() + "\n\n" + base
     sections = tomllib.loads(combined)
     if sections.get("CTR Archipelago") != ["Randomizer design and development", "Appie"] or sections.get("CTR Expanded Lead and Development") != ["TheCodingBob"]:
@@ -113,4 +117,4 @@ def write_credits(src, target):
         if not entries or any(len(line) > 34 or not line.isascii() or not line.isprintable()
                               or set(line).intersection("@[^*~") for line in [title, *entries]):
             raise ValueError(f"Invalid credits section {title}")
-    (target / "resources/credits/expanded.toml").write_text(combined, encoding="utf-8")
+    roll.write_text(combined, encoding="utf-8", newline="\n")

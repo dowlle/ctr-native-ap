@@ -22,11 +22,11 @@ ctest --test-dir ../ctr-expanded-ap-build --output-on-failure \
   -E '^crash_team_racing_expanded_version$'
 ```
 
-The version probe runs the actual executable and is excluded from that headless test command. The output is `crash_team_racing_expanded`. Keep the generated `resources` directory with it. CMake combines the two credits lists and installs the AP startup cards there. A local build needs your own NTSC-U retail BIN in `assets/ROMS/`. For a hosted room use the matching 0.4.0 alpha world. Play Solo also needs the packaged runtime. The root build and release workflows still target the previous executable.
+The version probe runs the actual executable and is excluded from that headless test command. The output is `crash_team_racing_expanded`. Keep the generated `resources` directory with it. CMake combines the two credits lists and installs the AP startup cards there. A local build needs your own NTSC-U retail BIN in `assets/ROMS/`. For a hosted room use the matching 0.4.0 alpha world. Play Solo also needs the packaged runtime. The `Build Expanded clients` workflow runs the same steps for Linux and Windows through `tools/ci/build-expanded.sh`. It then assembles the player packages with `tools/ci/package-expanded.py`, using a tested `ctr.apworld` from the apworld branch with the same name, or from `main`. It stops if the two versions differ, so update the texts in `expanded/package` together with `ap/ap_version.h`. The packages stay workflow artifacts and nothing is published. The root build and release workflows still target the previous executable.
 
 ## Review the engine changes
 
-- The upstream revision is `733cb23853d84623a577d769357c080baf7560b9` in `thecodingbob/ctr-expanded`. The assembled alpha engine tree is `228b47ca497dfd95f08d04aabffcf1f2dbac4ab4`. Compare it with the tree printed by the preparation script.
+- The upstream revision is `733cb23853d84623a577d769357c080baf7560b9` in `thecodingbob/ctr-expanded`. The assembled alpha engine tree is `924d5338e41f0a86a6e731cee7bdeff015ac0aa0`. Compare it with the tree printed by the preparation script.
 - `patches/` holds the changes to existing Expanded files. These cover the build, menus, platform integration, event callbacks and tests. Preparation uses Git's index and checks patch whitespace.
 - `overlay/` holds new sources and tests at their paths relative to the engine root. Start in `game/adventure-rules/ArchipelagoSession.c` for the room lifecycle and `game/230/MM_Archipelago.c` for the menu.
 - In the prepared engine directory, use `git diff --cached` to review all changes relative to the pinned revision. The script makes no commits. Keep contributions to upstream separate from AP integration work.

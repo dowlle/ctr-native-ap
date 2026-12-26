@@ -23,7 +23,8 @@ static const ctr_content_fill_crate timeCrates[] = {{{100, 0, 0}, 1, {0, 5, 0}},
 static const ctr_content_fill_weapon weapons[] = {{{0, 0, 1000}, {0, 7, 0}}, {{32700, 0, 0}, {0, 0, 0}}};
 static ctr_content_package package = {.fill_crate_count = 2, .fill_crates = timeCrates, .fill_weapon_count = 2, .fill_weapons = weapons,
                                       .fill_fruit_count = 1, .fill_fruit = {{{0, 0, -1000}, {0, 9, 0}}}};
-const ctr_content_package *ap_content_plan_package(int i) { return i == 1 ? &package : i == 0 ? &(static const ctr_content_package){0} : NULL; }
+static const ctr_content_package no_package;
+const ctr_content_package *ap_content_plan_package(int i) { return i == 1 ? &package : i == 0 ? &no_package : NULL; }
 int ArchipelagoVenue_Level(int source) { return source == ap_xvenue_source(1, 0) ? TRACK : -1; }
 
 static void Link(void)

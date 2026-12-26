@@ -1,0 +1,200 @@
+name: Build Expanded clients
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'dev/**', 'release/**', 'ci/**']
+  workflow_dispatch:
+    inputs:
+      apworld_branch:
+        description: Branch of the apworld repository to pair with
+        default: main
+
+# The 0.4.0 client on CTR Expanded. build.yml still builds the 0.3.0 client.
+# Build artifacts only. No release uploads, credentials, signing or game assets.
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: expanded-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Expanded Linux x86 (glibc <= 2.38)
+    runs-on: ubuntu-24.04
+    container: debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
+    timeout-minutes: 60
+    steps:
+      - name: Install multiarch toolchain
+        run: |
+          dpkg --add-architecture i386
+          apt-get update -q
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git python3 cmake ninja-build pkg-config \
+            gcc-multilib g++-multilib libssl-dev:i386 zlib1g-dev:i386 \
+            libx11-dev:i386 libxext-dev:i386 libxrandr-dev:i386 \
+            libxcursor-dev:i386 libxi-dev:i386 libxfixes-dev:i386 \
+            libgl1-mesa-dev:i386 libasound2-dev:i386 libudev-dev:i386 \
+            libdbus-1-dev:i386 libpulse-dev:i386 libwayland-dev:i386 \
+            libxkbcommon-dev:i386
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, test and check
+        shell: bash
+        env:
+          PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          CTR_BUILD_JOBS: 4
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash tools/ci/build-expanded.sh linux expanded-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expanded-linux-x86-${{ github.sha }}
+          path: expanded-ci/artifacts
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Expanded Windows x86 (MinGW32)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Keep checkout line endings consistent with MSYS2 Git
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: MINGW32
+          update: true
+          cache: true
+          install: >-
+            git python curl
+            mingw-w64-i686-gcc mingw-w64-i686-cmake
+            mingw-w64-i686-ninja mingw-w64-i686-openssl
+            mingw-w64-i686-zlib
+      - name: Build, test and check
+        env:
+          CTR_BUILD_JOBS: 4
+        run: bash tools/ci/build-expanded.sh windows expanded-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expanded-windows-x86-${{ github.sha }}
+          path: expanded-ci/artifacts
+          if-no-files-found: error
+          retention-days: 30
+
+  packages:
+    name: Player packages with Play Solo
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APWORLD_REPO: dowlle/ctr-archipelago-apworld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select a tested apworld
+        id: world
+        env:
+          MODE: world
+          APWORLD_BRANCH: ${{ inputs.apworld_branch || 'main' }}
+          # A branch with the same name on the apworld side is the other half of a pair.
+          APWORLD_COMPANION_BRANCH: ${{ github.event_name != 'workflow_dispatch' && (github.head_ref || github.ref_name) || '' }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 tools/release/select-rehearsal-runs.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.APWORLD_REPO }}
+          ref: ${{ steps.world.outputs.apworld_source_commit }}
+          path: apworld-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ArchipelagoMW/Archipelago
+          ref: 54803be064fc7e80c4628777ed0b46a9390f255f # 0.6.8
+          path: archipelago
+          persist-credentials: false
+      - name: Download the apworld and check it against its source
+        env:
+          RUN_IDS: ${{ steps.world.outputs.apworld_run_ids }}
+          COMMIT: ${{ steps.world.outputs.apworld_source_commit }}
+        run: |
+          set -euo pipefail
+          for run_id in $RUN_IDS; do
+            if gh run download "$run_id" --repo "$APWORLD_REPO" --name ctr.apworld --dir "world-$run_id" &&
+                python3 tools/release/solo_source.py "world-$run_id/ctr.apworld" apworld-source "$COMMIT"; then
+              mkdir world && cp "world-$run_id/ctr.apworld" world/ && exit 0
+            fi
+          done
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: expanded-*-x86-${{ github.sha }}
+          path: clients
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v5
+        with:
+          python-version: "3.12"
+      - name: Generate the YAML template
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check -q -r archipelago/requirements.txt
+          mkdir -p archipelago/custom_worlds template
+          cp world/ctr.apworld archipelago/custom_worlds/
+          (cd archipelago && PYTHONHASHSEED=0 SKIP_REQUIREMENTS_UPDATE=1 python -c \
+            "from Options import generate_yaml_templates; generate_yaml_templates('../template', False)")
+          test -s 'template/Crash Team Racing.yaml'
+      - name: Assemble and check the packages
+        env:
+          COMMIT: ${{ steps.world.outputs.apworld_source_commit }}
+        run: |
+          python tools/ci/package-expanded.py --clients clients --apworld world/ctr.apworld \
+            --apworld-source apworld-source --apworld-commit "$COMMIT" \
+            --template 'template/Crash Team Racing.yaml' --out packages --build-root "$GITHUB_WORKSPACE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expanded-packages-${{ github.sha }}
+          path: packages
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  play-solo:
+    name: Play Solo on ${{ matrix.platform }}
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            interpreter: python/python.exe
+          - platform: linux
+            os: ubuntu-24.04
+            interpreter: python/bin/python3.12
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: expanded-packages-${{ github.sha }}
+          path: packages
+      - name: Generate and serve a Quick room from the package
+        shell: bash
+        env:
+          INTERPRETER: ${{ matrix.interpreter }}
+          PLATFORM: ${{ matrix.platform }}
+        run: python tools/release/smoke-solo-runtime.py packages/ctr-archipelago-v*-"$PLATFORM"-x86.*[pz] "$INTERPRETER"
