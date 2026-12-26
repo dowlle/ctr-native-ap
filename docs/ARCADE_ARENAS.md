@@ -15,7 +15,9 @@ arena LevelIDs 18 through 24; `count` also accepts `{min: N, max: M}`.
 `include_battle_arenas: false` suppresses the arena subset. Legacy seeds keep
 their existing routing; enabling arcade arenas requires an explicit content plan.
 
-The three authored layouts currently use **provisional ten-minute test limits**.
+The time limits are 75 seconds in Parking Lot, 90 in The North Bowl and 50 in
+Lab Basement. Rooms made while Parking Lot had 65 seconds still load, and play
+with 75.
 Positions are accepted test candidates, not a completed driving/timing review.
 Steam acceptance must check every pickup, retry/exit, shuffled physical entry,
 completion, remaining-check display and seed/reconnect handling before release.

@@ -2580,7 +2580,7 @@ static void validate(const J &p, State &out) {
             const int level=number(entry["arena_id"],18,24);
             const std::string owner="arena:"+std::to_string(level);
             need(arena_ids.insert(level).second && entry_id=="entry/"+owner && entry["target"]==20 &&
-                 number(entry["time_limit_ticks"])==AP_ArenaTimeLimit(level),"arena identity, target or timer mismatch");
+                 AP_ArenaTimeLimitKnown(level,number(entry["time_limit_ticks"])),"arena identity, target or timer mismatch");
             dest.occupied=dest.crystal=1; dest.retail_id=level; dest.laps=1;
             dest.target=20; dest.time_limit_ticks=AP_ArenaTimeLimit(level);
             dest.trophy_location=AP_ArenaCompletionCode(level);
