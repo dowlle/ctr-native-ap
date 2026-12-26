@@ -8,7 +8,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 warp = (root / "game/232/AH_WarpPad.c").read_text(encoding="utf-8")
-pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8")
+pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8") + (root / "ap/ap_pad_shared.c").read_text(encoding="utf-8") + (root / "ap/ap_pad_codes.c").read_text(encoding="utf-8")
 gates = (root / "ap/ap_hooks_gates.c").read_text(encoding="utf-8")
 seedcfg = (root / "ap/ap_seedcfg.cpp").read_text(encoding="utf-8")
 winlogic = (root / "ap/ap_win_logic.c").read_text(encoding="utf-8")

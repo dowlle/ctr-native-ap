@@ -38,6 +38,9 @@ struct PushBuffer;
 
 // Effect ids, the descriptor table and the scheduler itself.
 #include "ap_trap_sched_logic.h"
+#if defined(CTR_EXPANDED_AP)
+int AP_TrapExpandedActive(int effect);
+#endif
 // Pure observation predicates: held-item slot classification, engine-natural
 // completion for the two inventory traps, and the Warpball Ambush lead timer.
 #include "ap_trap_observe_logic.h"
@@ -183,6 +186,8 @@ void AP_TrapRenderTransform(struct PushBuffer *pb);
 // Mirror Mode owns a reflected GTE matrix. Normal HUD/object matrices stay on
 // their original culling path.
 int AP_TrapMirrorCullFlip(void);
+// Expanded rebuilds its world views itself and asks for the camera roll by name.
+int AP_TrapUpsideDown(void);
 
 // Item Reroll's exclusion, read by the roll filter in ap_hooks.c at the moment
 // VehPhysGeneral_SetHeldItem settles a roll. Returns the held id the trap threw

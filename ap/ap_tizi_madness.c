@@ -8,7 +8,11 @@
 #include "ap_tizi_madness_logic.h"
 #include "ap_turbogrant_logic.h" // the per-attempt countdown latch (AP_TurboGrantRace)
 #include "ap_tizi.h"  // the Mask weapon receipt and the Itemsanity probe (#223)
+#ifdef CTR_EXPANDED_AP
+#include "ap_helpers_host.h"
+#else
 #include "ap_hooks.h" // AP_LogLine
+#endif
 #ifdef CTR_CUSTOM_TRACKS
 #include <platform/native_custom_tracks.h>
 #endif
@@ -39,7 +43,9 @@ static int g_tm_logged_state = -1;
 // boss venue), never by the title. Zero in a build without custom tracks.
 static int AP_TiziMadnessLoad(struct GameTracker *gGT)
 {
-#ifdef CTR_CUSTOM_TRACKS
+#ifdef CTR_EXPANDED_AP
+	return AP_TiziMadnessHostTrack(gGT);
+#elif defined(CTR_CUSTOM_TRACKS)
 	struct CustomTrackLoadContext ctx;
 #ifdef CTR_CUSTOM_PACKAGES
 	if (MainRaceTrack_OfflineCustomLoad())

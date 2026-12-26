@@ -112,7 +112,7 @@ std::vector<APSoloModePair> AP_SoloKnownModePairs() { return {}; }
 for signature in (
     "bool SoloRootIsLink()", "std::string ReadSmallPlainFile(", "bool CopyText(",
     "void ReadTrackCreditPins(",
-    "bool HiddenTrackDescriptor(", "bool PinnedFilePresent(",
+    "bool HiddenTrackDescriptor(", "std::vector<fs::path> LooseFolders(", "bool PinnedFilePresent(",
     "void AddNeedsLapsRows(std::vector<APSoloTrackInfo> &rows)\n",
 ):
     fixture += function(signature)

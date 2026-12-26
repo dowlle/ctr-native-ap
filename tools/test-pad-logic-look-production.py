@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8")
+pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8") + (root / "ap/ap_pad_shared.c").read_text(encoding="utf-8")
 logic = (root / "ap/ap_win_logic.c").read_text(encoding="utf-8")
 warp = (root / "game/232/AH_WarpPad.c").read_text(encoding="utf-8")
 amap = (root / "game/232/AH_Map.c").read_text(encoding="utf-8")
@@ -184,6 +184,8 @@ int AP_SanityPadPending(int physical, int family) {
 }
 const ctr_content_checks *ap_content_plan_checks(void) { return &families; }
 const ctr_content_package *ap_content_plan_package(int index) { return index == 0 ? &package : NULL; }
+ctr_seed_config ctr_cfg;
+static int AP_HitCustomPending(int player, int custom) { (void)player; (void)custom; return 0; }
 const ctr_hit_encounters *ap_seedcfg_hit_encounters(void) { return &encounter; }
 static int AP_HitEffectivePlayer(int physical) { (void)physical; return 0; }
 static unsigned AP_HitEncounterPendingMask(int host, int player) {

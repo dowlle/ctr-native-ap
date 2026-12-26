@@ -4,15 +4,27 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ap_content_plan.h" // ap_content_plan_active
 #include "ap_deathlink.h"
 #include "ap_race_attempt_logic.h" // #286 freestanding attempt latch / permutation
+#if !defined(CTR_EXPANDED_AP)
 #include "ap_hooks.h"   // AP_LogLine
+#endif
 #include "ap_net.h"     // ap_net_deathlink_enable / _send / _take, ap_net_is_connected
 #include "ap_seedcfg.h" // ctr_cfg, ctr_cfg_active
-#include "ap_solo.h"    // AP_Solo_SessionActive
 #include "ap_win_logic.h" // #449 race-loss stakes: decided at race start, consulted before a loss send
 
+#if defined(CTR_EXPANDED_AP)
+#include "ap_deathlink_host.h"
+#else
+#include "ap_solo.h"                // AP_Solo_SessionActive
 #include "platform/native_config.h" // g_config.deathLink (the OPTIONS menu row)
+#define AP_DL_ROW      g_config.deathLink
+#define AP_DL_ROW_FALL g_config.dlSendFall
+#define AP_DL_ROW_HIT  g_config.dlSendHit
+#define AP_DL_ROW_LOSS g_config.dlSendLoss
+#define AP_DL_SOLO     AP_Solo_SessionOwnsConnection()
+#endif
 
 // ============================================================================
 // AP DEATHLINK -- game-side semantics. See ap_deathlink.h for the design
@@ -96,15 +108,15 @@ static int g_dl_tag_on = 0; // tag state last declared to the server
 static APDeathLinkState AP_DeathLinkStateNow(void)
 {
 	APDeathLinkState off = {0, 0};
-	int row = g_config.deathLink;
+	int row = AP_DL_ROW;
 
 	if (!ctr_cfg_active())
 		return off;
 	if (row < 0 || row > CTR_DL_WEAPON_HIT)
 		row = -1; // a hand-edited out-of-range value follows the seed
-	return AP_DeathLinkResolveSession(AP_Solo_SessionOwnsConnection(), ctr_cfg.death_link, ctr_cfg.death_link_send,
-	                                  row, g_config.dlSendFall,
-	                                  g_config.dlSendHit, g_config.dlSendLoss);
+	return AP_DeathLinkResolveSession(AP_DL_SOLO, ctr_cfg.death_link, ctr_cfg.death_link_send,
+	                                  row, AP_DL_ROW_FALL,
+	                                  AP_DL_ROW_HIT, AP_DL_ROW_LOSS);
 }
 
 // What the DeathLink row shows (ruled 2026-10-29): on a plan room the mode in
@@ -336,7 +348,7 @@ static int AP_DeathLinkBuildOrder(struct GameTracker *gGT, int racers, int *orde
 	for (r = 0; r < racers; r++)
 	{
 		struct Driver *d = gGT->driversInRaceOrder[r];
-		if (d == 0)
+		if (!d || (unsigned)d->driverID >= AP_RACE_ATTEMPT_CAPACITY || gGT->drivers[d->driverID] != d)
 			return 0;
 		order[r] = (int)d->driverID;
 	}
@@ -528,7 +540,7 @@ static void AP_DeathLinkApplyRelicLoss(struct GameTracker *gGT, struct Driver *l
 // routes above.
 static void AP_DeathLinkApplyRaceLoss(struct GameTracker *gGT, struct Driver *local)
 {
-	int order[8];
+	int order[AP_RACE_ATTEMPT_CAPACITY];
 	int racers = (int)(u8)gGT->numPlyrCurrGame + (int)(u8)gGT->numBotsNextGame;
 	int oldRank = local->driverRank;
 	char cause[128];
@@ -549,12 +561,9 @@ static void AP_DeathLinkApplyRaceLoss(struct GameTracker *gGT, struct Driver *lo
 		return;
 	}
 
-	if (racers < 1)
-		racers = 1;
-	if (racers > 8)
-		racers = 8;
-
-	if (oldRank < 0 || oldRank >= racers ||
+	// Use the full live field. Truncating a bad count could finish only a
+	// prefix of the field and leave the remaining karts racing.
+	if (racers < 1 || racers > AP_RACE_ATTEMPT_CAPACITY || oldRank < 0 || oldRank >= racers ||
 	    !AP_DeathLinkBuildOrder(gGT, racers, order) ||
 	    order[oldRank] != (int)local->driverID ||
 	    !AP_RaceAttempt_ApplyLastPlaceSwap(racers, oldRank, order))

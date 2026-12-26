@@ -6,11 +6,15 @@
 #include "ap_democam.h"
 #include "ap_traps.h"
 #include "ap_democam_logic.h"
+#if defined(CTR_EXPANDED_AP)
+#include "ap_trap_host.h" // AP_LogLine
+#else
 #include "ap_hooks.h" // AP_LogLine, AP_DevKeysEnabled
 
 // Debug toggle key from the Controls page (AP Shortcuts), default Numpad +
 // (platform/native_controls.c). SDL-header-free like the other AP modules.
 #include <platform/native_shortcuts.h>
+#endif
 
 // The flag literals in ap_democam_logic.h have to stay the engine's values: the
 // harness compares against them without ever seeing namespace_Camera.h.
@@ -348,6 +352,7 @@ static void AP_DemoCamRelease(struct CameraDC *cDC, struct PushBuffer *pb,
 	AP_LogLine(msg);
 }
 
+#if !defined(CTR_EXPANDED_AP) // developer toggle of the native client
 // ── Debug toggle ──
 static void AP_DemoCamDebugKey(void)
 {
@@ -379,6 +384,8 @@ int AP_DemoCamConfigLine(const char *line)
 	return 1;
 }
 
+#endif
+
 void AP_DemoCam_ConnectReset(void)
 {
 	// Requests the release rather than wiping the state here. Wiping would drop
@@ -408,7 +415,9 @@ void AP_DemoCamTick(struct GameTracker *gGT)
 	char msg[128];
 	int reason;
 
+#if !defined(CTR_EXPANDED_AP)
 	AP_DemoCamDebugKey();
+#endif
 
 	if (!ap_democam_enabled && !ap_democam_trap_want && !ap_democam.engaged)
 		return;

@@ -1,9 +1,17 @@
 // Ordinary pickup checks. Included by game_unity after the race route helpers.
+// An Expanded host compiles this file on its own (ap_sanity_host.h).
 #ifdef CTR_AP
 
+#ifdef CTR_EXPANDED_AP
+#include <common.h>
+#include "ap_sanity_host.h"
+#endif
+
 #include "ap_sanity_colour.h"
-#ifdef CTR_NATIVE
+#if defined(CTR_NATIVE) || defined(CTR_EXPANDED_AP)
 #include "ap_world_number.h"
+#endif
+#if defined(CTR_NATIVE) && !defined(CTR_EXPANDED_AP)
 #include <platform/native_config.h>
 #endif
 #include "ap_class_check_policy.h"
@@ -46,6 +54,7 @@ void AP_SanityLevelInstances(struct InstDef *defs, int count)
     ap_sanity_ready = ap_sanity_size = 0;
 }
 
+#ifndef CTR_EXPANDED_AP
 static const ctr_content_sanity *AP_SanityRoute(struct GameTracker *gt)
 {
 #ifdef CTR_CUSTOM_TRACKS
@@ -77,6 +86,7 @@ static const ctr_content_sanity *AP_SanityRoute(struct GameTracker *gt)
 #endif
     return 0;
 }
+#endif // CTR_EXPANDED_AP
 
 static int AP_SanitySentIndex(long code)
 {
@@ -146,7 +156,7 @@ static int AP_SanityEnsure(struct GameTracker *gt)
             ap_sanity_objects[n].alpha = d->ptrInstance->alphaScale;
         }
     }
-#ifdef CTR_CUSTOM_TRACKS
+#if defined(CTR_CUSTOM_TRACKS) || defined(CTR_EXPANDED_AP)
     // WF1: a seed's filled weapon crates follow the LEV's own ordinals.
     for (i = 0, f = AP_TrackFillWeaponCount(gt); i < f; ++i) {
         struct Instance *inst = AP_TrackFillWeaponOrdinal(gt, i);
@@ -231,6 +241,13 @@ void AP_SanityTick(struct GameTracker *gt)
     ap_sanity_visual_revision = revision;
 }
 
+// The open check this pickup holds on the running route, or 0.
+long AP_SanityCode(struct Instance *inst)
+{
+    int i = AP_SanityRecolourTag(inst) ? ap_sanity_index[AP_SanityIndexSlot(inst)] - 1 : -1;
+    return i >= 0 ? ap_sanity_objects[i].code : 0;
+}
+
 unsigned AP_SanityRecolourTag(struct Instance *inst)
 {
     int i;
@@ -243,13 +260,16 @@ unsigned AP_SanityRecolourTag(struct Instance *inst)
     return ap_sanity_objects[i].recolour;
 }
 
-#ifdef CTR_NATIVE
+#if defined(CTR_NATIVE) || defined(CTR_EXPANDED_AP)
+#ifndef AP_SANITY_NUMBERS_ON
+#define AP_SANITY_NUMBERS_ON g_config.sanityNumbers
+#endif
 void AP_SanityDrawNumbers(void)
 {
     struct GameTracker *gt;
     MATRIX *view;
     int i;
-    if (!g_config.sanityNumbers || !sdata || !(gt = sdata->gGT) ||
+    if (!AP_SANITY_NUMBERS_ON || !sdata || !(gt = sdata->gGT) ||
         sdata->Loading.stage != LOAD_IDLE || gt->numPlyrCurrGame != 1 ||
         (gt->gameMode1 & PAUSE_ALL) || ap_sanity_ready <= 0 ||
         ap_sanity_epoch != ap_content_plan_epoch() ||
@@ -275,6 +295,7 @@ void AP_SanityDrawNumbers(void)
 }
 #endif
 
+#ifndef CTR_EXPANDED_AP // ap_expanded_route.c counts these for its pads
 int AP_SanityPadPending(int physical, int family)
 {
     int64_t codes[320];
@@ -282,4 +303,5 @@ int AP_SanityPadPending(int physical, int family)
     for (i = 0; i < n; ++i) pending += !AP_ContentCodeChecked(codes[i]);
     return pending;
 }
+#endif
 #endif // CTR_AP

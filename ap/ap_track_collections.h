@@ -21,6 +21,14 @@ const struct AP_CollectionRow *AP_CollectionTrack(int row);
 int AP_CollectionToggle(int row);
 int AP_CollectionSave(void);
 int AP_CollectionExport(int index, int solo);
+#ifdef CTR_EXPANDED_AP
+/* Snapshot the verified result of the completed Play Solo Tracks job before
+   clearing it. Valid through the next scan or AP_CollectionClose. */
+const struct CustomTrackLibrary *AP_CollectionSnapshot(void);
+void AP_CollectionClose(void);
+const struct AP_CollectionRow *AP_CollectionAvailable(int row);
+int AP_CollectionExportOne(int row, int solo);
+#endif
 
 /* Portable JSON is one group plus version:1. UTF-8 bytes, no terminator.
    Call Open first. Share returns the byte count (out == NULL queries it)

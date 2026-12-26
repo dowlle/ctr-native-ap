@@ -5,6 +5,7 @@
 
 struct Instance;
 unsigned AP_SanityRecolourTag(struct Instance *inst);
+long AP_SanityCode(struct Instance *inst);
 
 // 0 subtle (70%), 1 medium (85%, default), 2 strong (100%).
 #define AP_SANITY_VISIBILITY 1

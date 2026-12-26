@@ -21,6 +21,10 @@ GAME = "Crash Team Racing"
 CORTEX_FOLDER = "cortex-vortex"
 CORTEX_ID = "cortex-vortex"
 CORTEX_FILES = ("race.lev", "race.vrm", "relic.lev", "relic.vrm")
+CORTEX_PINS = [(name.split(".")[1], "", len(name)) for name in CORTEX_FILES]
+
+def _loose_tracks(paths, assets):
+    return SimpleNamespace(has=lambda pins: True)
 
 def sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -69,7 +73,7 @@ def _world_module(name):
         return SimpleNamespace(admit_all=admit_all)
     raise AssertionError(name)
 
-def installed_tracks(paths, assets):
+def installed_tracks(paths, assets, listed=()):
     rows = []
     for key, revision, merged, origin, usable in [
             ("split", "1.0.0", True, "saphi", True),
@@ -133,6 +137,9 @@ def clear_tmp(paths):
     pass
 
 def main():
+    if sys.argv[1:2] == ["--track-folders"]:
+        sys.argv.pop(1)
+        assert sys.argv[1] in ("generate", "save-room-yaml", "tracks")
     command, base = sys.argv[1:3]
     folder = Path(base)
     if sys.platform.startswith("linux"):
@@ -141,7 +148,9 @@ def main():
         os.link = unsupported_link
     paths = SimpleNamespace(solo=base, yamls=str(folder / "yamls"), tmp=str(folder / "tmp"),
                             check_one=lambda f: None)
-    if command == "generate":
+    if command == "tracks":
+        result = installed_tracks(paths, base)
+    elif command == "generate":
         result = generate(paths, folder / "source.yaml", "RoomPlayer", ["goal_wumpa=800"], True,
                           None, None, "", {"assets": base, "picked": ["new-track"],
                                            "guaranteed": ["new-track"], "page": True})
@@ -224,7 +233,30 @@ with tempfile.TemporaryDirectory() as tmp:
     assert failed_subset.returncode and "No YAML saved" in failed_subset.stderr
     assert list((temp / "yamls").iterdir()) == [chosen_path]
     chosen_path.unlink()
+    # Expanded sends its global flag before the command. Its host knows
+    # which pairs are enabled even when all loose files remain on disk.
+    listed = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                             "--track-folders", "tracks", tmp], capture_output=True, check=True, text=True)
+    split_row = json.loads(listed.stdout)[0]
+    main_pair = ":".join(p["sha256"] for p in split["files"])
+    relic_pair = ":".join(p["sha256"] for p in split["relic_files"])
+    assert split_row["collection_files"] == main_pair + ":" + relic_pair
+    active = dict(json.loads(snapshot.read_text()), enabled=[main_pair, relic_pair],
+                  split={main_pair: relic_pair})
+    subset.write_text(json.dumps(active))
+    result, expanded_path, expanded_doc = export("--track-folders", *args)
+    assert expanded_doc["Crash Team Racing"]["custom_tracks"] == [split]
+    assert result["exported"] == 1 and expanded_path.parent == temp / "exports"
+    chosen["files"] = split_row["collection_files"]
+    active.update(collection=bundle, enabled=[main_pair])
+    subset.write_text(json.dumps(active))
+    disabled = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
+                               "--track-folders", *args, tmp], capture_output=True, text=True)
+    assert disabled.returncode and "No YAML saved" in disabled.stderr
+    _, expanded_room_path, expanded_room = export("--track-folders", "export-room-yaml")
+    expanded_room_path.unlink()
     _, room_path, room = export("export-room-yaml")
+    assert expanded_room == room
     assert room_path.parent == temp / "yamls" and room["name"] == "RoomPlayer"
     assert room["requires"] == {"version": "0.6.7"} and json.loads(source.read_text()) == original
     settings = room["Crash Team Racing"]
@@ -233,6 +265,39 @@ with tempfile.TemporaryDirectory() as tmp:
     expected = mock["descriptor"]("new-track", "1.0.0", True)
     expected["track_key"] = expected.pop("content_id")
     assert settings["custom_tracks"] == [expected]
+    source.write_text(json.dumps({"name": "Test", "Crash Team Racing": {"custom_tracks": ["new-track"]}}))
+    script.write_text(wrapper + """
+def _expand_track_keys(section, path):
+    assert section["goal_wumpa"] == 800
+    assert section["custom_tracks"] == ["new-track"]
+    section["custom_tracks"] = [descriptor("new-track", "1.0.0", True)]
+
+def apply_tracks(paths, doc, assets, picked, guaranteed, page=False):
+    entry = descriptor(picked[0], "1.0.0", True)
+    if entry not in doc[GAME]["custom_tracks"]:
+        doc[GAME]["custom_tracks"].append(entry)
+    return doc
+""")
+    _, shorthand_path, shorthand = export("--track-folders", "export-room-yaml")
+    assert shorthand["Crash Team Racing"]["custom_tracks"] == [expected]
+    shorthand_path.unlink()
+    source.write_text(json.dumps(original))
+    # The preset runtime resolves its installed pool itself. Export must
+    # take the same path as generation, after applying option edits.
+    script.write_text(wrapper + """
+def _is_custom_chaos(paths, source):
+    return Path(source).name == "source.yaml"
+
+def _apply_custom_chaos(paths, doc, tracks):
+    assert doc[GAME]["goal_wumpa"] == 800
+    assert tracks["picked"] == ["new-track"]
+    doc[GAME]["custom_tracks"] = [descriptor("chaos-track", "1.0.0")]
+    return doc
+""")
+    _, chaos_path, chaos = export("export-room-yaml")
+    assert chaos["Crash Team Racing"]["custom_tracks"][0]["track_key"] == "chaos-track"
+    chaos_path.unlink()
+    script.write_text(wrapper)
     source.write_text(json.dumps(dict(original, fail_dump=True)))
     failed = subprocess.run([sys.executable, "-I", "-B", "-c", adapter, str(script), "",
                              "export-room-yaml", tmp], capture_output=True, text=True)

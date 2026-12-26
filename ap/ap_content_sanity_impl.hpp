@@ -62,15 +62,16 @@ static void sanity_checks(const J &p, State &out, const J &registry, std::map<in
     }
     std::map<std::string, J> measured;
     // `pin` is a sanity row's lev_sha256. Cortex Vortex rows name the bundled
-    // main LEV; a room from before CV1 named the all-in-one build, whose
-    // crates are 1.1.5's at the same places and in the same order, so it
-    // keeps its own catalog row (CTR_CFG_CORTEX_LEGACY_LEV_SHA256).
+    // main LEV. An older room named the 1.1.5 main LEV or, before CV1, the
+    // all-in-one build. Their crates are at the same places and in the same
+    // order, so such a room keeps its own catalog row.
     auto measured_inventory = [&](const J &track, const J *pin = nullptr) -> const J * {
         std::string key;
         if (track["origin"] == "retail") key = "retail:" + std::to_string(number(track["retail_id"], 0, 17));
         else if (track["origin"] == "cortex_vortex") key = rules_version < 2 ? "cortex_vortex"
-            : pin && *pin == CTR_CFG_CORTEX_LEGACY_LEV_SHA256 ? CTR_CFG_CORTEX_LEGACY_LEV_SHA256
-            : CTR_CFG_CORTEX_LEV_SHA256;
+            : pin && (*pin == CTR_CFG_CORTEX_PREVIOUS_LEV_SHA256 || *pin == CTR_CFG_CORTEX_LEGACY_LEV_SHA256)
+                ? pin->get<std::string>()
+            : std::string(CTR_CFG_CORTEX_LEV_SHA256);
         else if (track.contains("named_block")) {
             const J &pkg = *packages.at(track["package_id"]);
             for (const auto &file : pkg["files"]) if (file["role"] == "lev") key = file["sha256"];
@@ -141,11 +142,12 @@ static void sanity_checks(const J &p, State &out, const J &registry, std::map<in
         const J *reviewed_counts = pkg ? reviewed_pickup_counts(out, *pkg, lev) : nullptr;
         const J *history = pkg ? inherited_ruling_history(out, *pkg, lev) : nullptr;
         const std::string raw_key = pkg ? text(pkg->at("content_id")) : std::string{};
+        const bool fire_here = pkg && blue && fire_rank(out, pkg->at("capabilities").value("super_turbo_pads", false));
         // A4-52, project ruling 2026-11-11: use the same data-driven eligibility
         // filter as the apworld. Older rooms that applied a raw-key ruling
         // persisted its settings, so keep their original selection.
         auto ruled_out = [&](const char *kind, int ordinal) {
-            if (!pkg || difficulty >= 2 || blue) return false;
+            if (!pkg || difficulty >= 2 || fire_here) return false;
             const auto &rules = registry.at("object_rulings").at("rulings");
             const J *row = object_ruling(rules, raw_key, kind, ordinal, pkg->at("revision"), lev,
                                          history, out.track_ruling_version, context);

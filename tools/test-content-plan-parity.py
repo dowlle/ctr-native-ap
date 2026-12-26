@@ -1814,8 +1814,8 @@ for name, change in [
 assert "final_only_venue_v1" in lap_boss_base["content_plan"]["required_features"]
 # A plan with laps off that declares the feature.
 alter("lap-feature on a plan without laps", lambda p: p["required_features"].append("lap_checks_v1"))
-# One generator row 2: Gem Cups first, surface items and relic checks that
-# follow the item counts, then forgeries of each.
+# One generator row 2: Gem Cups first, surface items and independent relic
+# checks, then forgeries of each.
 from worlds.ctr.test.test_content_plan_row2 import plan_options, relic_options
 row2_base = None
 for count in (1, 3, 5, 7):
@@ -1866,7 +1866,10 @@ for name, change in [
         ("surface pack dropped together", row2_drop_all_surface),
         ("surface feature dropped", lambda p: p["required_features"].remove("surface_items_v1")),
         ("surface extra copy", lambda p: row2_row(p, 35010021).update(extra=1, remaining=2, receipt_cap=2)),
-        ("relic feature dropped", lambda p: p["required_features"].remove("relic_tier_checks_v1")),
+        ("relic feature dropped", lambda p: p["required_features"].remove("relic_time_checks_v1")),
+        ("relic selection incomplete", lambda p: p["track_checks"]["relic_time_checks"].pop("gold")),
+        ("relic selection nonboolean", lambda p: p["track_checks"]["relic_time_checks"].update(gold=1)),
+        ("relic selection forged", lambda p: p["track_checks"]["relic_time_checks"].update(gold=False)),
         ("relic check dropped", row2_extra_relic_check),
         ]:
     row2_alter(name, change)
@@ -2582,6 +2585,8 @@ assert native_cortex_pin == cp.sanity.CORTEX_LEV_SHA256, "Vortex sanity catalog 
 _pins_header = (root / "include/platform/native_cortex_asset_pins.h").read_text()
 for _macro, _pin in (("VRM", cp.cortex_vortex.CORTEX_VRM_SHA256), ("RELIC_LEV", cp.cortex_vortex.CORTEX_RELIC_LEV_SHA256),
                      ("RELIC_VRM", cp.cortex_vortex.CORTEX_RELIC_VRM_SHA256),
+                     ("PREVIOUS_LEV", cp.cortex_vortex.CORTEX_PREVIOUS_LEV_SHA256),
+                     ("PREVIOUS_RELIC_LEV", cp.cortex_vortex.CORTEX_PREVIOUS_RELIC_LEV_SHA256),
                      ("LEGACY_LEV", cp.cortex_vortex.CORTEX_LEGACY_LEV_SHA256)):
     assert f'#define CTR_CFG_CORTEX_{_macro}_SHA256 "{_pin}"' in _pins_header, f"Cortex {_macro} pin differs (CV1)"
 for boost in ("off", "shared_global", "per_character"):
@@ -2592,16 +2597,20 @@ for boost in ("off", "shared_global", "per_character"):
         bad = copy.deepcopy(wire)
         next(r for r in bad["content_plan"]["sanity"]["tracks"] if r["track_id"] == "cortex_vortex")["lev_sha256"] = digest
         cases.append((f"vortex-new-refuse-digest-{boost}-{digest[:8]}", bad, False))
-    # CV1: a room generated before the merged build names the all-in-one LEV.
-    older = copy.deepcopy(wire)
-    next(r for r in older["content_plan"]["sanity"]["tracks"]
-         if r["track_id"] == "cortex_vortex")["lev_sha256"] = cp.cortex_vortex.CORTEX_LEGACY_LEV_SHA256
-    assert cp.validate(older["content_plan"])
-    cases.append((f"vortex-before-cv1-{boost}", older, True))
-    relic = copy.deepcopy(wire)
-    next(r for r in relic["content_plan"]["sanity"]["tracks"]
-         if r["track_id"] == "cortex_vortex")["lev_sha256"] = cp.cortex_vortex.CORTEX_RELIC_LEV_SHA256
-    cases.append((f"vortex-refuse-relic-pin-{boost}", relic, False))
+    # A room generated on an earlier bundled build names that build's main LEV.
+    for tag, digest in (("before-120", cp.cortex_vortex.CORTEX_PREVIOUS_LEV_SHA256),
+                        ("before-cv1", cp.cortex_vortex.CORTEX_LEGACY_LEV_SHA256)):
+        older = copy.deepcopy(wire)
+        next(r for r in older["content_plan"]["sanity"]["tracks"]
+             if r["track_id"] == "cortex_vortex")["lev_sha256"] = digest
+        assert cp.validate(older["content_plan"])
+        cases.append((f"vortex-{tag}-{boost}", older, True))
+    for tag, digest in (("relic", cp.cortex_vortex.CORTEX_RELIC_LEV_SHA256),
+                        ("previous-relic", cp.cortex_vortex.CORTEX_PREVIOUS_RELIC_LEV_SHA256)):
+        relic = copy.deepcopy(wire)
+        next(r for r in relic["content_plan"]["sanity"]["tracks"]
+             if r["track_id"] == "cortex_vortex")["lev_sha256"] = digest
+        cases.append((f"vortex-refuse-{tag}-pin-{boost}", relic, False))
     for version in (None, 1):
         legacy = copy.deepcopy(wire)
         p = legacy["content_plan"]

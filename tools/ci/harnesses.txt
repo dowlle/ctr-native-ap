@@ -177,6 +177,7 @@ tools/test-cv-tracker-letters.c
 tools/test-pad-glow-items.c
 tools/test-pad-approach-hints.cpp
 tools/test-pad-approach-hints-production.py
+tools/test-discovery.cpp
 tools/test-hint-filters.cpp
 tools/test-hint-filters-production.py
 tools/test-hub-hint-hold.c
@@ -195,6 +196,12 @@ tools/test-podium-trophy-presentation.c
 tools/test-race-attempt-lifecycle.c
 tools/test-race-stats.c
 tools/test-room-effects-production.c
+tools/test-room-line.cpp
+tools/test-boost-tree.c
+tools/test-expanded-challenge.cpp
+tools/test-expanded-cup.cpp
+tools/test-expanded-track-checks.cpp
+tools/test-expanded-boss.cpp
 tools/test-profile-racer-production.py
 tools/test-warppad-digits-production.py
 tools/test-warppad-requirement-types-production.py
@@ -403,3 +410,4 @@ tools/test-logic-evidence.cpp
 tools/test-lap-upload-config.c
 tools/test-lap-upload.cpp skip compiled and run by test-lap-upload-endpoint.py with the real HTTPS transport
 tools/test-draw-tires.c
+tools/test-expanded-venue.c

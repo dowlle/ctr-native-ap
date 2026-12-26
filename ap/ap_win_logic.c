@@ -95,8 +95,15 @@ static AP_WinLogicEnv AP_WinEnvNow(void)
 	env.bosses_won = AP_WinEnvBosses;
 	env.collected = AP_WinEnvCollected;
 	env.boost_mode = ctr_cfg.boost_mode;
+	env.boost_tree = ctr_cfg.boost_tree;
 	env.starting_character = ctr_cfg.starting_character;
 	env.character_unlocks = ctr_cfg.character_unlocks ? 1 : 0;
+	env.racer_team = ctr_cfg.racer_team;
+	env.combined_racers = ctr_cfg.combined_racers;
+	env.start_rank = ctr_cfg.start_rank;
+	env.custom_racers = ctr_cfg.custom_racer_count;
+	env.custom_rivals = ctr_cfg.custom_rival_count;
+	env.custom_racer_item = ctr_cfg.custom_racer_item;
 	env.unreliable = g_wl_tally.overflow;
 	return env;
 }

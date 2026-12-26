@@ -84,6 +84,7 @@ static const struct
 	T(AP_TRAP_ALWAYS_JUMPING), T(AP_TRAP_NO_DRIFTING), T(AP_TRAP_RIVAL_SURGE),
 	T(AP_TRAP_MUD_SEASON), T(AP_TRAP_LIMP_MODE), T(AP_TRAP_STUCK_STEERING),
 	T(AP_TRAP_WUMPA_LEAK),
+	T(AP_TRAP_CLASSIC_GTA), T(AP_TRAP_WRONG_KART_GAME), T(AP_TRAP_TILT_PANIC),
 };
 #undef T
 
@@ -190,9 +191,15 @@ int main()
     // only the seven new traps declares all 29 and resolves every one.
     const auto alpha3=load("tools/fixtures/trap-identities/alpha3.json");
     parse_current_traps(alpha3["slot_data"]);
-    expect(alpha3["slot_data"]["trap_identities"]["items"].size()==rows.size(),"alpha3 seed declares every trap");
+    expect(alpha3["slot_data"]["trap_identities"]["items"].size()==29,"alpha3 seed declares its original 29 traps");
     for(size_t i=0;i<rows.size();++i)
-        expect(resolve_id(rows[i]["item_id"])==(int)i,"new generated seed resolves every trap identity");
+        expect(resolve_id(rows[i]["item_id"])==(i < 29 ? (int)i : -1),"alpha3 seed grants only its own traps");
+    auto expanded = alpha3["slot_data"];
+    for (const auto &row : rows)
+        expanded["trap_identities"]["items"][std::to_string(row["item_id"].get<long long>())] = row["key"];
+    parse_current_traps(expanded);
+    for (size_t i = 0; i < rows.size(); ++i)
+        expect(resolve_id(rows[i]["item_id"]) == (int)i, "Expanded seed resolves every trap identity");
     for(long long id=35010208;id<=35010214;++id)
         expect(std::find(alpha3["drawn_trap_ids"].begin(),alpha3["drawn_trap_ids"].end(),id)!=alpha3["drawn_trap_ids"].end(),
                "real generator drew each alpha3 trap item");

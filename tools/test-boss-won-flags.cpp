@@ -60,7 +60,7 @@ int main()
 	CHECK("Oxide bit and present marker outside the boss bits",
 	      (AP_BOSS_WON_OXIDE_FIRST & AP_BOSS_WON_BOSS_ALL) == 0 &&
 	      (AP_BOSS_WON_PRESENT & (AP_BOSS_WON_BOSS_ALL | AP_BOSS_WON_OXIDE_FIRST)) == 0 &&
-	      AP_BOSS_WON_ALL == (AP_BOSS_WON_BOSS_ALL | AP_BOSS_WON_OXIDE_FIRST | AP_BOSS_WON_PRESENT));
+	      AP_BOSS_WON_ALL == (AP_BOSS_WON_BOSS_ALL | AP_BOSS_WON_OXIDE_FIRST | AP_BOSS_WON_PRESENT | AP_BOSS_WON_FINAL_SEEN));
 	bool codesMatch = true;
 	for (int b = 0; b < AP_BOSS_WON_BOSS_COUNT; b++)
 		codesMatch = codesMatch && tableCode(94 + b) == AP_BOSS_WON_LOCATION_CODE(b);
@@ -125,7 +125,7 @@ int main()
 
 	// Values another tool could have written: unknown for the session, and no
 	// migration over them.
-	for (auto v : {nlohmann::json(-1), nlohmann::json(64), nlohmann::json(1.5),
+	for (auto v : {nlohmann::json(-1), nlohmann::json(128), nlohmann::json(1.5),
 	               nlohmann::json(true), nlohmann::json("1"), nlohmann::json::array()})
 	{
 		APBossWonFlags b;
@@ -156,7 +156,7 @@ int main()
 	CHECK("migration: Oxide's Challenge NOT copied under any_percent",
 	      AP_BossWonMigrationBits(AP_BOSS_WON_OXIDE_FIRST | roo, 1) == (AP_BOSS_WON_PRESENT | roo));
 	CHECK("migration: stray bits are masked",
-	      AP_BossWonMigrationBits(0xFFFFFFFFu, 2) == AP_BOSS_WON_ALL);
+	      AP_BossWonMigrationBits(0xFFFFFFFFu, 2) == (AP_BOSS_WON_ALL & ~AP_BOSS_WON_FINAL_SEEN));
 
 	// An old seed in progress, first connect with this client: key absent,
 	// Ripper Roo and Papu Papu checked on the server.

@@ -6,6 +6,7 @@
 // unity build (ap_hooks.c). Handles ws:// and wss:// (TLS) with compression;
 // the transport is selected from the uri scheme passed to ap_net_init().
 
+#include "ap_custom_racers.h"
 #include "ap_editstat_bounds.h" // AP_NET_EDITSTAT_COUNT / _MIN / _MAX
 #include <stdint.h>
 
@@ -42,9 +43,24 @@ void ap_net_send_location(long long location_code); // LocationChecks([code])
 // Includes attempts suppressed by a temporary hold or transport failure.
 unsigned ap_net_send_attempts(void);
 void ap_net_set_journal_timer(void (*timer)(int begin));
+#ifdef CTR_EXPANDED_AP
+// Nested main-thread timings. Connection includes parse. Poll includes callbacks.
+enum APNetPhase {
+    AP_NET_CONNECT_SLOT, AP_NET_PARSE_SLOT, AP_NET_SCOUT_REPLY, AP_NET_ITEMS_REPLY,
+    AP_NET_CHECK_REPLY, AP_NET_STORAGE_REPLY, AP_NET_SOLO_APPEND, AP_NET_HOSTED_RECORD,
+    AP_NET_PHASE_COUNT
+};
+void ap_net_set_phase_timer(void (*timer)(enum APNetPhase, int begin));
+#endif
 // Optional measurement only. A response never settles a check via this hook.
 void ap_net_set_response_timer(void (*timer)(double elapsed_ms));
 void ap_net_send_goal(void);                         // StatusUpdate(GOAL)
+// Slot completion reported by AP, independent of checked locations or personal wins.
+// -1 while waiting for the server, 0 playing, 1 complete.
+int ap_net_slot_goal(void);
+int ap_net_goal_cleanup(void);
+int ap_net_final_won(void);
+void ap_net_record_final_win(void);
 // While held, ap_net_send_location and ap_net_send_goal do nothing: a custom
 // Arcade race has no room identity, so nothing it does may reach the room. The
 // resend of checks earned earlier does not pass through these two.
@@ -78,6 +94,15 @@ int  ap_net_dial_blocked(void);
 // NULL path stops journalling.
 void ap_net_set_check_journal(const char *path, const char *seed);
 void ap_net_leave_save(void);
+#ifdef CTR_EXPANDED_AP
+// Set after initialization and before the first poll. Zero starts an unused profile.
+void ap_net_expect_room(unsigned long long room);
+unsigned long long ap_net_other_room(void);
+// Called on the polling thread after binding, before admitting a package room.
+// Return NULL on success or a stable refusal message. No verifier means refusal.
+typedef const char *(*ap_net_venue_verifier)(void);
+void ap_net_set_venue_verifier(ap_net_venue_verifier verify);
+#endif
 
 // ── Reward-glow / pad-state support (scouted on slot-connect) ──
 // 1 (and fills any non-null out params) if a scout result is known for
@@ -144,9 +169,8 @@ int  ap_net_location_count(void);
 // shows which checked state a race's opponent draw saw.
 int  ap_net_checked_count(void);
 
-// Count of own location checks sent whose ReceivedItems echo has not yet drained
-// (issue #85). In solo every own check echoes, so this drains to 0. The seed-verify
-// sweep records whether its log verdict was computed from settled state.
+// Outgoing location checks awaiting server confirmation. Expanded waits for
+// its own RoomUpdate. The legacy solo verifier waits for item receipts (#85).
 int  ap_net_checks_in_flight(void);
 
 // Connected slot number, or -1 before connect.
@@ -273,6 +297,8 @@ unsigned ap_net_editstats_revision(void);
 // the same untrusted-input rule as the editable package: exact length, integral,
 // every value in range, or the whole package is ignored.
 #define AP_NET_STATSELECT_COUNT 68
+// Both stat packages grow by four values for each custom racer of the room.
+#define AP_NET_STATS_MAX (AP_NET_STATSELECT_COUNT + 4 * AP_CUSTOM_RACER_MAX)
 void ap_net_statselect_subscribe(void);
 void ap_net_statselect_set(const int *values, int n);
 int  ap_net_statselect_known(int *out, int n);
@@ -301,6 +327,9 @@ int  ap_net_deathlink_take(char *cause_buf, int cause_n, char *source_buf, int s
 int  ap_net_deathlink_take_dropped(void); // deaths a full inbox discarded since the last call
 
 void ap_net_shutdown(void);
+// Hidden Mode (ap_discovery.h): whether a hidden place was found, and finding one.
+int ap_net_discovered(int id);
+void ap_net_discover(int id);
 int ap_net_doors_ready(void);
 unsigned ap_net_doors_history(void);
 unsigned ap_net_doors_session(void);

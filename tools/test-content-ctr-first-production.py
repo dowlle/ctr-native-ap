@@ -311,7 +311,7 @@ int main(void) {
 
 # Production wiring the compiled cases do not reach on their own.
 hooks = (root / "ap" / "ap_hooks.c").read_text(encoding="utf-8")
-pads = (root / "ap" / "ap_hooks_pads.c").read_text(encoding="utf-8")
+pads = (root / "ap" / "ap_hooks_pads.c").read_text(encoding="utf-8") + (root / "ap/ap_pad_codes.c").read_text(encoding="utf-8")
 checks = (root / "ap" / "ap_hooks_race_checks.c").read_text(encoding="utf-8")
 game222 = (root / "game" / "222.c").read_text(encoding="utf-8")
 warp = (root / "game" / "232" / "AH_WarpPad.c").read_text(encoding="utf-8")

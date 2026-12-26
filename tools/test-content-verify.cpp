@@ -10,6 +10,7 @@
 #include "ap_seedcfg.h"
 #include "ap_content_plan.h"
 #include "ap_verify_logic.h"
+#include "ap_pad_logic_look.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <iostream>
@@ -364,6 +365,42 @@ static void shop_key_budgets() {
     }
 }
 
+// Reparse the same plan with consecutive versions of the Hit rule. This
+// also protects the verifier cache against using the previous room's gate.
+static void hit_weapon_versions() {
+    std::ifstream in("tools/fixtures/content-plan/day-itemsanity.json");
+    const J original = J::parse(in);
+    const auto ids = plan_locations(original);
+    const long crash = 35025000;
+    const J methods = J::array({"items", "sum", 1, J::array({
+        35010105, 35010096, 35010097, 35010098, 35010099, 35010100, 35010101, 35010103, 35010104})});
+    for (int version : {0, 1, 2, 0, 3}) {
+        J slot = original;
+        auto &rule = slot["win_logic"]["checks"][std::to_string(crash)]["rule"];
+        if (version == 1) rule = methods;
+        if (version == 2) rule = J::array({"all", methods, true});
+        if (version == 3) slot.erase("win_logic");
+        expect(admit(slot, ids), "Hit weapon rule admitted");
+        const bool current = version == 1 || version == 2;
+        Room room;
+        room.present.insert(ids.begin(), ids.end());
+        AP_WinLogicEnv env{};
+        env.user = &room;
+        env.item_count = [](void *user, long id) { return foreign_of(user, id); };
+        for (int weapon = -1; weapon < 11; ++weapon) {
+            room.foreign.clear();
+            if (weapon >= 0) room.foreign[35010095 + weapon] = 1;
+            const bool wanted = current ? weapon > 0 && weapon != 7
+                                        : weapon == 1 || weapon == 2 || weapon == 9 || weapon == 10;
+            const std::string label = "Hit rule " + std::to_string(version) + " weapon " + std::to_string(weapon);
+            ap_content_verify_result r;
+            expect(reachable_set(room, r).count(crash) == wanted, label + " verifier");
+            const int state = version == 3 ? AP_PAD_LOGIC_UNKNOWN : wanted ? AP_PAD_LOGIC_IN : AP_PAD_LOGIC_OUT;
+            expect(AP_PadLogicStateOf(&ctr_win_logic, &env, crash) == state, label + " tracker");
+        }
+    }
+}
+
 static void sanity_versions() {
     std::ifstream in("tools/fixtures/content-plan/sanity.json");
     const J legacy = J::parse(in);
@@ -449,7 +486,7 @@ int main(int argc, char **argv) {
            probe("tools/fixtures/content-plan/hot-air-skyway-crates.jsonl");
            probe("tools/fixtures/content-plan/oxide-pickups.jsonl");
            probe("tools/fixtures/content-plan/mask-verifier.jsonl");
-           probe("tools/fixtures/content-plan/final-only-venue.jsonl"); sanity_versions(); markerless_finish_rules(); }
+           probe("tools/fixtures/content-plan/final-only-venue.jsonl"); hit_weapon_versions(); sanity_versions(); markerless_finish_rules(); }
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;
 }

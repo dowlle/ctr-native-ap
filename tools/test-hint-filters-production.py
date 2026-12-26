@@ -6,7 +6,7 @@ parse and read only from an admitted plan's envelope. Run from the repository ro
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8")
+pads = (root / "ap/ap_hooks_pads.c").read_text(encoding="utf-8") + (root / "ap/ap_pad_codes.c").read_text(encoding="utf-8")
 shop = (root / "ap/ap_wumpa_shop_ui.c").read_text(encoding="utf-8")
 seed = (root / "ap/ap_seedcfg.cpp").read_text(encoding="utf-8")
 hooks = (root / "ap/ap_hooks.c").read_text(encoding="utf-8")
@@ -24,7 +24,7 @@ hook = body(pads, "void AP_PadApproachHints(int levelID)")
 garage = body(pads, "void AP_BossGarageApproachHints(int hubID)")
 ready = body(pads, "static int AP_ApproachHintsReady(void)")
 send = body(pads, "static void AP_ApproachSendHints(")
-assert "!AP_HintFilter_PadWaits(ctr_cfg.pad_hints_wait_for_spoiler, ctr_cfg.spoiler_items," in ready
+assert "!AP_HintFilter_PadWaits(ctr_cfg.pad_hints_wait_for_spoiler, AP_PadPreviewIsItem()," in ready
 assert "AP_SpoilerPadPreviewShown()" in ready
 # The wait returns before any glow enumeration or send, so nothing is latched.
 assert hook.index("if (!AP_ApproachHintsReady()) return;") < hook.index("AP_ContentPadGlowBits(")

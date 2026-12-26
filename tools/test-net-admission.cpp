@@ -619,6 +619,7 @@ int main(int argc, char **argv)
 	try
 	{
 		in >> g_fixture;
+		g_fixture["schema_version"] = g_fixture["ctr_options"]["schema_version"] = 20;
 	}
 	catch (const std::exception &e)
 	{

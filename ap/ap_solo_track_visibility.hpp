@@ -18,6 +18,11 @@ import uuid
 
 script, hashes = sys.argv[1:3]
 sys.argv = [script, *sys.argv[3:]]
+# Expanded passes the global flag before the command. Keep it out of the
+# verb and sidecar slots until the adapter has rewritten the export command.
+expanded = sys.argv[1:2] == ['--track-folders']
+if expanded:
+    sys.argv.pop(1)
 hidden_hashes = set(hashes.split(','))
 main = runpy.run_path(script)['main']
 scope = main.__globals__
@@ -74,11 +79,13 @@ def repair_legacy_cortex(doc):
     vrm = getattr(vortex, 'CORTEX_RELIC_VRM_SHA256', None)
     if not lev or not vrm:
         return doc
+    relic_levs = (lev, getattr(vortex, 'CORTEX_PREVIOUS_RELIC_LEV_SHA256', lev))
     relic_only = []
     for entry in candidates:
         files = entry.get('files')
         if isinstance(files, list) and all(isinstance(pin, dict) for pin in files):
-            if [(pin.get('role'), pin.get('sha256')) for pin in files] == [('lev', lev), ('vrm', vrm)]:
+            if [(pin.get('role'), pin.get('sha256')) for pin in files] in [
+                    [('lev', known), ('vrm', vrm)] for known in relic_levs]:
                 relic_only.append(entry)
     if not relic_only:
         return doc
@@ -212,10 +219,17 @@ def require_export_runtime():
 
 def prepare_export_document(paths, original, source, name, settings, stamp, tracks):
     doc = scope['apply_overrides'](repair_legacy_cortex(original), name, settings)
+    # Match generation before merging library pins. A shorthand key and
+    # its installed descriptor refer to the same entry.
+    if '_expand_track_keys' in scope:
+        scope['_expand_track_keys'](doc[scope['GAME']], source)
     for key in ('track_fill', 'placed_track_letters'):
         doc[scope['GAME']].pop(key, None)
-    doc = apply_visible_tracks(paths, doc, tracks['assets'], tracks['picked'],
-                               tracks['guaranteed'], tracks['page'])
+    if scope.get('_is_custom_chaos') and scope['_is_custom_chaos'](paths, source):
+        doc = scope['_apply_custom_chaos'](paths, doc, tracks)
+    else:
+        doc = apply_visible_tracks(paths, doc, tracks['assets'], tracks['picked'],
+                                   tracks['guaranteed'], tracks['page'])
     if stamp or (getattr(paths, 'presets', None) and
                  os.path.realpath(source).startswith(os.path.realpath(paths.presets) + os.sep)):
         doc = scope['stamp_requires'](doc)
@@ -241,31 +255,37 @@ def revision_order(revision):
                    for part in prerelease.split('.'))
     return tuple(map(int, base.split('.'))), not sep, suffix
 
-def bundled_cortex(assets, targets, cortex):
+def bundled_cortex(assets, targets, cortex, loose=None):
     """The bundled track has no package manifest, but the apworld recognizes
     its official main and Relic pins and restores its bundled track record."""
     plan = scope['_world_module']('content_plan')
     folder = os.path.join(assets, 'tracks', scope['CORTEX_FOLDER'])
     try:
-        with os.scandir(folder) as scan:
-            files = {entry.name.lower(): entry for entry in scan if entry.is_file(follow_symlinks=False)}
         hashes = (cortex.CORTEX_LEV_SHA256, cortex.CORTEX_VRM_SHA256,
                   cortex.CORTEX_RELIC_LEV_SHA256, cortex.CORTEX_RELIC_VRM_SHA256)
         pins = []
-        for filename, digest in zip(scope['CORTEX_FILES'], hashes):
-            entry = files[filename]
-            if scope['sha256_file'](entry.path) != digest:
+        if loose is not None:
+            for (role, _, size), digest in zip(scope['CORTEX_PINS'], hashes):
+                pins.append(dict(role=role, sha256=digest, bytes=size, format='ctr-' + role, format_version=1))
+            if not loose.has(pins):
                 return None
-            role = filename.rsplit('.', 1)[1]
-            pins.append(dict(role=role, sha256=digest, bytes=entry.stat().st_size,
-                             format='ctr-' + role, format_version=1))
+        else:
+            with os.scandir(folder) as scan:
+                files = {entry.name.lower(): entry for entry in scan if entry.is_file(follow_symlinks=False)}
+            for filename, digest in zip(scope['CORTEX_FILES'], hashes):
+                entry = files[filename]
+                if scope['sha256_file'](entry.path) != digest:
+                    return None
+                role = filename.rsplit('.', 1)[1]
+                pins.append(dict(role=role, sha256=digest, bytes=entry.stat().st_size,
+                                 format='ctr-' + role, format_version=1))
     except (KeyError, OSError):
         return None
-    return dict(id='package/cortex-vortex/1.1.5', content_id=cortex.CORTEX_TRACK_KEY,
-                uuid=str(uuid.uuid5(uuid.NAMESPACE_URL, 'https://www.projectsaphi.com/tracks/44#1.1.5')),
-                revision='1.1.5', display_name=cortex.CORTEX_VORTEX, author='Lockheart', laps=plan.CORTEX_LAPS,
+    return dict(id='package/cortex-vortex/1.2.0', content_id=cortex.CORTEX_TRACK_KEY,
+                uuid=str(uuid.uuid5(uuid.NAMESPACE_URL, 'https://www.projectsaphi.com/tracks/44#1.2.0')),
+                revision='1.2.0', display_name=cortex.CORTEX_VORTEX, author='Lockheart', laps=plan.CORTEX_LAPS,
                 capabilities=dict(arcade=True, time_trial=True, ctr_tokens=True, relic=True, wumpa=True),
-                files=pins[:2], relic_files=pins[2:], relic_revision='1.1.6', relic_targets=targets, evidence=[])
+                files=pins[:2], relic_files=pins[2:], relic_revision='1.2.0-relic', relic_targets=targets, evidence=[])
 
 def relic_pair_ready(assets, entry):
     root = os.path.join(assets, 'tracks')
@@ -304,7 +324,19 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
     candidates = scope['installed_tracks'](paths, assets)
     candidates.sort(key=lambda row: ('relic_files' in row['descriptor'], revision_order(row['revision']),
                                     row['id']), reverse=True)
-    cortex = bundled_cortex(assets, cortex_targets, vortex)
+    loose = scope['_loose_tracks'](paths, assets) if expanded else None
+    enabled = set(sources.get('enabled', ()))
+    def verified(entry):
+        if not expanded:
+            return True
+        main = ':'.join(f['sha256'] for f in entry['files'])
+        relic = ':'.join(f['sha256'] for f in entry.get('relic_files', []))
+        return (main in enabled and (not relic or (relic in enabled and loose.has(entry['relic_files'])))
+                and sources['split'].get(main, relic) == relic)
+
+    cortex = bundled_cortex(assets, cortex_targets, vortex, loose)
+    if cortex and not verified(cortex):
+        cortex = None
     if selection and cortex and identity(cortex) not in wanted:
         cortex = None
     entries = [cortex] if cortex else []
@@ -313,7 +345,12 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
         entry = row['descriptor']
         if selection and identity(entry) not in wanted:
             continue
-        if (entry['files'][0]['sha256'] in (vortex.CORTEX_LEV_SHA256, vortex.CORTEX_RELIC_LEV_SHA256)
+        if not verified(entry):
+            omitted += 1
+            continue
+        if (entry['files'][0]['sha256'] in (vortex.CORTEX_LEV_SHA256, vortex.CORTEX_RELIC_LEV_SHA256,
+                                            getattr(vortex, 'CORTEX_PREVIOUS_LEV_SHA256', None),
+                                            getattr(vortex, 'CORTEX_PREVIOUS_RELIC_LEV_SHA256', None))
                 and 'relic_files' not in entry):
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: use the merged Cortex Vortex build")
@@ -331,7 +368,7 @@ def save_ready_tracks(paths, assets, picked, guaranteed, name):
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: no Adventure mode or public source")
             continue
-        if 'relic_files' in entry and not relic_pair_ready(assets, entry):
+        if 'relic_files' in entry and not expanded and not relic_pair_ready(assets, entry):
             omitted += 1
             scope['_note'](f"{row['display_name']} {row['revision']}: the Relic pair is missing or differs from its pins")
             continue
@@ -387,6 +424,20 @@ elif sys.argv[1:2] == ['export-ready-yaml']:
     track_source_file = sys.argv.pop(2)
     sys.argv[1] = 'save-room-yaml'
     scope['save_room_yaml'] = save_ready_tracks
+if expanded:
+    if sys.argv[1:2] == ['tracks']:
+        installed = scope['installed_tracks']
+
+        def collection_tracks(paths, assets, listed=()):
+            rows = installed(paths, assets, listed)
+            for row in rows:
+                descriptor = row['descriptor']
+                pins = descriptor['files'] + descriptor.get('relic_files', [])
+                row['collection_files'] = ':'.join(pin['sha256'] for pin in pins)
+            return rows
+
+        scope['installed_tracks'] = collection_tracks
+    sys.argv.insert(1, '--track-folders')
 try:
     sys.exit(main())
 finally:

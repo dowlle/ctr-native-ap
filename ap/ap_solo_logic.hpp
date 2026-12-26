@@ -76,6 +76,48 @@ static inline int AP_SoloJsonInt(const nlohmann::json &obj, const char *key, int
 	return it->get<int>();
 }
 
+// Pool approval belongs to one exact preset setup. The menu reads each
+// player's shortfall in order, clears the job and submits in the same frame.
+struct APSoloPoolRoll
+{
+	std::string seed;
+	nlohmann::json setup;
+	int players = 0, reviewed = 0;
+	bool approved() const { return !seed.empty() && reviewed == players; }
+};
+
+// The planner counts actual items (including fixed placements) before filler.
+// A reserved location consumes space without taking one of those items.
+static inline std::string AP_SoloPoolSummary(const nlohmann::json &result, int player, int count, int *shortfall = nullptr)
+{
+	if (shortfall) *shortfall = -1;
+	const auto players = result.find("players");
+	if (player < 0 || player >= count || players == result.end() || !players->is_array() ||
+	    players->size() != static_cast<size_t>(count)) return {};
+	const auto &p = (*players)[player];
+	if (!p.is_object() || !p.contains("ok") || !p["ok"].is_boolean()) return {};
+	if (!p["ok"].get<bool>()) return AP_SoloJsonString(p, "error");
+	auto number = [&](const char *name) {
+		const auto v = p.find(name);
+		if (v == p.end() || !v->is_number_integer() || *v < 0 || *v > 1000000000) return -1;
+		return v->get<int>();
+	};
+	const int items = number("items"), locations = number("locations"), reserved = number("reserved");
+	if (number("schema") != 1 || items < 0 || locations < 0 || reserved < 0 || reserved > locations) return {};
+	const int spare = locations - reserved - items;
+	if (shortfall) *shortfall = std::max(0, -spare);
+	std::string text = "Items before filler   " + std::to_string(items) + "\nLocations   " + std::to_string(locations) +
+	                   "\nReserved locations   " + std::to_string(reserved) + "\n";
+	if (spare < 0)
+		text += "Need " + std::to_string(-spare) + (spare == -1 ? " more location." : " more locations.") +
+		        "\nAdd checks or choose fewer racers.\nTry shared upgrades instead of per racer.";
+	else if (!spare)
+		text += "Exact fit. No space left.";
+	else
+		text += "Fits. Space for " + std::to_string(spare) + (spare == 1 ? " more item." : " more items.");
+	return text + "\nSample only. Counts may vary.\nReachability is not checked.";
+}
+
 // Parse one stdout line. Never throws.
 static inline APSoloEvent AP_SoloParseLine(const std::string &line)
 {
@@ -729,6 +771,10 @@ struct APSoloOption
 	// in row order, which is also what --set passes.
 	std::vector<std::string> keys, keyLabels;
 	std::vector<bool> keyDefault;
+	// Expanded's local library checklists keep only YAML facts, never asset paths.
+	struct Character { nlohmann::json facts; std::string parent; };
+	std::map<std::string, Character> roster;
+	std::string rosterProblem;
 	mutable std::string setCacheValue;
 	mutable std::vector<std::string> setCacheEntries;
 	mutable std::set<std::string> setCacheMembers;
@@ -1216,6 +1262,7 @@ static inline bool AP_SoloGuardActive(const std::vector<APSoloOption> &rows, con
 // The reason of the first guard on this row that refuses, or "".
 static inline std::string AP_SoloGuardReason(const std::vector<APSoloOption> &rows, const APSoloOption &row)
 {
+	if (!row.rosterProblem.empty()) { return row.rosterProblem; }
 	for (const auto &g : row.guards)
 		if (AP_SoloGuardActive(rows, g))
 			return g.value("reason", std::string("The world refuses this value."));
@@ -1261,6 +1308,132 @@ static inline void AP_SoloOptionStep(APSoloOption &row, int direction)
 	}
 }
 
+// The active library can be replaced when leaving this menu. Snapshot facts
+// once per preset. A skin's parent is used only for picker validation.
+static inline bool AP_SoloAddCharacter(std::vector<APSoloOption> &rows, const std::string &id,
+                                     const std::string &name, int base, int engine, const char *parent)
+{
+	static const char *const bases[] = {
+	    "Crash Bandicoot", "Neo Cortex", "Tiny Tiger", "Coco Bandicoot", "N. Gin", "Dingodile", "Polar", "Pura",
+	    "Pinstripe", "Papu Papu", "Ripper Roo", "Komodo Joe", "N. Tropy", "Penta Penguin", "Fake Crash", "Nitros Oxide"};
+	static const char *const classes[] = {"balanced", "acceleration", "speed", "turning"};
+	const auto valid = [](const std::string &text, size_t limit) {
+		if (text.empty() || text.size() > limit || text.find_first_not_of(' ') == std::string::npos) { return false; }
+		for (unsigned char c : text) { if (c < 32 || c == 127) { return false; } }
+		// JSON and the room names both need valid UTF-8.
+		try { (void)nlohmann::json(text).dump(); }
+		catch (const nlohmann::json::exception &) { return false; }
+		return true;
+	};
+	if (!valid(id, 255) || !valid(name, 64)) { return false; }
+	for (const auto &row : rows)
+		if (!row.roster.empty() && row.roster.count(id)) return false;
+	nlohmann::json facts = {{"name", name}, {"id", id}};
+	if (!parent)
+	{
+		if ((unsigned)base >= sizeof(bases) / sizeof(*bases) || (unsigned)engine >= sizeof(classes) / sizeof(*classes))
+		{
+			return false;
+		}
+		// The world reserves original racer names in both fields.
+		const auto folded = [](std::string value) {
+			for (char &c : value) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+			return value;
+		};
+		const auto key = folded(id), label = folded(name);
+		for (const auto *original : bases)
+			if (key == folded(original) || label == folded(original)) return false;
+		facts["base"] = bases[base];
+		facts["class"] = classes[engine];
+	}
+	const std::string option = parent ? "skin_unlocks" : "custom_racers";
+	auto it = std::find_if(rows.begin(), rows.end(), [&](const APSoloOption &r) { return r.name == option; });
+	if (it == rows.end())
+	{
+		rows.emplace_back();
+		it = rows.end() - 1;
+		it->name = option;
+		it->label = parent ? "Skin Unlocks" : "Custom Racers";
+		it->group = "Racers and Skins";
+		it->kind = "set";
+		it->initial = it->value = "[]";
+		it->doc = parent ? "Selected skins become filler items. Other skins stay free. Select the parent racer too."
+		                 : "Installed racers start selected. Uncheck racers to make room for upgrades. Save YAML on Review to export the roster. Other players install the files separately.";
+	}
+	else if (it->roster.empty()) { return false; } // Never replace a world-supplied option.
+	if (!it->roster.emplace(id, APSoloOption::Character{facts, parent ? parent : ""}).second) { return false; }
+	it->keys.push_back(id);
+	it->keyLabels.push_back(name);
+	// Only the preset picker offers active characters. Select each compatible
+	// racer once, leaving skins and alternate copies for manual selection.
+	// Keep the YAML baseline empty so the selected racers reach --set.
+	if (!parent)
+	{
+		const bool velo = id == "ctr-ap:emperor-velo-xvii";
+		unsigned privateCount = 0;
+		for (const auto &selected : AP_SoloSetEntries(*it))
+		{
+			if (it->roster.at(selected).facts.at("name") == name) return true;
+			if (selected != "ctr-ap:emperor-velo-xvii") ++privateCount;
+		}
+		if (velo || privateCount < 64) AP_SoloSetToggle(*it, (int)it->keys.size() - 1);
+	}
+	return true;
+}
+
+// Only called after a checklist edit. Drawing a row never scans the library.
+static inline void AP_SoloCheckRoster(std::vector<APSoloOption> &rows)
+{
+	const auto *racers = AP_SoloFindOption(rows, "custom_racers");
+	for (auto &row : rows)
+	{
+		if (row.roster.empty()) { continue; }
+		row.rosterProblem.clear();
+		std::set<std::string> names;
+		unsigned slots = 0;
+		for (const auto &id : AP_SoloSetEntries(row))
+		{
+			const auto &entry = row.roster.at(id);
+			if (!entry.parent.empty() && (!racers || !AP_SoloSetHas(*racers, entry.parent)))
+			{
+				row.rosterProblem = "Select the skin's parent in Custom Racers first.";
+				break;
+			}
+			if (!names.insert(entry.facts.at("name").get<std::string>()).second)
+			{
+				row.rosterProblem = "Choose only one entry with the same name.";
+				break;
+			}
+			if (!(row.name == "custom_racers" && id == "ctr-ap:emperor-velo-xvii") && ++slots > 64)
+			{
+				row.rosterProblem = "Choose at most 64 private racers or 64 skins.";
+				break;
+			}
+		}
+	}
+}
+
+static inline void AP_SoloRosterArgs(const APSoloOption &row, std::vector<std::string> &out)
+{
+	auto list = nlohmann::json::array();
+	auto overrides = nlohmann::json::object();
+	for (const auto &id : AP_SoloSetEntries(row))
+	{
+		const auto &facts = row.roster.at(id).facts;
+		if (row.name == "skin_unlocks") { list.push_back(facts); }
+		else
+		{
+			// The world assigns item blocks in list order. Keep the registered
+			// key for Velo and give every other racer a room-local key.
+			const std::string key = id == "ctr-ap:emperor-velo-xvii" ? "velo" : "private-" + std::to_string(list.size() + 1);
+			list.push_back(key);
+			overrides[key] = facts;
+		}
+	}
+	out.push_back(row.name + "=" + list.dump());
+	if (!overrides.empty()) { out.push_back("custom_racer_overrides=" + overrides.dump()); }
+}
+
 // --set arguments: every visible row that differs from the preset, plus every
 // forced row (the preset may not name it).
 static inline std::vector<std::string> AP_SoloSetArgs(const std::vector<APSoloOption> &rows)
@@ -1270,6 +1443,7 @@ static inline std::vector<std::string> AP_SoloSetArgs(const std::vector<APSoloOp
 	{
 		if (!r.forced.empty() || (AP_SoloOptionVisible(rows, r) && r.value != r.initial))
 		{
+			if (!r.roster.empty()) { AP_SoloRosterArgs(r, out); continue; }
 			// Quote choice names so YAML reads "off" as a string, not false. A
 			// set is a JSON array, which YAML reads as the list it is.
 			const std::string v = r.kind == "choice" ? "\"" + r.value + "\"" : r.value;

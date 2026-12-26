@@ -393,7 +393,11 @@ int main(void)
 	               "items string id", "items id");
 	expect_invalid(with_rule(nlohmann::json::array({"items", "sum", 1})), "items arity", "wrong arity");
 	expect_invalid(with_rule(nlohmann::json::array({"cap", 4, -1})), "cap boost 4", "cap boost");
-	expect_invalid(with_rule(nlohmann::json::array({"cap", 1, 16})), "cap racer 16", "cap racer");
+	parse_block(with_rule(nlohmann::json::array({"cap", 1, AP_CUSTOM_RACER_FIRST})));
+	expect_int(ctr_win_logic.state, AP_WL_VALID, "first custom racer accepted");
+	parse_block(with_rule(nlohmann::json::array({"cap", 1, AP_RACER_MAX - 1})));
+	expect_int(ctr_win_logic.state, AP_WL_VALID, "last custom racer accepted");
+	expect_invalid(with_rule(nlohmann::json::array({"cap", 1, AP_RACER_MAX})), "past last racer", "cap racer");
 	expect_invalid(with_rule(nlohmann::json::array({"cap", 1, -2})), "cap racer -2", "cap racer");
 	expect_invalid(with_rule(nlohmann::json::array({"cap", 1})), "cap arity", "wrong arity");
 	expect_invalid(with_rule(nlohmann::json::array({"all", true, nlohmann::json::array({"bad"})})),

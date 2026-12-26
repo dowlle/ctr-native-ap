@@ -3,3 +3,6 @@
 *.py text eol=lf
 *.yml text eol=lf
 include/platform/native_saphi_sources.inc text eol=lf
+# Keep the pinned engine diff and its context identical on Windows.
+expanded/patches/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+expanded/overlay/** text eol=lf

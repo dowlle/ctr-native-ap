@@ -55,6 +55,7 @@ struct APClient {
  }
 };
 static APBossWonFlags g_boss_won;
+static APSceneSeenFlags g_final_won("ctr_final_won_v1", 1);
 static APClient client, *g_ap=&client;
 static bool g_connected=true, g_rejected=false;
 static std::set<int64_t> g_locs_chk;
@@ -159,8 +160,9 @@ int main(void)
 assert net_source.count('g_boss_won.disconnected();') == 3
 assert net_source.count('g_boss_won.connect(') == 1
 connect_at = net_source.index('g_boss_won.connect(')
-assert net_source.index('g_ap->SetNotify({g_boss_won.key});') > connect_at
-assert net_source.index('g_ap->Get({g_boss_won.key});') > connect_at
+boss_keys = '{g_boss_won.key, g_final_won.key, g_goal_key}'
+assert net_source.index(f'g_ap->SetNotify({boss_keys});') > connect_at
+assert net_source.index(f'g_ap->Get({boss_keys});') > connect_at
 assert ('if (g_boss_won.retrievedNeedsSeed(bossWon->second))\n'
         '\t\t\t\tg_boss_won.seed(ap_boss_won_migration_bits());') in net_source
 assert 'g_boss_won.reply(value);' in net_source

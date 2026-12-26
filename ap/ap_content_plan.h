@@ -2,6 +2,8 @@
 #define AP_CONTENT_PLAN_H
 #include <stdint.h>
 #include <stddef.h>
+#include "ap_boost_tree.h"
+#include "ap_hub_gates.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -128,6 +130,12 @@ typedef struct ctr_content_pad {
      * mirrors it into ctr_cfg.racer_lock / gem_cup_racer_lock, so the pad's
      * racer line and the warp-commit seating read it like a normal room's. */
     int racer_lock;
+    /* Drawn hub gates on the way here, at most two. They replace `keys`. */
+    int gate_count;
+    AP_HubGate gate[2];
+    /* Larger grids: the karts in this entry's Trophy Race, CTR Challenge or cup
+     * legs, the player included, 9 to 16. 0 is the usual eight. */
+    int karts;
     /* Capability packs (#133 PR 4c): the Progressive Boost ranks this pad's
      * Trophy Race and CTR Token Challenge need (the plan checks' `boost`), 0
      * when none. Bound to racer_lock when it is set. */
@@ -292,6 +300,7 @@ int ap_content_track_fill_arcade(const char *assets, const char *lev_sha, const 
  * 0 off, 1 shared, 2 per racer; difficulty and knowledge 0 easy to 2 hard. */
 typedef struct ctr_content_capability {
     int present, boost_mode, boost_blue_fire, stats_mode, logic_difficulty, shortcut_knowledge;
+    AP_BoostTree tree;
 } ctr_content_capability;
 
 /* Item Box Locations (#133 PR 4e): the plan's `item_boxes` record. `present`
@@ -305,10 +314,31 @@ typedef struct ctr_content_item_boxes {
  * the garages are empty (bosses off); then oxide_goal is 3 (disabled) and
  * bosses_required 0. venues[g] is the engine LevelID ordinary garage g races
  * on (its home track unless track_shuffle); final_track is
- * CTR_CFG_OXIDE_FINAL_CORTEX_VORTEX (0) or _OXIDE_STATION (1), -1 when Oxide
- * is disabled. The parser drives the normal room's garage, Oxide and goal
+ * CTR_CFG_OXIDE_FINAL_CORTEX_VORTEX (0), _OXIDE_STATION (1) or _OTHER (2, see
+ * `final`), -1 when Oxide is disabled. The parser drives the normal room's garage, Oxide and goal
  * configuration from it (ctr_cfg.boss_req from the garage roll, goal_oxide, goal_bosses,
  * oxide_final_*, ctr_boss_encounters). */
+/* A race track of the plan. Exactly one of retail (LevelID), cortex and
+ * package (index) names it; the others are -1, 0 and -1. */
+typedef struct ctr_content_venue {
+    int retail, cortex, package;
+    char track_id[65];
+} ctr_content_venue;
+
+/* N. Oxide's Final Challenge as it is raced. rivals holds racer numbers, 16 and
+ * up for the room's own, the lead first. hidden marks the surprise ones, who
+ * race nowhere else. leg_lap and leg_wumpa are a second race's own checks, 0
+ * without them. rival_count is 0 when N. Oxide is disabled. */
+#define AP_CONTENT_FINAL_LEGS 2
+#define AP_CONTENT_FINAL_RIVALS 5
+typedef struct ctr_content_final {
+    int leg_count, rival_count;
+    ctr_content_venue legs[AP_CONTENT_FINAL_LEGS];
+    int rivals[AP_CONTENT_FINAL_RIVALS];
+    unsigned char hidden[AP_CONTENT_FINAL_RIVALS];
+    int64_t leg_lap, leg_wumpa;
+} ctr_content_final;
+
 typedef struct ctr_content_bosses {
     int present, oxide_goal, bosses_required, oxide_1_optional;
     int final_unlock, final_count, track_shuffle, repeats;
@@ -343,6 +373,11 @@ typedef struct ctr_content_bosses {
     int opponent[4], final_opponent;
     /* The chaos Final Challenge (`bosses.final_chaos`). */
     int final_chaos;
+    /* `bosses.final`: the first challenge's track and the whole final. Filled
+     * from the older keys in a room without it. */
+    int final_record;
+    ctr_content_venue first;
+    ctr_content_final final;
     /* Complete One Lap (#344): the venue's lap check of each encounter, by
      * gGT->bossID (0 to 3 the garages, 4 and 5 N. Oxide's two races), 0 for a
      * boss cup, whose legs carry theirs, or a seed without lap checks. */
@@ -448,9 +483,19 @@ static inline int ap_content_pad_rule_met(const ctr_content_pad *pad, const int 
            (!pad->has_rule || ap_content_rule_owned(pad, counts) >= pad->rule_count);
 }
 
+/* The way to the pad: its hub's Keys, or the drawn gates. */
+static inline int ap_content_pad_hub_met(const ctr_content_pad *pad, const int *counts)
+{
+    int i;
+    if (!pad->gate_count) return counts[14] >= pad->keys;
+    for (i = 0; i < pad->gate_count; ++i)
+        if (!AP_GateMet(&pad->gate[i], counts)) return 0;
+    return 1;
+}
+
 static inline int ap_content_pad_open(const ctr_content_pad *pad, const int *counts)
 {
-    return ap_content_pad_rule_met(pad, counts) && counts[14] >= pad->keys;
+    return ap_content_pad_rule_met(pad, counts) && ap_content_pad_hub_met(pad, counts);
 }
 /* Position of a mode in the pad's order, or -1 when the entry lacks it. */
 static inline int ap_content_mode_slot(const ctr_content_pad *pad, int mode)
@@ -530,6 +575,9 @@ static inline int64_t ap_content_mode_route(const ctr_content_pad *pad, int mode
 /* Parsed != admitted. Net admission must bind the exact room location union
  * and identity before any gameplay consumer can obtain a pad or package. */
 int ap_content_plan_present(void);
+/* A parsed plan with this build's own room schema. 0.3.0 rooms parse but are
+ * refused at slot connect before bind. */
+int ap_content_plan_room_current(void);
 int ap_content_plan_active(void);
 uint64_t ap_content_plan_epoch(void);
 /* Stable identity of the bound seed, team, slot and plan. Zero before bind. */
@@ -561,6 +609,16 @@ int ap_content_plan_ruling_version(void);
 int ap_content_plan_check_requires_stats(int64_t location);
 /* Item Box Locations (#133 PR 4e): the record (all zero without one). */
 const ctr_content_item_boxes *ap_content_plan_item_boxes(void);
+/* Racers 16 and up in room order, count 0 without any. */
+const struct ctr_custom_racer *ap_content_plan_custom_racers(int *count); // playable ones first
+/* The skins this room hands out as filler items, in item order from
+ * AP_SKIN_ITEM_FIRST. Every other installed skin is free. */
+enum { AP_SKIN_MAX = 64 };
+#define AP_SKIN_ITEM_FIRST 35195000L
+typedef struct ctr_content_skin {
+    char id[256], name[65];
+} ctr_content_skin;
+const ctr_content_skin *ap_content_plan_skins(int *count);
 int ap_content_plan_goal(const int received_gems[5]);
 /* The plan's Gem arm (#133 PR 6): how many of the goal's distinct base Gem
  * colours are held, the count the Oxide garage's companion term compares
@@ -568,6 +626,23 @@ int ap_content_plan_goal(const int received_gems[5]);
 int ap_content_plan_gems_held(const int received_gems[5]);
 /* Boss garages (#133 PR 6): the record (all zero without one). */
 const ctr_content_bosses *ap_content_plan_bosses(void);
+/* The drawn prices of the hub gates, `present` 0 without them. */
+const AP_HubGates *ap_content_plan_hub_gates(void);
+/* Hidden Mode: the shuffled places the room keeps secret until the player finds
+ * them (ap_discovery.h). All zero without it. Legs are per cup node, the four
+ * boss cups after the pads. */
+typedef struct ctr_content_hidden {
+    int present;
+    unsigned char pad[105], leg[105], garage[4], garage_leg[4];
+} ctr_content_hidden;
+const ctr_content_hidden *ap_content_plan_hidden(void);
+/* The reveal settings the older options cannot say, `present` 0 without them. */
+enum { AP_REVEAL_ALWAYS, AP_REVEAL_AFTER_UNLOCK, AP_REVEAL_NEVER };
+typedef struct ctr_content_reveal { int present, pads, boxes; } ctr_content_reveal;
+const ctr_content_reveal *ap_content_plan_reveal(void);
+/* When crates, fruit and letters show their item's colour. Never without the setting. */
+int ap_content_plan_reveal_pickups(void);
+int ap_content_plan_allow_chaos(void);
 /* J11: the Wumpa Shop and goal record (all zero without one), and 1 when the
  * plan's adventure_structure is ctr_first. */
 const ctr_content_wumpa *ap_content_plan_wumpa(void);

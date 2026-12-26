@@ -816,7 +816,8 @@ static int parse_hit_character(const nlohmann::json &j, bool contentPlan = false
 		}
 	}
 
-	// bosses: exactly the six canonical boss-win keys -> engine identity 0..15.
+	// bosses: exactly the six canonical boss-win keys -> racer number (16 and
+	// up for a custom racer drawn on a content plan).
 	// The identity VALUE must match the retail encounter for each key today (the
 	// contract's shared appearance identity); a future boss randomizer may relax
 	// this, but a present mismatch is refused rather than run with logic and
@@ -831,20 +832,20 @@ static int parse_hit_character(const nlohmann::json &j, bool contentPlan = false
 		for (int i = 0; i < CTR_CFG_HIT_BOSS_COUNT; i++)
 		{
 			auto it = bo.find(std::to_string(kHitBossKeys[i]));
-			int id;
-			if (it == bo.end() || !hit_engine_id(it.value(), &id))
+			long long id;
+			if (it == bo.end() || !hit_int(it.value(), &id))
 			{
-				hit_reject("bosses[%ld] is missing or not an engine identity 0..15",
+				hit_reject("bosses[%ld] is missing or not a racer number",
 				           kHitBossKeys[i]);
 				return 0;
 			}
 			if (id != bossIdent[i])
 			{
-				hit_reject("bosses[%ld] is engine id %d, but the %s encounter is %d",
+				hit_reject("bosses[%ld] is racer %lld, but the %s encounter is %d",
 				           kHitBossKeys[i], id, bossShuffled ? "drawn" : "retail", bossIdent[i]);
 				return 0;
 			}
-			h.boss_identity[i] = id;
+			h.boss_identity[i] = bossIdent[i];
 		}
 	}
 
@@ -1068,8 +1069,9 @@ struct WlParser
 				return fail("cap has wrong arity"), -1;
 			if (!exact_int(t[1], 0, 3, &x))
 				return fail("cap boost is not an integer 0..3"), -1;
-			if (!exact_int(t[2], -1, 15, &y))
-				return fail("cap racer is not an integer -1..15"), -1;
+			// A racer above the room's own count never satisfies the rule.
+			if (!exact_int(t[2], -1, AP_RACER_MAX - 1, &y))
+				return fail("cap racer is not a racer number"), -1;
 			if (arity >= 3)
 			{
 				if (wl->version < 2)
@@ -1565,9 +1567,11 @@ void ap_seedcfg_parse_json(const nlohmann::json &j)
 	// of these keys and must leave boost and stats exactly as the engine has them.
 	ctr_cfg.boost_mode = 0;
 	ctr_cfg.boost_blue_fire = 0;
+	memset(&ctr_cfg.boost_tree, 0, sizeof ctr_cfg.boost_tree);
 	ctr_cfg.stats_mode = 0;
 	ctr_cfg.logic_difficulty = 1;
 	ctr_cfg.itemsanity = 0;
+	ctr_cfg.itemsanity_roll_behavior = 0;
 	ctr_cfg.shortcut_knowledge = 0;
 	for (int t = 0; t < CTR_CFG_TRIAL_TRACK_COUNT; t++)
 	{
@@ -1581,6 +1585,11 @@ void ap_seedcfg_parse_json(const nlohmann::json &j)
 	// demands one, and the stat table is the engine's. A seed that predates the
 	// feature therefore plays exactly as it does on a pre-0.2.0 client.
 	ctr_cfg.starting_character = 0; // CRASH_BANDICOOT
+	ctr_cfg.custom_racer_count = ctr_cfg.custom_rival_count = 0;
+	ctr_cfg.surprise_racers = ctr_cfg.racer_team = ctr_cfg.opener_racers = 0;
+	ctr_cfg.combined_racers = 0;
+	memset(ctr_cfg.team_class, 0, sizeof ctr_cfg.team_class);
+	memset(ctr_cfg.start_rank, 0, sizeof ctr_cfg.start_rank);
 	ctr_cfg.starting_stat_class = 0;
 	ctr_cfg.character_unlocks = 0;
 	ctr_cfg.racer_locked_pads = 0;

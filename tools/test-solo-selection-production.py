@@ -21,23 +21,25 @@ fixture = r'''
 #include <unistd.h>
 #include <sys/stat.h>
 #include <future>
+#include <random>
 #include <thread>
 #include "include/platform/native_custom_package.h"
 #include "ap/ap_solo.h"
 #include "ap/ap_solo_logic.hpp"
 static std::vector<APSoloTrackInfo> g_tracks;
 static std::map<std::string, int> g_trackStarts;
+static std::string g_trackSource;
 struct Lists { std::vector<APSoloRoomInfo> rooms; std::vector<APSoloStartInfo> starts; std::string inbox; };
 static Lists g_lists;
 static std::vector<APSoloOption> g_options;
 namespace fs = std::filesystem;
 static std::string g_optionOverridesFile, g_playersFile;
-static struct { int state = AP_SOLO_JOB_IDLE, kind = -1; nlohmann::json result; } g_job;
+static struct { int state = AP_SOLO_JOB_IDLE, kind = -1; nlohmann::json result; APSoloPoolRoll roll; } g_job;
 static bool TrackPublicationBusy() { return false; }
 static bool StorePublicationBusy() { return false; }
 static bool SoloRootIsLink() { return false; }
 static void JobFail(const char*, const char*, const char*) { assert(false); }
-enum JobKind { JOB_GENERATE, JOB_SAVE_ROOM_YAML, JOB_PAD_PREVIEW };
+enum JobKind { JOB_GENERATE, JOB_SAVE_ROOM_YAML, JOB_PAD_PREVIEW, JOB_POOL_PREVIEW };
 static const int kGenerateLimitMs = 120000, kQuickLimitMs = 60000;
 static std::string g_sessionPassword;
 static bool active;
@@ -68,6 +70,8 @@ for signature in ('bool CopyText(', 'std::string PairPinsKey(const CustomPackage
                   'static int StartSetupJob(', 'static int StartSoloSetupJob(', 'extern "C" int AP_Solo_GenerateStart(', 'extern "C" int AP_Solo_SaveRoomYamlStart(',
                   'extern "C" int AP_Solo_RegenerateStart(', 'static int StartPlayersJob(', 'extern "C" int AP_Solo_PlayersStart(',
                   'extern "C" int AP_Solo_PadPreviewStart(', 'extern "C" void AP_Solo_PadPreviewResult(',
+                  'extern "C" int AP_Solo_PoolShortfall(',
+                  'extern "C" int AP_Solo_PoolPreviewStart(', 'extern "C" void AP_Solo_JobClear(',
                   'extern "C" int AP_Solo_SetPassword(const char *password)',
                   'extern "C" int AP_Solo_RecipientSave(',
                   'bool SessionSpawn()'):
@@ -146,8 +150,9 @@ int main() {
     assert(childArgs.size() == 5); // No generated or hidden password.
     assert(AP_Solo_SetPassword("chosen password"));
     assert(SessionSpawn());
-    assert(childArgs.size() == 7 && childArgs[5] == "--password");
-    assert(childArgs[6] == "chosen password"); // One argument, spaces preserved.
+    assert(childArgs.size() == 6 && childArgs[5] == "--password=chosen password");
+    assert(AP_Solo_SetPassword("-test") && SessionSpawn() && childArgs.back() == "--password=-test");
+    assert(AP_Solo_SetPassword("chosen password"));
     active = true;
     assert(!AP_Solo_SetPassword("replacement"));
     assert(g_sessionPassword == "chosen password");
@@ -157,7 +162,10 @@ int main() {
     assert(AP_Solo_SetPassword(""));
     assert(SessionSpawn() && childArgs.size() == 5);
     g_session.player = "Polar";
-    assert(SessionSpawn() && childArgs.size() == 7 && childArgs[5] == "--player" && childArgs[6] == "Polar");
+    assert(SessionSpawn() && childArgs.size() == 6 && childArgs[5] == "--player=Polar");
+    g_session.player = "-Crash";
+    assert(SessionSpawn() && childArgs.back() == "--player=-Crash");
+    g_session.player = "Polar";
     g_session.roomId = "1234567890abcdef"; g_session.players = {{1, "Coco"}, {2, "Polar"}};
     g_session.state = AP_SOLO_SESSION_LIVE;
     assert(AP_Solo_RecipientSave(2) == 3 && AP_Solo_RecipientSave(1) == -1 && AP_Solo_RecipientSave(9) == -1);
@@ -174,11 +182,12 @@ int main() {
     g_options = {option};
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
     assert((childArgs == std::vector<std::string>{"generate", "--yaml", "imported.yaml",
-        "--assets", "assets", "--name", "ImportedPlayer"}));
+        "--assets", "assets", "--name=ImportedPlayer"}));
+    assert(AP_Solo_GenerateStart("imported.yaml", "-Crash", "", 1) && childArgs.back() == "--name=-Crash");
     // A changed row goes alone, leaving weighted and unsupported values alone.
     g_options[0].value = "200";
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
-    assert(childArgs.size() == 9 && childArgs[7] == "--set" && childArgs[8] == "goal_wumpa=200");
+    assert(childArgs.size() == 8 && childArgs[6] == "--set" && childArgs[7] == "goal_wumpa=200");
     // Explicitly turning off a track still sends the track page, even empty.
     g_tracks[0].pick = AP_SOLO_TRACK_OFF;
     assert(!AP_Solo_RegenerateStart("../oops"));
@@ -197,7 +206,7 @@ int main() {
     g_tracks[0].pick = AP_SOLO_TRACK_POOL;
     g_options[0].value = g_options[0].initial;
     assert(AP_Solo_GenerateStart("imported.yaml", "ImportedPlayer", "", 1));
-    assert(childArgs.size() == 7);
+    assert(childArgs.size() == 6);
     assert(AP_Solo_GenerateStart(one[0], slot[0], "preset-a", 1));
     expected = childArgs;
     expected[0] = "preview-pads";
@@ -223,6 +232,7 @@ int main() {
     assert(AP_Solo_PlayersStart(0, yamls, names, 2, 1));
     assert(childArgs[3] == "--players-file" && childArgs[5] == "--set-file");
     std::ifstream playersInput(childArgs[4]); playersInput >> saved;
+    assert(saved[0]["use_track_picks"] == true && saved[1]["use_track_picks"] == false);
     assert(saved.size() == 2 && saved[1]["name"] == names[1] && saved[1]["yaml"] == fs::absolute(yamls[1]).string());
     ClearOptionOverrides();
     assert(!fs::exists(childArgs[4]) && !fs::exists(childArgs[6]));
@@ -268,6 +278,81 @@ int main() {
     room["slots"][1]["slot_id"] = 1;
     ParseList({{"rooms",{room}}}); assert(g_lists.rooms.empty());
     room.erase("slots"); ParseList({{"rooms",{room}}}); assert(g_lists.rooms.size() == 1);
+    auto card = nlohmann::json::parse(R"({"id":"custom_chaos","label":"Custom Chaos","summary":"Track library",
+        "category":"Special","difficulty":"Hard","length":"Variable","detail":"Race installed tracks.",
+        "requirements":"3 Trophy tracks"})");
+    ParseList({{"presets",{card,{{"id","old"},{"difficulty",false}}}},{"yamls",{card}}});
+    assert(g_lists.starts.size() == 3);
+    const auto &preset = g_lists.starts[0];
+    assert(!strcmp(preset.category,"Special") && !strcmp(preset.length,"Variable"));
+    assert(!strcmp(preset.difficulty,"Hard") && !strcmp(preset.detail,"Race installed tracks."));
+    assert(!strcmp(preset.requirements,"3 Trophy tracks") && !strcmp(preset.summary,"Track library"));
+    assert(!*g_lists.starts[1].category && !*g_lists.starts[1].difficulty && !*g_lists.starts[2].requirements);
+    assert(AP_Solo_PoolShortfall(0,1) == -1);
+    g_job.kind = JOB_POOL_PREVIEW;
+    g_job.state = AP_SOLO_JOB_DONE;
+    g_job.result = nlohmann::json::parse(R"({"players":[{"schema":1,"ok":true,"items":91,"locations":90,"reserved":2},
+        {"schema":1,"ok":true,"items":82,"locations":90,"reserved":2}]})");
+    assert(AP_Solo_PoolShortfall(0,2) == 3 && AP_Solo_PoolShortfall(1,2) == 0);
+    assert(AP_Solo_PoolShortfall(0,1) == -1 && AP_Solo_PoolShortfall(2,2) == -1);
+    auto seedArg = []() {
+        auto it = std::find(childArgs.begin(), childArgs.end(), "--seed");
+        return it == childArgs.end() ? std::string() : *++it;
+    };
+    auto preflight = [&](int n, int shortage=0, bool review=true) {
+        assert(AP_Solo_PoolPreviewStart(yamls, names, n, n == 1 ? "trophy_hunt" : "", 1));
+        auto seed = seedArg();
+        assert(!seed.empty() && std::stoull(seed));
+        g_job.kind = JOB_POOL_PREVIEW;
+        g_job.state = AP_SOLO_JOB_DONE;
+        auto &reports = g_job.result["players"] = nlohmann::json::array();
+        for (int i=0; i<n; ++i)
+            reports.push_back({{"ok",true},{"schema",1},{"items",90+(i==n-1 ? shortage : 0)},{"locations",90},{"reserved",0}});
+        if (review) for (int i=0; i<n; ++i)
+            assert(AP_Solo_PoolShortfall(i,n) == (i==n-1 ? shortage : 0));
+        AP_Solo_JobClear();
+        return seed;
+    };
+    g_options.clear();
+    assert(AP_SoloAddCharacter(g_options,"private-pilot","Pilot",0,0,nullptr));
+    auto play = [&]() { assert(AP_Solo_GenerateStart(yamls[0],names[0],"trophy_hunt",1)); return seedArg(); };
+    auto previous = preflight(1);
+    assert(play() == previous && play().empty());
+    auto fresh = preflight(1);
+    assert(previous != fresh);
+    assert(AP_Solo_SaveRoomYamlStart(yamls[0],names[0],"trophy_hunt",1) && seedArg().empty());
+    assert(play().empty());
+    preflight(1,1);
+    assert(play().empty());
+    preflight(1,0,false); // browsing the pool page never arms a seed
+    assert(play().empty());
+    preflight(1);
+    AP_SoloSetToggle(g_options[0],0);
+    assert(play().empty());
+    AP_SoloSetToggle(g_options[0],0);
+    preflight(1);
+    assert(AP_Solo_GenerateStart(yamls[0],"Other","trophy_hunt",1) && seedArg().empty());
+    preflight(1);
+    g_tracks[0].pick = 2;
+    assert(play().empty());
+    auto pair = preflight(2);
+    assert(AP_Solo_PlayersStart(0,yamls,names,2,1) && seedArg() == pair);
+    ClearOptionOverrides();
+    preflight(2,2);
+    assert(AP_Solo_PlayersStart(0,yamls,names,2,1) && seedArg().empty());
+    ClearOptionOverrides();
+    assert(AP_Solo_PoolPreviewStart(one,slot,1,"",1) && seedArg().empty());
+    assert(AP_Solo_GenerateStart(one[0],slot[0],"",1) && seedArg().empty());
+    // The player who keeps the edited YAML still gets its picks after a reorder.
+    g_trackSource = yamls[1];
+    g_options.clear();
+    assert(AP_SoloAddCharacter(g_options,"skin-one","Skin One",0,0,""));
+    AP_SoloSetToggle(g_options[0],0);
+    auto skinsOnly = preflight(2);
+    assert(AP_Solo_PlayersStart(0,yamls,names,2,1) && seedArg() == skinsOnly);
+    std::ifstream reordered(childArgs[4]); reordered >> saved;
+    assert(saved[0]["use_track_picks"] == false && saved[1]["use_track_picks"] == true);
+    ClearOptionOverrides();
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

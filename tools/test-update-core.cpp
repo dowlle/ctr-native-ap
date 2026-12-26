@@ -40,6 +40,7 @@
 //   * the redirect and host allowlist
 
 #include "ap_update_core.h"
+#include "ap_update_names.h"
 
 #include <openssl/evp.h>
 #include <zlib.h>
@@ -237,8 +238,8 @@ static std::string Sign(const TestKey &k, const Bytes &msg, bool prehashed = tru
 
 static std::string ManifestText(const std::string &tag, const std::string &linSha, const std::string &winSha)
 {
-	return "{\n  \"artifacts\": {\n    \"ctr-archipelago-" + tag + "-linux-x86.tar.gz\": \"" + linSha +
-	       "\",\n    \"ctr-archipelago-" + tag + "-windows-x86.zip\": \"" + winSha + "\"\n  },\n  \"version\": \"" +
+	return "{\n  \"artifacts\": {\n    \"" AP_UPDATE_ARCHIVE + tag + "-linux-x86.tar.gz\": \"" + linSha +
+	       "\",\n    \"" AP_UPDATE_ARCHIVE + tag + "-windows-x86.zip\": \"" + winSha + "\"\n  },\n  \"version\": \"" +
 	       tag + "\"\n}\n";
 }
 
@@ -360,7 +361,7 @@ static std::string PaxRecord(const std::string &key, const std::string &value)
 }
 
 static const std::string kTag = "v0.3.1";
-static const std::string kRoot = "ctr-archipelago-v0.3.1/";
+static const std::string kRoot = AP_UPDATE_ARCHIVE "v0.3.1/";
 static const std::string kExeBytes = "NEW-CLIENT-BINARY-\x01\x02\x03-v0.3.1";
 
 static std::vector<Member> GoodMembers(Platform p)
@@ -413,6 +414,15 @@ static void TestInterop()
 	CHECK_EQ(VerifyMinisign(key, m, sig, nullptr), ERR_COMMENT_SIGNATURE);
 	// The parsed manifest is the one the release published.
 	Manifest parsed;
+#ifdef CTR_EXPANDED_AP
+	// Another program's release, although our own key signed it.
+	CHECK_EQ(ParseManifest(m, parsed), ERR_MANIFEST);
+	CHECK_EQ(VerifyRelease(AP_UPDATE_PUBLIC_KEY, m, kSig024, "v0.2.4", "v0.2.3", PLATFORM_WINDOWS, B("x")), ERR_MANIFEST);
+	std::string host, path;
+	CHECK(!AllowedUrl("https://github.com/dowlle/ctr-native-ap/releases/download/v0.2.4/manifest.json", true, host, path));
+	CHECK(!AllowedUrl("https://api.github.com/repos/dowlle/ctr-native-ap/releases/latest", false, host, path));
+	return;
+#endif
 	CHECK_EQ(ParseManifest(m, parsed), OK);
 	CHECK(parsed.version == "v0.2.4");
 	CHECK(parsed.linuxSha256 == "79d0d430946a27bbf939aceb875f1f20037aef093fb283599ea4d015fa4f5b8e");
@@ -631,21 +641,21 @@ static void TestManifestStrictness()
 	CHECK_EQ(ParseManifest(B(ManifestText(kTag, a, b)), m), OK);
 	CHECK(m.linuxSha256 == a && m.windowsSha256 == b);
 	// Compact formatting is still the same JSON.
-	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"artifacts\":{\"ctr-archipelago-v0.3.1-linux-x86.tar.gz\":\"" + a +
-	                         "\",\"ctr-archipelago-v0.3.1-windows-x86.zip\":\"" + b + "\"}}"),
+	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"artifacts\":{\"" AP_UPDATE_ARCHIVE "v0.3.1-linux-x86.tar.gz\":\"" + a +
+	                         "\",\"" AP_UPDATE_ARCHIVE "v0.3.1-windows-x86.zip\":\"" + b + "\"}}"),
 	                       m),
 	         OK);
 	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"version\":\"v0.3.1\",\"artifacts\":{}}"), m), ERR_MANIFEST);
-	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"extra\":1,\"artifacts\":{\"ctr-archipelago-v0.3.1-linux-x86.tar.gz\":\"" +
-	                         a + "\",\"ctr-archipelago-v0.3.1-windows-x86.zip\":\"" + b + "\"}}"),
+	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"extra\":1,\"artifacts\":{\"" AP_UPDATE_ARCHIVE "v0.3.1-linux-x86.tar.gz\":\"" +
+	                         a + "\",\"" AP_UPDATE_ARCHIVE "v0.3.1-windows-x86.zip\":\"" + b + "\"}}"),
 	                       m),
 	         ERR_MANIFEST);
-	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"artifacts\":{\"ctr-archipelago-v0.3.1-linux-x86.tar.gz\":\"" + a +
-	                         "\",\"ctr-archipelago-v0.3.1-windows-x86.zip\":\"" + b + "\",\"x.zip\":\"" + a + "\"}}"),
+	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"artifacts\":{\"" AP_UPDATE_ARCHIVE "v0.3.1-linux-x86.tar.gz\":\"" + a +
+	                         "\",\"" AP_UPDATE_ARCHIVE "v0.3.1-windows-x86.zip\":\"" + b + "\",\"x.zip\":\"" + a + "\"}}"),
 	                       m),
 	         ERR_MANIFEST);
-	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"artifacts\":{\"ctr-archipelago-v0.3.1-linux-x86.tar.gz\":\"" + a +
-	                         "\",\"ctr-archipelago-v0.3.1-linux-x86.tar.gz\":\"" + b + "\"}}"),
+	CHECK_EQ(ParseManifest(B("{\"version\":\"v0.3.1\",\"artifacts\":{\"" AP_UPDATE_ARCHIVE "v0.3.1-linux-x86.tar.gz\":\"" + a +
+	                         "\",\"" AP_UPDATE_ARCHIVE "v0.3.1-linux-x86.tar.gz\":\"" + b + "\"}}"),
 	                       m),
 	         ERR_MANIFEST);
 	CHECK_EQ(ParseManifest(B(ManifestText(kTag, std::string(64, 'A'), b)), m), ERR_MANIFEST);
@@ -668,10 +678,10 @@ static void TestArchives()
 		CHECK_EQ(ExtractExecutable(Archive(p, GoodMembers(p)), p, "v0.3.2", out), ERR_ARCHIVE);
 		CHECK(out.empty());
 
-		const char *badNames[] = {"../evil", "ctr-archipelago-v0.3.1/../evil", "/etc/passwd",
-		                          "ctr-archipelago-v0.3.1/a\\..\\evil", "ctr-archipelago-v0.3.1/C:/evil",
-		                          "ctr-archipelago-v0.3.0/x", "other/x", "ctr-archipelago-v0.3.1//x",
-		                          "ctr-archipelago-v0.3.1/./x", "ctr-archipelago-v0.3.1x/y"};
+		const char *badNames[] = {"../evil", AP_UPDATE_ARCHIVE "v0.3.1/../evil", "/etc/passwd",
+		                          AP_UPDATE_ARCHIVE "v0.3.1/a\\..\\evil", AP_UPDATE_ARCHIVE "v0.3.1/C:/evil",
+		                          AP_UPDATE_ARCHIVE "v0.3.0/x", "other/x", AP_UPDATE_ARCHIVE "v0.3.1//x",
+		                          AP_UPDATE_ARCHIVE "v0.3.1/./x", AP_UPDATE_ARCHIVE "v0.3.1x/y"};
 		for (const char *bad : badNames)
 		{
 			std::vector<Member> m = GoodMembers(p);
@@ -767,7 +777,7 @@ static void TestArchives()
 		// A pax path record can rename an innocent entry onto the executable:
 		// that makes two executables, refused.
 		m = GoodMembers(PLATFORM_LINUX);
-		m[0].pax = PaxRecord("path", kRoot + "ctr_native_ap");
+		m[0].pax = PaxRecord("path", kRoot + AP_UPDATE_EXECUTABLE);
 		CHECK_EQ(ExtractExecutable(TarGz(m), PLATFORM_LINUX, kTag, out), ERR_ARCHIVE);
 		// pax size and linkpath overrides are refused outright.
 		m = GoodMembers(PLATFORM_LINUX);
@@ -834,6 +844,13 @@ static void TestInstallSet()
 		      !IsInstallPath("assets/ctr-u.bin", p) && !IsInstallPath("assets/tracks/cortex-vortex/", p) &&
 		      !IsInstallPath("assets/tracks/cortex-vortex/a/b", p) && !IsInstallPath("LICENSE", p) &&
 		      !IsInstallPath("Assets/tracks/cortex-vortex/x", p));
+#ifdef CTR_EXPANDED_AP
+		const bool resources = true;
+#else
+		const bool resources = false;
+#endif
+		CHECK(IsInstallPath("resources/text/nl/expanded.toml", p) == resources && IsInstallPath("resources/presets/vanilla.ini", p) == resources);
+		CHECK(!IsInstallPath("resources/text/", p) && !IsInstallPath("resources/x", p) && !IsInstallPath("assets/text/nl/expanded.toml", p));
 		// Older bundles must not install character look files.
 		CHECK(!IsInstallPath("assets/looks/komodo-moe/komodo_moe_hi.bin", p));
 		CHECK(!IsInstallPath("assets/looks/komodo-moe/", p) && !IsInstallPath("assets/looks/x.bin", p) &&
@@ -850,7 +867,7 @@ static void TestInstallSet()
 	const char *real024[] = {"LICENSE", "SETUP.md", "THIRD_PARTY_NOTICES.md", "ap-config.example.txt",
 	                         "assets/tracks/cortex-vortex/CVortex Arcade All.lev",
 	                         "assets/tracks/cortex-vortex/CVortex Arcade All.vrm", "ctr.apworld",
-	                         "ctr_native_ap.exe", "extract_assets.py", "support-bundle.bat",
+	                         AP_UPDATE_EXECUTABLE ".exe", "extract_assets.py", "support-bundle.bat",
 	                         "support-bundle.ps1", "versions.txt"};
 	int installed = 0;
 	for (const char *rel : real024)
@@ -961,7 +978,7 @@ static Install MakeInstall(const std::string &dir)
 {
 	Install in;
 	in.dir = dir;
-	in.exe = dir + "/ctr_native_ap";
+	in.exe = dir + "/" AP_UPDATE_EXECUTABLE;
 	in.apworld = dir + "/ctr.apworld";
 	in.lev = dir + "/" + kLev;
 	in.vrm = dir + "/" + kVrm;
@@ -987,7 +1004,7 @@ static Install MakeInstall(const std::string &dir)
 
 static std::vector<InstallFile> NewSet()
 {
-	return {IF("ctr_native_ap", "NEW EXE"), IF("ctr.apworld", "NEW WORLD"), IF(kLev, "NEW LEV"), IF(kVrm, "NEW VRM")};
+	return {IF(AP_UPDATE_EXECUTABLE, "NEW EXE"), IF("ctr.apworld", "NEW WORLD"), IF(kLev, "NEW LEV"), IF(kVrm, "NEW VRM")};
 }
 
 static bool Untouched(const Install &in)
@@ -1062,7 +1079,7 @@ static void TestInstall()
 	CHECK(Untouched(in) && NoLeftovers(in, true));
 	struct stat st;
 	CHECK(stat(in.exe.c_str(), &st) == 0 && (st.st_mode & 0111) != 0);
-	CHECK(ReadText(MarkerPath(in.exe)) == "v0.3.1\nctr.apworld\n" + std::string(kLev) + "\nctr_native_ap\n");
+	CHECK(ReadText(MarkerPath(in.exe)) == "v0.3.1\nctr.apworld\n" + std::string(kLev) + "\n" AP_UPDATE_EXECUTABLE "\n");
 	CHECK_EQ(StartupCheck(real, in.exe, "v0.3.1"), STARTUP_UPDATED);
 	CHECK(real.exists(nullptr, OldPath(in.lev)));
 	ConfirmStarted(real, in.exe);
@@ -1082,10 +1099,10 @@ static void TestInstall()
 	{
 		const std::string renamed = dir + "/CTR-AP";
 		WriteText(renamed, "OLD EXE");
-		CHECK_EQ(Stage(real, renamed, {IF("ctr_native_ap", "NEW EXE")}, staged), OK);
+		CHECK_EQ(Stage(real, renamed, {IF(AP_UPDATE_EXECUTABLE, "NEW EXE")}, staged), OK);
 		CHECK_EQ(Apply(real, renamed, staged, "v0.3.1"), OK);
 		CHECK(ReadText(renamed) == "NEW EXE" && ReadText(OldPath(renamed)) == "OLD EXE");
-		CHECK(!real.exists(nullptr, dir + "/ctr_native_ap"));
+		CHECK(!real.exists(nullptr, dir + "/" AP_UPDATE_EXECUTABLE));
 		ConfirmStarted(real, renamed);
 		CHECK(!real.exists(nullptr, OldPath(renamed)));
 		real.removeFile(nullptr, renamed);
@@ -1200,8 +1217,8 @@ static void TestInstall()
 		CHECK(OldState(in) && NoLeftovers(in, false));
 	}
 	// Sets outside the install list, or without exactly one executable.
-	CHECK_EQ(Stage(real, in.exe, {IF("ctr_native_ap", "x"), IF("config.ini", "x")}, staged), ERR_ARCHIVE);
-	CHECK_EQ(Stage(real, in.exe, {IF("ctr_native_ap", "x"), IF("../ctr.apworld", "x")}, staged), ERR_ARCHIVE);
+	CHECK_EQ(Stage(real, in.exe, {IF(AP_UPDATE_EXECUTABLE, "x"), IF("config.ini", "x")}, staged), ERR_ARCHIVE);
+	CHECK_EQ(Stage(real, in.exe, {IF(AP_UPDATE_EXECUTABLE, "x"), IF("../ctr.apworld", "x")}, staged), ERR_ARCHIVE);
 	CHECK_EQ(Stage(real, in.exe, {IF("ctr.apworld", "x")}, staged), ERR_ARCHIVE);
 	CHECK(OldState(in));
 
@@ -1210,7 +1227,7 @@ static void TestInstall()
 	CHECK_EQ(Stage(real, in.exe, NewSet(), staged), OK);
 	WriteText(PartPath(in.apworld), "LEFT");
 	WriteText(dir + "/config.ini.update", "NOT OURS");
-	WriteText(JournalPath(in.exe), "ctr_native_ap\nctr.apworld\n" + std::string(kLev) + "\n" + kVrm + "\nconfig.ini\n");
+	WriteText(JournalPath(in.exe), AP_UPDATE_EXECUTABLE "\nctr.apworld\n" + std::string(kLev) + "\n" + kVrm + "\nconfig.ini\n");
 	CHECK_EQ(StartupCheck(real, in.exe, "v0.3.0"), STARTUP_CLEAN);
 	CHECK(NoLeftovers(in, false) && OldState(in));
 	CHECK(ReadText(dir + "/config.ini.update") == "NOT OURS");
@@ -1250,7 +1267,7 @@ static void TestInstall()
 	// no file is touched.
 	in = MakeInstall(dir);
 	WriteText(OldPath(in.exe), "NEW EXE");
-	WriteText(MarkerPath(in.exe), "v0.3.1\nctr_native_ap\n");
+	WriteText(MarkerPath(in.exe), "v0.3.1\n" AP_UPDATE_EXECUTABLE "\n");
 	CHECK_EQ(StartupCheck(real, in.exe, "v0.3.0"), STARTUP_ROLLED_BACK);
 	CHECK(!real.exists(nullptr, MarkerPath(in.exe)));
 	CHECK(ReadText(in.exe) == "OLD EXE" && ReadText(OldPath(in.exe)) == "NEW EXE");
@@ -1556,7 +1573,7 @@ static void TestStagingAndMarker()
 		const std::string alt = dir + "/Assets";
 		mkdir(game.c_str(), 0755);
 		mkdir(alt.c_str(), 0755);
-		const std::string exe = game + "/ctr_native_ap";
+		const std::string exe = game + "/" AP_UPDATE_EXECUTABLE;
 		WriteText(exe, "OLD EXE");
 		SetAssetDir(alt + "/");
 		CHECK(TargetPath(exe, kLev) == alt + "/tracks/cortex-vortex/CVortex Arcade All.lev");
@@ -1632,21 +1649,21 @@ static void TestAllowlist()
 	std::string host, path;
 	CHECK(AllowedUrl(LatestReleaseUrl(), false, host, path) && host == "api.github.com");
 	CHECK(AllowedUrl(AssetUrl(kTag, "manifest.json"), false, host, path) && host == "github.com" &&
-	      path == "/dowlle/ctr-native-ap/releases/download/v0.3.1/manifest.json");
+	      path == "/" AP_UPDATE_REPOSITORY "/releases/download/v0.3.1/manifest.json");
 	CHECK(AllowedUrl("https://objects.githubusercontent.com/github-production-release-asset/1?x=y", true, host, path));
 	CHECK(AllowedUrl("https://release-assets.githubusercontent.com/github-production-release-asset/1", true, host, path));
 	CHECK(!AllowedUrl("https://objects.githubusercontent.com/x", false, host, path)); // only via redirect
-	CHECK(!AllowedUrl("http://github.com/dowlle/ctr-native-ap/releases/download/v0.3.1/x", true, host, path));
+	CHECK(!AllowedUrl("http://github.com/" AP_UPDATE_REPOSITORY "/releases/download/v0.3.1/x", true, host, path));
 	CHECK(!AllowedUrl("https://github.com/someone/ctr-native-ap/releases/download/v0.3.1/x", true, host, path));
-	CHECK(!AllowedUrl("https://github.com/dowlle/ctr-native-ap/releases/download/../../x", true, host, path));
-	CHECK(!AllowedUrl("https://evil.example/dowlle/ctr-native-ap/releases/download/v1/x", true, host, path));
-	CHECK(!AllowedUrl("https://github.com.evil.example/dowlle/ctr-native-ap/releases/download/v1/x", true, host, path));
-	CHECK(!AllowedUrl("https://user@github.com/dowlle/ctr-native-ap/releases/download/v1/x", true, host, path));
-	CHECK(!AllowedUrl("https://github.com:8443/dowlle/ctr-native-ap/releases/download/v1/x", true, host, path));
-	CHECK(!AllowedUrl("https://api.github.com/repos/dowlle/ctr-native-ap/releases/latest", true, host, path));
+	CHECK(!AllowedUrl("https://github.com/" AP_UPDATE_REPOSITORY "/releases/download/../../x", true, host, path));
+	CHECK(!AllowedUrl("https://evil.example/" AP_UPDATE_REPOSITORY "/releases/download/v1/x", true, host, path));
+	CHECK(!AllowedUrl("https://github.com.evil.example/" AP_UPDATE_REPOSITORY "/releases/download/v1/x", true, host, path));
+	CHECK(!AllowedUrl("https://user@github.com/" AP_UPDATE_REPOSITORY "/releases/download/v1/x", true, host, path));
+	CHECK(!AllowedUrl("https://github.com:8443/" AP_UPDATE_REPOSITORY "/releases/download/v1/x", true, host, path));
+	CHECK(!AllowedUrl("https://api.github.com/repos/" AP_UPDATE_REPOSITORY "/releases/latest", true, host, path));
 	CHECK(!AllowedUrl("https://api.github.com/repos/other/repo/releases/latest", false, host, path));
 	CHECK(!AllowedUrl("/relative/path", true, host, path));
-	CHECK(!AllowedUrl("https://github.com/dowlle/ctr-native-ap/releases/download/v1/a b", true, host, path));
+	CHECK(!AllowedUrl("https://github.com/" AP_UPDATE_REPOSITORY "/releases/download/v1/a b", true, host, path));
 }
 
 // ── Linux executable swap without hard links, marker and folder-sync faults ──
@@ -1934,8 +1951,8 @@ static void TestPrereleaseUpgrade()
 		std::vector<Member> members;
 		for (const InstallFile &file : RuntimeSet())
 		{
-			const std::string rel = file.rel == "ctr_native_ap" ? ExecutableName(platform) : file.rel;
-			Member member = File("ctr-archipelago-" + stable + "/" + rel,
+			const std::string rel = file.rel == AP_UPDATE_EXECUTABLE ? ExecutableName(platform) : file.rel;
+			Member member = File(AP_UPDATE_ARCHIVE + stable + "/" + rel,
 			                     std::string(file.data.begin(), file.data.end()));
 			member.unixMode = file.executable ? 0100755 : 0100644;
 			members.push_back(member);
@@ -2114,7 +2131,7 @@ static void TestSoloRuntime()
 	{
 		const std::string base = dir + "/base";
 		const std::string game = base + "/game";
-		const std::string exe = game + "/ctr_native_ap";
+		const std::string exe = game + "/" AP_UPDATE_EXECUTABLE;
 		MakeDirs(game);
 		WriteText(exe, "OLD EXE");
 		Put(base, "ctr.apworld", "OLD WORLD");
@@ -2153,7 +2170,7 @@ static void TestSoloRuntime()
 			std::vector<std::string> from;
 			std::string to;
 		};
-		const Case cases[] = {{{StagedPath(rt)}, ""}, {{}, OldPath(rt)}, {{StagedPath(dir + "/ctr_native_ap")}, ""}};
+		const Case cases[] = {{{StagedPath(rt)}, ""}, {{}, OldPath(rt)}, {{StagedPath(dir + "/" AP_UPDATE_EXECUTABLE)}, ""}};
 		for (int strategy = 0; strategy < 2; strategy++)
 			for (const Case &c : cases)
 			{
@@ -2259,7 +2276,7 @@ static void TestSoloRuntime()
 	CHECK_EQ(Stage(real, in.exe, RuntimeSet(), staged), OK);
 	CHECK_EQ(Apply(real, in.exe, staged, "v0.3.1"), OK);
 	{
-		const std::vector<InstallFile> next = {IF("ctr_native_ap", "NEWER EXE"), IF(kRtId, "NEWER RT")};
+		const std::vector<InstallFile> next = {IF(AP_UPDATE_EXECUTABLE, "NEWER EXE"), IF(kRtId, "NEWER RT")};
 		FsOps held = real;
 		held.removeTree = [](void *, const std::string &) { return false; };
 		CHECK_EQ(Stage(real, in.exe, next, staged), OK);

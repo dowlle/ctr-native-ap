@@ -5,6 +5,7 @@
 
 #define AP_WARP_PAD_PREVIEW_ITEM_INDEX 204 // 35010204
 #define AP_BOX_COLOURS_ITEM_INDEX      205 // 35010205
+#define AP_PICKUP_COLOURS_ITEM_INDEX   267 // 35010267, CTR Expanded only
 
 // Both receipts are booleans rebuilt from zero by every fresh connect's
 // authoritative ReceivedItems replay, like Tizi Helper's.

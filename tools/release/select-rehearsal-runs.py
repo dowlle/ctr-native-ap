@@ -112,6 +112,18 @@ def choose_apworld(
     raise RuntimeError(f"no successful ctr-world run with ctr.apworld on {repo}:{branch}")
 
 
+def pr_companion(body: str, implicit: str) -> tuple[str, bool]:
+    """A native PR can name a differently branched companion in its description."""
+    values = [line.partition(":")[2].strip() for line in body.splitlines()
+              if line.strip().startswith("APWorld-Branch:")]
+    if not values:
+        return implicit, False
+    if len(values) != 1 or not values[0] or "\x00" in values[0] or subprocess.run(
+            ["git", "check-ref-format", "refs/heads/" + values[0]]).returncode:
+        raise RuntimeError("expected one valid APWorld-Branch: branch in the PR description")
+    return values[0], True
+
+
 def main() -> None:
     mode = os.environ["MODE"]
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
@@ -127,10 +139,14 @@ def main() -> None:
     elif mode == "rehearsal":
         repo = os.environ["GITHUB_REPOSITORY"]
         apworld_repo = os.environ["APWORLD_REPO"]
+        companion = os.environ.get("APWORLD_COMPANION_BRANCH", "")
+        required = os.environ.get("APWORLD_COMPANION_REQUIRED", "false").lower() == "true"
+        if os.environ["PR_NUMBER"]:
+            event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+            companion, explicit = pr_companion(event["pull_request"]["body"] or "", companion)
+            required = required or explicit
         world_ids, world_sha = choose_apworld(
-            apworld_repo, os.environ["APWORLD_BRANCH"],
-            os.environ.get("APWORLD_COMPANION_BRANCH", ""),
-            os.environ.get("APWORLD_COMPANION_REQUIRED", "false").lower() == "true",
+            apworld_repo, os.environ["APWORLD_BRANCH"], companion, required,
             allow_pull_request=bool(os.environ["PR_NUMBER"]),
         )
         deadline = time.monotonic() + 55 * 60

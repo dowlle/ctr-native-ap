@@ -1,0 +1,17 @@
+# CTR Archipelago 0.4.0-alpha1. Use the matching ctr.apworld.
+# Change the player name to your own slot name before generation.
+# Enter the Crash Cove pad on N. Sanity Beach. Keep Ultimate Sacred Fire
+# through the jump to the finish. Relic Race uses the second file pair.
+name: Vortex
+game: Crash Team Racing
+Crash Team Racing:
+  accessibility: full
+  cortex_vortex_track: own_pad
+  warp_pad_tracks:
+    Crash Cove: cortex-vortex
+  oxide_final_track: cortex_vortex
+  relic_time_checks:
+    sapphire: true
+    gold: true
+    platinum: true
+  lap_completion_checks: true

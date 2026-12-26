@@ -224,11 +224,11 @@ def main():
             shutil.copytree(Path('assets/track_fill'), root / 'assets' / 'track_fill')
             cortex = root / 'assets' / 'tracks' / 'cortex-vortex'
             cortex.mkdir(parents=True)
-            # A merged mode build (CV1): the main pair (Saphi 1.1.5), its music,
-            # and the relic pair (Saphi 1.1.6) served only in a Relic Race.
-            pins = {'CVortex Arcade All.lev': 'cabeba054ad1416a67ab2af2dcaad46e8ded71213319035750377b244fd9aa1a',
+            # A merged mode build (CV1): Saphi 1.2.0's main pair, its music,
+            # and its relic pair, served only in a Relic Race.
+            pins = {'CVortex Arcade All.lev': 'd187e661fe4c125a7f1409e6dd63b07b9d56ab4c91282e497a6ea0d415c03f15',
                     'CVortex Arcade All.vrm': 'a81cb4aa483d884b4d6b616bb12e0e8778439c1f4075d79b3807682a19dbe914',
-                    'CVortex Relic.lev': '08afeda329194b737014f29324d0930bafbd0b940d02e72b29b37b0e9cded911',
+                    'CVortex Relic.lev': 'd528d4137d26a60e9c74d3ae1e5fe53fe8302fffb888e444f5fbecf761273786',
                     'CVortex Relic.vrm': '9e15a816e547b8a3b3d913a1767d58b1866e9b9d643f11cd3411381da6255500'}
             for file in (*pins, 'CVortex Arcade All.sca'):
                 source = Path('assets/tracks/cortex-vortex') / file

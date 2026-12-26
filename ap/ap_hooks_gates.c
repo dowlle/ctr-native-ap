@@ -12,6 +12,7 @@
 
 #include "ap_boss_adapter.h" // J03 boss adapter decisions and glue prototypes
 #include "ap_boss_kit_target_logic.h" // A4-48a2 kit missile and bomb target fallback
+#include "ap_boss_schedule.h" // composed schedules as engine weapon tables
 #include "ap_unlock_reasons_logic.h" // A3-17 unlock-reason watch, diff and wording
 
 int AP_GateCount(int itemType)
@@ -601,35 +602,10 @@ int AP_BossGarageTitle(int bossIdx, char *out, int cap)
 // otherwise. The families in the order the schedule first uses them.
 int AP_BossKitAdvert(int bossIdx, char *out, int cap)
 {
-	// J03: every family a composed kit can carry, one name per family.
-	static const struct
-	{
-		int weapon;
-		int family;
-	} kCodes[] = {{0x01, 0}, {0x02, 1}, {0x03, 2}, {0x64, 2}, {0x04, 3}, {0x66, 3}, {0x00, 4},
-	              {0x06, 5}, {0x07, 6}, {0x08, 7}, {0x09, 8}, {0x0c, 9}};
-	static const char *const names[10] = {"bomb", "missile", "TNT",   "potion",   "turbo",
-	                                      "shield", "mask",   "clock", "warp orb", "invisibility"};
-	int seen[10] = {0};
-	int i, k, used, any = 0;
-
 	if (out == 0 || cap <= 0 || !ctr_cfg_active() || bossIdx < 0 || bossIdx >= AP_BOSS_VENUE_GARAGES ||
 	    ctr_boss_encounters.state != AP_BOSS_ENC_VALID || !ctr_boss_encounters.composed[bossIdx])
 		return 0;
-	used = snprintf(out, (size_t)cap, "Kit:");
-	for (i = 0; i < AP_BOSS_VENUE_SEGMENTS && used > 0 && used < cap; i++)
-	{
-		int w = ctr_boss_encounters.schedule[bossIdx][i].weapon;
-		int f = -1;
-		for (k = 0; k < (int)(sizeof kCodes / sizeof kCodes[0]); k++)
-			if (kCodes[k].weapon == w)
-				f = kCodes[k].family;
-		if (f < 0 || seen[f])
-			continue;
-		used += snprintf(out + used, (size_t)(cap - used), "%s %s", any ? "," : "", names[f]);
-		seen[f] = 1;
-		any = 1;
-	}
+	AP_BossKitText(ctr_boss_encounters.schedule[bossIdx], out, cap);
 	return 1;
 }
 
@@ -771,71 +747,6 @@ static int AP_BossKitCertifiedNow(int g)
 	return AP_BossVenueCertifiedNow(g);
 }
 
-// J03 decision 8: a refused schedule is one inert row. The boss keeps its
-// timers and throws nothing that race.
-static struct MetaDataBOSS *AP_BossInertSchedule(struct MetaDataBOSS *dst, int rows)
-{
-	memset(dst, 0, sizeof *dst * (size_t)rows);
-	dst[0].throwFlag = BOSS_WEAPON_NORMAL;
-	dst[0].weaponType = BOSS_WEAPON_NONE;
-	dst[0].weaponCooldown = 0x0f;
-	return dst;
-}
-
-// Copy composed segments into a MetaDataBOSS table (row n stays zero, the
-// retail terminator), with the checkpoints in `cps`.
-static void AP_BossFillKit(struct MetaDataBOSS *dst, const AP_BossKitSegment *seg, int n, const unsigned char *cps)
-{
-	int i;
-	for (i = 0; i < n; i++)
-	{
-		dst[i].trackCheckpoint = cps[i];
-		dst[i].throwFlag = seg[i].throwFlag;
-		dst[i].weaponType = seg[i].weapon;
-		dst[i].pathChangeDisabled = seg[i].pathDisabled;
-		dst[i].weaponCooldown = seg[i].cooldown;
-		dst[i].juiceFlag = seg[i].juice;
-	}
-}
-
-// Decision 8: a composed five-segment schedule recorded for `certified`
-// restart points, raced on `loaded`. Same count: the recorded checkpoints.
-// Different count: the proportional remap (ap_boss_adapter.h), kept only when
-// it still rises strictly from 0 inside the loaded track. Returns 1 and fills
-// `dst`, or 0.
-static int AP_BossFitKit(struct MetaDataBOSS *dst, const AP_BossKitSegment *seg, int certified, int loaded,
-                         const char *what)
-{
-	unsigned char cps[AP_BOSS_VENUE_SEGMENTS], mapped[AP_BOSS_VENUE_SEGMENTS];
-	AP_BossKitSegment copy[AP_BOSS_VENUE_SEGMENTS];
-	int i;
-	char msg[192];
-
-	for (i = 0; i < AP_BOSS_VENUE_SEGMENTS; i++)
-		cps[i] = seg[i].checkpoint;
-	if (loaded == certified)
-	{
-		if (AP_BossKitScheduleProblem(seg, AP_BOSS_VENUE_SEGMENTS, loaded))
-			return 0;
-		AP_BossFillKit(dst, seg, AP_BOSS_VENUE_SEGMENTS, cps);
-		return 1;
-	}
-	if (!AP_BossAdapterRemap(cps, AP_BOSS_VENUE_SEGMENTS, certified, loaded, mapped))
-		return 0;
-	for (i = 0; i < AP_BOSS_VENUE_SEGMENTS; i++)
-	{
-		copy[i] = seg[i];
-		copy[i].checkpoint = mapped[i];
-	}
-	if (AP_BossKitScheduleProblem(copy, AP_BOSS_VENUE_SEGMENTS, loaded))
-		return 0;
-	AP_BossFillKit(dst, seg, AP_BOSS_VENUE_SEGMENTS, mapped);
-	snprintf(msg, sizeof msg, "[AP BOSS] checkpoint fallback: %s recorded for %d restart points, remapped to %d\n",
-	         what, certified, loaded);
-	AP_AppendLog(msg);
-	return 1;
-}
-
 // ── N. Oxide's composed final record (J03, decision 5 and 7) ───────────────
 // Both Oxide races (bossID 4 and 5) with oxide_attack_profile all_compatible.
 // The 13 segments keep the retail Oxide starts, so the venue mapping is the
@@ -875,42 +786,19 @@ int AP_BossMineExpiryNow(void)
 static struct MetaDataBOSS *AP_BossFinalAttackSchedule(int fill)
 {
 	struct GameTracker *gGT = sdata->gGT;
-	int i, points, remap;
+	int points, remap;
 
 	if (!AP_BossFinalComposedNow() || gGT->level1 == NULL)
 		return NULL;
 	if (!fill)
 		return s_apBossFinalAttack;
 	points = gGT->level1->cnt_restart_points;
-	if (points < 2 || AP_BossFinalScheduleProblem(ctr_boss_encounters.finalSchedule, AP_BOSS_FINAL_SEGMENTS))
-	{
-		AP_AppendLog("[AP BOSS] final record schedule refused at race init\n");
-		return AP_BossInertSchedule(s_apBossFinalAttack, AP_BOSS_FINAL_SEGMENTS + 1);
-	}
 	remap = points <= 0x7f;
 #ifdef CTR_CUSTOM_TRACKS
 	if (CustomTrack_OxideFinalServing((int)gGT->levelID, gGT->bossID, 1))
 		remap = 1;
 #endif
-	{
-		unsigned char cps[AP_BOSS_FINAL_SEGMENTS];
-		for (i = 0; i < AP_BOSS_FINAL_SEGMENTS; i++)
-		{
-			int cp = ctr_boss_encounters.finalSchedule[i].checkpoint;
-			cps[i] = (unsigned char)(remap ? AP_OxideWeaponCheckpoint(cp, points - 1) : cp);
-			// Decision 8: a remap that reorders segments or starts outside the
-			// loaded track throws nothing (review round 1). Two neighbouring
-			// rows on one checkpoint are allowed, as the retail Cortex Vortex
-			// Oxide remap already does: the boss just passes through one.
-			if ((int)cps[i] >= points || (i > 0 && cps[i] < cps[i - 1]))
-			{
-				AP_AppendLog("[AP BOSS] final record does not fit the loaded track: no attacks\n");
-				return AP_BossInertSchedule(s_apBossFinalAttack, AP_BOSS_FINAL_SEGMENTS + 1);
-			}
-		}
-		memset(s_apBossFinalAttack, 0, sizeof s_apBossFinalAttack);
-		AP_BossFillKit(s_apBossFinalAttack, ctr_boss_encounters.finalSchedule, AP_BOSS_FINAL_SEGMENTS, cps);
-	}
+	AP_BossFitFinal(s_apBossFinalAttack, ctr_boss_encounters.finalSchedule, points, remap);
 	return s_apBossFinalAttack;
 }
 

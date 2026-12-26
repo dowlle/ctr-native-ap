@@ -14,6 +14,13 @@
 // unlock (#219) without pulling in the runtime.
 #define AP_ITEMSANITY_ITEM_FIRST_INDEX 95
 
+// Optional ctr_options.itemsanity_roll_behavior. Zero preserves old rooms.
+enum {
+	AP_ITEMSANITY_ROLL_CLASSIC = 0,
+	AP_ITEMSANITY_ROLL_WEIGHTED = 1,
+	AP_ITEMSANITY_ROLL_PRIORITY = 2,
+};
+
 static int AP_ItemsanityWeaponIndex(int heldItemID)
 {
 	if (heldItemID >= 0 && heldItemID <= 4)

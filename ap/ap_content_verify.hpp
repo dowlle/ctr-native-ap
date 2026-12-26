@@ -68,6 +68,14 @@ static const int kFirstGuest = 8, kTigerTemple = 4, kPapusPyramid = 5;
 static const int kTurbo = 0, kMask = 6; // AP_VerifyWeaponOwned indices
 static const long kMaskItem = kItemBase + AP_VF_WEAPON_FIRST + kMask;
 static const int kUsf = 2, kFirstBoost = 1;
+// The racer a Hit check asks for, or -1. One of the room's own uses his first number.
+static int hit_target(int64_t code) {
+    if (code >= kHitFirst && code < kHitFirst + AP_CUSTOM_RACER_FIRST) return (int)(code - kHitFirst);
+    for (int i = 0; i < ctr_cfg.custom_racer_count + ctr_cfg.custom_rival_count; ++i)
+        if (ctr_cfg.custom_racer_item[i] == code) return AP_CUSTOM_RACER_FIRST + i;
+    return -1;
+}
+static bool guest(int racer) { return racer >= kFirstGuest && racer < AP_CUSTOM_RACER_FIRST && ctr_cfg.hit.valid; }
 static constexpr int kNoFinishRank = 4;  // the exported Boost range is 0 to 3
 
 static bool is_sunset_finish_ruling(const char *content, const char *revision) {
@@ -92,10 +100,12 @@ struct Loc {
     int region = -1, lock = -1, boost = 0, arm = ARM_NONE, arm_families = 0, weapon = -1, target = -1;
     int stats = 0;
     bool door = false, mask = false, boost_with_mask = false;
+    unsigned hit_methods = AP_VF_HIT_LEGACY;
     std::vector<int> stages;          // PAD: one stage-2 gate per route, all set, else empty
     std::vector<int64_t> first;       // PAD: the first race's checks, one needed, for a check of a later race
     std::vector<Route> routes;        // SHARED, LEG, ITEMSANITY, HIT
     std::vector<int64_t> letters;     // Lettersanity items the check needs
+    int gate = -1;                    // SHOP: the drawn price of the way to its hub
     std::vector<int64_t> triggers;    // HIT: the guest's created unlock wins
 };
 struct Model {
@@ -126,6 +136,10 @@ static AP_VerifyOptions options() {
     o.logic_difficulty = ctr_cfg.logic_difficulty;
     o.shortcut_knowledge = ctr_cfg.shortcut_knowledge;
     o.boost_blue_fire = ctr_cfg.boost_blue_fire;
+    o.boost_tree = ctr_cfg.boost_tree;
+    o.custom_racers = ctr_cfg.custom_racer_count;
+    o.racer_team = ctr_cfg.racer_team;
+    o.start_rank = ctr_cfg.start_rank;
     return o;
 }
 
@@ -164,10 +178,13 @@ static void read_finish_overrides(const J &plan) {
     for (const auto &id : caps.value("finish_floors", J::array())) finish_floor_tracks.insert(id.get<std::string>());
 }
 
+// Do this room's checks carry boost ranks?
+static bool ranked(const AP_VerifyOptions &o) { return AP_BoostTreeRanked(&o.boost_tree, o.boost_mode) != 0; }
+
 // content_capability.finish_boost: the ranks crossing a track's finish line
-// needs, 0 without Progressive Boost.
+// needs, 0 without boost ranks.
 static int finish_boost(const J &track, const std::map<std::string, const J *> &packages, const AP_VerifyOptions &o) {
-    if (!o.boost_mode) return 0;
+    if (!ranked(o)) return 0;
     if (track.at("origin") == "custom" && finish_free_tracks.count(track.at("id").get<std::string>())) return 0;
     if (track.at("origin") == "custom" && finish_floor_tracks.count(track.at("id").get<std::string>())) return kUsf;
     const std::string origin = track.at("origin").get<std::string>();
@@ -226,14 +243,14 @@ static bool difficulty_track(const J &track) {
 }
 // content_capability.check_boost for a Trophy Race.
 static int trophy_boost(const J &track, const std::map<std::string, const J *> &packages, const AP_VerifyOptions &o) {
-    if (!o.boost_mode) return 0;
+    if (!ranked(o)) return 0;
     const int floor = o.logic_difficulty < 2 && difficulty_track(track) ? kFirstBoost : 0;
     return std::max(finish_boost(track, packages, o), floor);
 }
 // content_cups.route_boost (own leg's Trophy rank) and prefix_boost (without it).
 static int leg_boost(const J &entry, const std::string &leg_id, bool own, const std::map<std::string, const J *> &tracks,
                      const std::map<std::string, const J *> &packages, const AP_VerifyOptions &o) {
-    if (!o.boost_mode) return 0;
+    if (!ranked(o)) return 0;
     int need = 0;
     for (const auto &leg : entry.at("legs")) {
         const J &track = *tracks.at(leg.at("track_id").get<std::string>());
@@ -270,7 +287,7 @@ static bool markerless_route_ranks_match();
 
 static bool markerless_finish_matches() {
     const auto o = options();
-    if (!o.boost_mode || content_plan::state.track_ruling_version || ctr_win_logic.state != AP_WL_VALID) return true;
+    if (!ranked(o) || content_plan::state.track_ruling_version || ctr_win_logic.state != AP_WL_VALID) return true;
     const J p = J::parse(content_plan::state.canonical);
     const auto &reviews = content_plan::content_registry().at("track_ruling_revisions");
     std::map<std::string, const J *> packages;
@@ -340,6 +357,35 @@ static bool exported_mask_term(int root) {
     if (node.tag == AP_WL_T_ALL || node.tag == AP_WL_T_ANY)
         for (long i = 0; i < node.b; ++i)
             if (exported_mask_term(logic.kids[node.a + i])) return true;
+    return false;
+}
+
+// HasAny is a sum of one, either alone or alongside the encounter gates.
+// Recognize only the complete new set. A Mask gate on a route must never
+// upgrade an old room, nor should a missing win_logic block do so.
+static bool exported_hit_methods(int64_t code) {
+    const auto &logic = ctr_win_logic;
+    if (logic.state != AP_WL_VALID) return false;
+    const int i = AP_WinLogicFindCheck(&logic, code);
+    if (i < 0 || logic.checks[i].kind != AP_WL_KIND_HINT) return false;
+    const int root = logic.checks[i].rule;
+    if (root < 0 || root >= logic.node_count) return false;
+    const auto matches = [&](int index) {
+        const auto &term = logic.nodes[index];
+        if (term.tag != AP_WL_T_ITEMS_SUM || term.a != 1 || term.c != 9) return false;
+        unsigned methods = 0;
+        for (long j = 0; j < term.c; ++j) {
+            const auto id = logic.ids[term.b + j];
+            const auto first = kItemBase + AP_VF_WEAPON_FIRST;
+            if (id < first || id >= first + 11) return false;
+            methods |= 1u << (id - first);
+        }
+        return methods == AP_VF_HIT_METHODS;
+    };
+    const auto &node = logic.nodes[root];
+    if (node.tag != AP_WL_T_ALL) return matches(root);
+    for (long j = 0; j < node.b; ++j)
+        if (matches(logic.kids[node.a + j])) return true;
     return false;
 }
 
@@ -610,7 +656,14 @@ static Model build() {
                 budget_floor = amount * 100 <= 100 * scale ? 0 : amount * 100 <= 300 * scale ? 1
                     : amount * 100 <= 600 * scale ? 2 : amount * 100 <= 900 * scale ? 3 : 4;
             }
-            L.target = std::max(floors.at(c.at("owner").get<std::string>()), budget_floor);
+            const std::string owner = c.at("owner").get<std::string>();
+            L.target = std::max(floors.at(owner), budget_floor);
+            if (p.contains("hub_gates")) {
+                static const std::map<std::string, const char *> ways = {{"hub:25", "hub:valley"}, {"hub:27", "hub:valley"},
+                                                                         {"hub:28", "hub:glacier"}, {"hub:29", "hub:citadel"}};
+                L.target = budget_floor;
+                if (ways.count(owner)) L.gate = req.at(ways.at(owner));
+            }
             m.locs.push_back(L);
             continue;
         }
@@ -626,7 +679,7 @@ static Model build() {
         // content_capability.weapon_arm: only with Itemsanity, on a track
         // check whose rank is the first boost and not a finish term.
         const J *track = tracks.count(c.at("owner").get<std::string>()) ? tracks.at(c["owner"].get<std::string>()) : nullptr;
-        if (m.itemsanity && track && L.boost == kFirstBoost && o.boost_mode && !finish_boost(*track, packages, o)) {
+        if (m.itemsanity && track && L.boost == kFirstBoost && ranked(o) && !finish_boost(*track, packages, o)) {
             const std::string award = first.at("award").get<std::string>();
             const bool gated = difficulty_track(*track);
             if (kind == "trophy" && o.logic_difficulty < 2 && gated) { L.arm = ARM_FAMILIES; L.arm_families = AP_VF_DIFFICULTY_WEAPON_FAMILY_MIN; }
@@ -747,7 +800,7 @@ static Model build() {
             // content_global_checks.route_crate_ranks), for the same racer.
             // A boss race takes its venue's rank, a boss cup its first leg's
             // (the boss can be hit there before any leg is won).
-            if ((L.kind == HIT || L.kind == ITEMSANITY) && o.boost_mode) {
+            if ((L.kind == HIT || L.kind == ITEMSANITY) && ranked(o)) {
                 const J &entry = *entries.at(r["entry_id"].get<std::string>());
                 std::string tid;
                 if (mode == "cup") {
@@ -771,17 +824,20 @@ static Model build() {
             L.weapon = (int)((L.code - kItemsanityFirst) / 2);
         }
         if (L.kind == HIT) {
-            L.target = (int)(L.code - kHitFirst);
-            content_plan::need(L.target >= 0 && L.target < 16, "hit check outside its block");
-            if (L.target >= kFirstGuest && ctr_cfg.hit.valid) {
+            if (m.itemsanity && exported_hit_methods(L.code)) L.hit_methods = AP_VF_HIT_METHODS;
+            L.target = hit_target(L.code);
+            content_plan::need(L.target >= 0, "hit check outside its block");
+            const bool opener = guest(L.target) && ctr_cfg.opener_racers & (1u << L.target);
+            if (guest(L.target) && !opener) {
                 const ctr_hit_trigger &t = ctr_cfg.hit.triggers[L.target - kFirstGuest];
                 if (!t.fallback_keys)
                     for (int k = 0; k < t.count && k < CTR_CFG_HIT_TRIGGER_MAX; ++k)
                         if (present.count(t.any_of[k])) L.triggers.push_back(t.any_of[k]);
             }
-            // The roster swap: a default racer drawn as a boss waits for that
-            // boss race like a guest does.
-            if (L.target < kFirstGuest && ctr_cfg.hit.valid)
+            // The roster swap: a default or custom racer drawn as a boss waits
+            // for that boss race like a guest does. So does a guest who otherwise
+            // races from the start.
+            if ((!guest(L.target) || opener) && ctr_cfg.hit.valid)
                 for (int k = 0; k < AP_HIT_BOSS_CODES; ++k)
                     if (ctr_cfg.hit.boss_identity[k] == L.target && present.count(AP_HIT_BOSS_WIN_CODES[k]))
                         L.triggers.push_back(AP_HIT_BOSS_WIN_CODES[k]);
@@ -796,11 +852,16 @@ static Model build() {
     return m;
 }
 
+// The game never seats the retail racer a custom one is built on beside them.
+static int racer_base(int racer) {
+    return racer < AP_CUSTOM_RACER_FIRST ? racer : ctr_cfg.custom_racer_base[racer - AP_CUSTOM_RACER_FIRST];
+}
+
 struct Sweep {
     const Model &m;
     AP_VerifyOptions o;
     std::map<int64_t, int> held;
-    int dense[AP_VF_ITEM_COUNT] = {};
+    int dense[AP_VF_ITEM_TOTAL] = {};
     // Per location: `done` counted and banked (reached, or checked at the
     // start); `reached` its rule met in this sweep, which a checked location
     // alone does not prove. Per region: reachable.
@@ -810,10 +871,25 @@ struct Sweep {
                                 open(model.regions.size()),
                                 event(model.encounter_loc.size()) {}
     int count(int64_t code) const { const auto it = held.find(code); return it == held.end() ? 0 : it->second; }
+    // The rules below read an unlock and a Boost count, so a combined line fills both.
+    void bank_combined(int copies, int unlock, int boost, int racer) {
+        dense[unlock] = 1;
+        dense[boost] = AP_CombinedBoost(copies, racer == o.starting_character);
+    }
     void bank(int64_t code, int n) {
         if (code <= 0 || n <= 0) return;
         held[code] += n;
+        const int slot = (int)(code - AP_COMBINED_RACER_ITEM_FIRST);
+        if (ctr_cfg.combined_racers && slot >= 0 && slot < AP_COMBINED_RACER_ITEM_COUNT)
+            bank_combined(held[code], AP_VF_CHARACTER_FIRST + slot, AP_VF_PC_FIRST + 4 * slot, AP_VF_ROSTER_CHARACTER[slot]);
         if (code >= kItemBase && code < kItemBase + AP_VF_ITEM_COUNT) dense[code - kItemBase] += n;
+        for (int c = 0; c < o.custom_racers; ++c) {
+            const int64_t offset = code - ctr_cfg.custom_racer_item[c];
+            const int row = AP_VerifyCustomRow(AP_CUSTOM_RACER_FIRST + c);
+            if (offset >= 0 && offset < AP_VF_CUSTOM_STRIDE) dense[row + offset] += n;
+            if (offset == AP_CUSTOM_RACER_ITEM_COMBINED)
+                bank_combined(held[code], row + AP_CUSTOM_RACER_ITEM_UNLOCK, row + AP_CUSTOM_RACER_ITEM_BOOST, AP_CUSTOM_RACER_FIRST + c);
+        }
     }
     bool won(int64_t completion) const {
         for (size_t e = 0; e < m.encounter_loc.size(); ++e)
@@ -884,15 +960,22 @@ struct Sweep {
         const int i = m.encounter_loc[e];
         return i >= 0 && region(m.locs[i].region) && mask_gate(m.locs[i].mask) && boost(m.locs[i]);
     }
+    // A racer of the room races against the player once he is on the grid.
+    bool custom_joined(int racer) const {
+        const int i = racer - AP_CUSTOM_RACER_FIRST;
+        return i < ctr_cfg.custom_racer_count ? AP_VerifyCharacterUnlocked(&o, dense, racer) != 0
+                                              : count(ctr_cfg.custom_racer_item[i] + AP_CUSTOM_RACER_ITEM_RIVAL) > 0;
+    }
     bool hit(const Loc &L) const {
-        if (m.itemsanity && !AP_VerifyHitMethodOwned(dense)) return false;
+        if (m.itemsanity && !AP_VerifyHitWeaponSet(dense, L.hit_methods)) return false;
         // A boss can be hit on entering the race. Winning it independently
         // requires the venue's finish rank and the entire boss cup's gates.
         for (const auto &r : L.routes)
             if (r.boss && region(r.region) && mask_gate(r.mask) &&
                 (!r.need || AP_VerifyCapabilityGate(&o, dense, -1, r.need, 0)))
                 return true;
-        if (L.target >= kFirstGuest && ctr_cfg.hit.valid && ctr_cfg.hit.triggers[L.target - kFirstGuest].fallback_keys) {
+        if (L.target >= AP_CUSTOM_RACER_FIRST && !custom_joined(L.target)) return false;
+        if (guest(L.target) && !(ctr_cfg.opener_racers & (1u << L.target)) && ctr_cfg.hit.triggers[L.target - kFirstGuest].fallback_keys) {
             if (count(kKeyItem) < ctr_cfg.hit.triggers[L.target - kFirstGuest].fallback_keys) return false;
         } else if (!L.triggers.empty()) {
             bool any = false;
@@ -904,9 +987,9 @@ struct Sweep {
             if (r.boss || !route(r)) continue;
             // content_global_checks._appearance: a pad locked to the target
             // proves nothing; a locked pad seats its own racer.
-            if (r.lock == L.target) continue;
-            for (int c = 0; c < 16; ++c) {
-                if (c == L.target || (r.lock >= 0 && c != r.lock)) continue;
+            if (r.lock >= 0 && racer_base(r.lock) == racer_base(L.target)) continue;
+            for (int c = 0; c < AP_VerifyRacers(&o); ++c) {
+                if (racer_base(c) == racer_base(L.target) || (r.lock >= 0 && c != r.lock)) continue;
                 if (!AP_VerifyCharacterUnlocked(&o, dense, c)) continue;
                 if (!r.need || AP_VerifyCapabilityForCharacter(&o, dense, c, r.need, 0)) return true;
             }
@@ -959,18 +1042,26 @@ struct Sweep {
             ok = hit(L);
             break;
         case SHOP:
-            ok = count(kKeyItem) >= L.target && income();
+            ok = count(kKeyItem) >= L.target && (L.gate < 0 || eval(L.gate)) && income();
             break;
         }
         return ok && (!L.door || AP_VerifyTigerDoorWeapon(dense));
     }
 };
 
+static long racer_unlock_item(int racer) {
+    AP_WinLogicEnv env{};
+    env.custom_racer_item = ctr_cfg.custom_racer_item;
+    env.custom_racers = ctr_cfg.custom_racer_count;
+    env.combined_racers = ctr_cfg.combined_racers;
+    return AP_WinLogicUnlockItem(&env, racer);
+}
+
 static bool finish_route_open(const Sweep &s, const Route &route) {
     if (route.region < 0) return false;
     const Region &region = s.m.regions[route.region];
     const bool driveable = region.lock < 0 || !s.o.character_unlocks || region.lock == s.o.starting_character
-        || s.count(AP_WL_UNLOCK_ITEM[region.lock]) > 0;
+        || s.count(racer_unlock_item(region.lock)) > 0;
     return driveable && std::all_of(region.gates.begin(), region.gates.end(), [&](int gate) { return s.eval(gate); })
         && (route.stage < 0 || s.eval(route.stage))
         && (!(route.mask || region.mask) || s.count(kMaskItem) > 0);
@@ -1000,6 +1091,11 @@ static bool markerless_route_ranks_match() {
     inventory.collected = [](void *, long) { return 1; };
     inventory.character_unlocks = probe.o.character_unlocks;
     inventory.starting_character = probe.o.starting_character;
+    inventory.racer_team = ctr_cfg.racer_team;
+    inventory.combined_racers = ctr_cfg.combined_racers;
+    inventory.start_rank = ctr_cfg.start_rank;
+    inventory.custom_racers = ctr_cfg.custom_racer_count;
+    inventory.custom_racer_item = ctr_cfg.custom_racer_item;
     const auto &logic = ctr_win_logic;
     std::vector<int> ranks(logic.node_count, -1);
     for (const Loc &loc : model.locs) {
@@ -1015,7 +1111,7 @@ static bool markerless_route_ranks_match() {
             if (route.stage >= 0) finish_gate_items(model, route.stage, gate_items);
             if (route.mask || region.mask) gate_items.insert(kMaskItem);
             if (probe.o.character_unlocks && region.lock >= 0 && region.lock != probe.o.starting_character)
-                gate_items.insert(AP_WL_UNLOCK_ITEM[region.lock]);
+                gate_items.insert(racer_unlock_item(region.lock));
         }
         std::vector<int64_t> order(gate_items.begin(), gate_items.end());
         for (const Route &target : loc.routes) {

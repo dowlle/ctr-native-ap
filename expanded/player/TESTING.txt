@@ -1,0 +1,62 @@
+CTR Archipelago 0.4.0-alpha1
+ALPHA 1 | TESTING ONLY
+
+Keep your current installation and saves separate. Report any issue that
+blocks progress with the seed, mode, OS and steps to reproduce it.
+
+A short first session
+
+1. Start a fresh Quick room through Steam. Check the two startup cards.
+   Open the AP credits with R2. Can you read both pages on your display?
+2. Win a Trophy Race. Check the reward text along the bottom of the
+   results screen, especially on a 16:10 display.
+3. Save, quit completely and return to the same room and slot. Check
+   that the race and rewards stayed recorded without a duplicate.
+
+Pick another test
+
+Driving upgrades
+Try Standard for shared upgrades or Full Adventure for separate upgrades
+per racer. Pause a race and open Kart Setup. Reduce one unlocked stat or
+slide limit, resume, and try it again. Report any mismatch between the
+menu and what the kart can do. Check that the selected racer stays put.
+
+Relic Mix
+Watch the staggered time crates cycle. Positive values stop the clock,
+zero has no effect and penalties add time. Compare the same course after
+a Time Crate upgrade. Look at the Platinum and Perfect checks separately.
+For a timing problem include the course, crate values and upgrades.
+
+Cortex Vortex
+Import Examples/Cortex-Vortex.yaml in Play Solo. Use the Crash Cove pad
+on N. Sanity Beach. Look for Trophy, CTR and Relic races on that pad as
+you unlock them. Keep Ultimate Sacred Fire through the jump to the finish.
+Report a missing mode, a second AP pad or a request for another track.
+
+Larger grids and the tracker
+Import Examples/Large-Grids.yaml. This enables Hit Character, Itemsanity
+and up to five AP boxes per track. Each eligible pad draws a grid limit
+from 8 to 16. More opponents join as you progress. For a repeatable test,
+a host can generate a solo room with seed 253227 in slot 1. Crash Cove
+then has a 16-kart limit. Revisit it after unlocking more opponents.
+Compare Shared Weapon Checks with Shared Hit Checks. Using a weapon and
+hitting a racer are different checks. Try a TNT or beaker hit. Check the
+remaining count, press Back and check your selection. Available checks
+should come first and completed checks last. Test long labels and scrolling.
+
+Other things to watch for
+- Full Adventure can require coming back for letters. Note which ones the
+  tracker lists and whether you can tell what is missing.
+- After beating a goal, check the ending, credits and return to the game.
+- Seven presets work with the included files. Custom Chaos needs at least
+  three eligible custom Trophy tracks with AI and eight starts. With only
+  this package, check the missing-track warning. No extra downloads needed.
+- Recording, lap sharing and Discord Status are optional. Review the
+  settings before enabling them. There is no automatic updater.
+
+Reporting a bug
+Send the build number, operating system, preset or YAML, seed if known,
+course, mode, what you did, what you expected and what happened. For a
+display issue include the resolution and a cropped screenshot. For a save
+issue include the check totals before and after. Remove private names,
+server details, passwords and local file paths before sharing anything.

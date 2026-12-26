@@ -43,10 +43,12 @@ static struct {
     Child child; JobKind kind = JOB_NONE; int state = AP_SOLO_JOB_IDLE;
     std::string phase, errorText, errorOption, resultRoom;
     nlohmann::json result;
+    APSoloPoolRoll roll;
 } g_job;
 static bool runtime = true, linked = false;
 namespace fs = std::filesystem;
 static std::string g_optionOverridesFile, g_playersFile;
+static std::string g_trackSource;
 static std::string ExportSources() { return R"({"validated":true})"; }
 static bool WriteJobSidecar(const std::string &contents, const char *stem, std::string &path) {
     assert(std::string(stem) == "export-sources" && nlohmann::json::parse(contents)["validated"] == true);
@@ -168,6 +170,7 @@ int main() {
     for (int i = 0; i < 100; i++) assert(TickTrackPublication());
     assert(!spawned && !applied); // Frame has control while verifier is held.
     assert(!AP_Solo_TracksStart("other.yaml"));
+    assert(g_trackSource == "chosen.yaml");
     g_optionOverridesFile = "cancel-options.json";
     std::ofstream(g_optionOverridesFile) << "[]";
     AP_Solo_JobCancel(); // Must return while the verifier is still held.

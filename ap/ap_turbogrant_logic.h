@@ -31,7 +31,7 @@ typedef struct AP_TurboGrantRace
 
 // One frame of the attempt latch. `onTrack` is a race or battle level, `ended`
 // is END_OF_RACE, `countdown` is the traffic-light countdown still running.
-static void AP_TurboGrantRaceStep(AP_TurboGrantRace *r, int onTrack, int ended,
+static inline void AP_TurboGrantRaceStep(AP_TurboGrantRace *r, int onTrack, int ended,
                                   int countdown)
 {
 	if (!onTrack || ended)
@@ -51,7 +51,7 @@ static void AP_TurboGrantRaceStep(AP_TurboGrantRace *r, int onTrack, int ended,
 // Is this attempt's Turbo still owed? Only after the item was received, only
 // once the countdown of this attempt was observed (the race-load gap, see
 // ap_wumpa.c), and only once per attempt.
-static int AP_TurboGrantOwedThisRace(const AP_TurboGrantRace *r, int received)
+static inline int AP_TurboGrantOwedThisRace(const AP_TurboGrantRace *r, int received)
 {
 	return received > 0 && r->countdownSeen && !r->givenThisRace;
 }
@@ -61,7 +61,7 @@ static int AP_TurboGrantOwedThisRace(const AP_TurboGrantRace *r, int received)
 // progression `Turbo` weapon item must have been received first. This decides
 // DELIVERABILITY only: the race's Turbo waits for it, and is delivered in the
 // same race if the weapon item arrives before the race ends.
-static int AP_TurboGrantDeliverable(int itemsanityOn, int turboWeaponOwned)
+static inline int AP_TurboGrantDeliverable(int itemsanityOn, int turboWeaponOwned)
 {
 	return itemsanityOn ? (turboWeaponOwned != 0) : 1;
 }
@@ -89,7 +89,7 @@ static int AP_TurboGrantDeliverable(int itemsanityOn, int turboWeaponOwned)
 //                   ceiling applies.
 #define AP_TURBOGRANT_RESERVE_MAX 0x7fff
 
-static int AP_TurboGrantClampReserves(int currentReserves, int outsideTimer,
+static inline int AP_TurboGrantClampReserves(int currentReserves, int outsideTimer,
                                       int reserves, unsigned type)
 {
 	int headroom;

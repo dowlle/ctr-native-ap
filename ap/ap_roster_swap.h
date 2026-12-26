@@ -272,6 +272,27 @@ static inline int AP_RosterChaosExtras(const int lineup[AP_ROSTER_CHAOS_RIVALS],
 	return n;
 }
 
+// The duo Final Challenge: whose shot it is when both rivals carry weapons of
+// their own, or -1. `ahead` is how far each drives in front of the player.
+// A mine only works in front of the player. Any other weapon is best close by.
+static inline int AP_FinalPairShooter(const int ready[2], const int ahead[2], const int weapon[2])
+{
+	int i, best = -1, gap = 0;
+	for (i = 0; i < 2; i++)
+	{
+		const int mine = weapon[i] == 0x03 || weapon[i] == 0x04 || weapon[i] == 0x64 || weapon[i] == 0x66;
+		const int away = ahead[i] < 0 ? -ahead[i] : ahead[i];
+		if (!ready[i] || weapon[i] == 0x0F || (mine && ahead[i] < 0))
+			continue;
+		if (best < 0 || away < gap)
+		{
+			best = i;
+			gap = away;
+		}
+	}
+	return best;
+}
+
 // Whose turn on the shared attack schedule: the first rival from `cursor` that
 // can fire, or -1. A rival held by damage, the clock or the finish loses its
 // turn to the next one, so the schedule never stalls on one kart.

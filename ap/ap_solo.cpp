@@ -20,6 +20,12 @@
 #include "ap_track_collections.h"
 #include "ap_track_registry.h"
 #include "ap_content_registry.hpp"
+#elif defined(CTR_EXPANDED_AP)
+#include "ap_solo_expanded.h"
+#include "ap_track_collections.h"
+#include <platform/native_track_sources.h>
+#include "ap_cortex_track.h"
+#include "ap_track_registry.h"
 #endif
 
 #include <SDL3/SDL.h>
@@ -35,6 +41,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -238,6 +245,9 @@ struct Child
 		}
 		argv.push_back(script.c_str());
 		if (filterTracks) argv.push_back(hiddenHashes.c_str());
+#ifdef CTR_EXPANDED_AP
+		argv.push_back("--track-folders");
+#endif
 		for (const auto &a : args)
 			argv.push_back(a.c_str());
 		argv.push_back(nullptr);
@@ -380,7 +390,7 @@ struct Child
 // ---------------------------------------------------------------------------
 // Jobs
 
-enum JobKind { JOB_NONE, JOB_LIST, JOB_DESCRIBE, JOB_GENERATE, JOB_IMPORT_ROOM, JOB_IMPORT_YAML, JOB_TRACKS, JOB_SAVE_ROOM_YAML, JOB_PAD_PREVIEW };
+enum JobKind { JOB_NONE, JOB_LIST, JOB_DESCRIBE, JOB_GENERATE, JOB_IMPORT_ROOM, JOB_IMPORT_YAML, JOB_TRACKS, JOB_SAVE_ROOM_YAML, JOB_PAD_PREVIEW, JOB_POOL_PREVIEW };
 
 struct Job
 {
@@ -392,6 +402,7 @@ struct Job
 	std::string errorOption;
 	std::string resultRoom;
 	nlohmann::json result;
+	APSoloPoolRoll roll;
 	uint64_t limitMs = kQuickLimitMs;
 } g_job;
 
@@ -405,6 +416,8 @@ struct Lists
 std::vector<APSoloOption> g_options;
 std::vector<APSoloTrackInfo> g_tracks; // the custom-track step (decision 32)
 std::map<std::string, int> g_trackStarts; // original YAML picks, before edits
+std::string g_trackSource; // start whose library is shown before player review
+int g_trackMinimum = 0, g_trackEligible = 0;
 std::string g_optionOverridesFile, g_playersFile;
 
 void ClearOptionOverrides()
@@ -493,6 +506,7 @@ void FinishJob()
 
 void JobFail(const std::string &kind, const std::string &message, const std::string &option)
 {
+	g_job.roll = {};
 	g_job.state = AP_SOLO_JOB_FAILED;
 	g_job.errorText = AP_SoloErrorText(kind, message);
 	g_job.errorOption = option;
@@ -664,6 +678,12 @@ bool SameTrackRow(const APSoloTrackInfo &a, const APSoloTrackInfo &b)
 // start begins as the YAML has each track.
 void ParseTracks(const nlohmann::json &r)
 {
+	g_trackMinimum = g_trackEligible = 0;
+	if (const auto chaos = r.find("custom_chaos"); chaos != r.end() && chaos->is_object())
+	{
+		g_trackMinimum = std::max(0, AP_SoloJsonInt(*chaos, "minimum", 0));
+		g_trackEligible = std::max(0, AP_SoloJsonInt(*chaos, "available", 0));
+	}
 	std::map<std::string, nlohmann::json> origins; // PS2: row id -> recorded source
 	std::vector<APSoloTrackInfo> next;
 	if (r.contains("tracks") && r["tracks"].is_array())
@@ -714,6 +734,12 @@ void ParseTracks(const nlohmann::json &r)
 			for (const auto &old : g_tracks)
 				if (SameTrackRow(old, info))
 					info.pick = old.pick;
+			// A rescan may have invalidated an earlier pick for this preset.
+			if (g_trackMinimum > 0 && t.contains("seed_usable") && t["seed_usable"] == false)
+			{
+				info.modes[0] = '\0';
+				info.pick = g_trackStarts[info.id] = AP_SOLO_TRACK_OFF;
+			}
 			next.push_back(info);
 		}
 	AddNeedsLapsRows(next);
@@ -805,7 +831,14 @@ void ParseList(const nlohmann::json &r)
 				CopyText(s.error, sizeof s.error, "The path of this file is too long.");
 			CopyText(s.presetId, sizeof s.presetId, AP_SoloJsonString(e, "id"));
 			if (preset)
+			{
 				CopyText(s.summary, sizeof s.summary, AP_SoloJsonString(e, "summary"));
+				CopyText(s.category, sizeof s.category, AP_SoloJsonString(e, "category"));
+				CopyText(s.length, sizeof s.length, AP_SoloJsonString(e, "length"));
+				CopyText(s.difficulty, sizeof s.difficulty, AP_SoloJsonString(e, "difficulty"));
+				CopyText(s.detail, sizeof s.detail, AP_SoloJsonString(e, "detail"));
+				CopyText(s.requirements, sizeof s.requirements, AP_SoloJsonString(e, "requirements"));
+			}
 			CopyText(s.name, sizeof s.name, AP_SoloJsonString(e, "name"));
 			g_lists.starts.push_back(s);
 		}
@@ -828,6 +861,7 @@ bool JobStart(JobKind kind, const std::vector<std::string> &args, uint64_t limit
 {
 	if (g_job.state == AP_SOLO_JOB_RUNNING || TrackPublicationBusy() || !AP_Solo_RuntimePresent())
 		return false;
+	g_job.roll = {};
 	if (SoloRootIsLink())
 	{
 		g_job.kind = kind;
@@ -843,9 +877,10 @@ bool JobStart(JobKind kind, const std::vector<std::string> &args, uint64_t limit
 	g_job.errorOption.clear();
 	g_job.resultRoom.clear();
 	g_job.result = nlohmann::json();
-	g_job.limitMs = limitMs;
+	// Item counts run the room planner, just like generation.
+	g_job.limitMs = kind == JOB_POOL_PREVIEW ? kGenerateLimitMs : limitMs;
 	const bool filterTracks = kind == JOB_TRACKS || kind == JOB_GENERATE || kind == JOB_SAVE_ROOM_YAML ||
-	                          kind == JOB_PAD_PREVIEW;
+	                          kind == JOB_PAD_PREVIEW || kind == JOB_POOL_PREVIEW;
 	if (!g_job.child.start(args, SoloPath("runtime.log"), filterTracks))
 	{
 		JobFail("start", "", "");
@@ -878,7 +913,7 @@ void TickJob()
 	}
 	if (AP_SoloJobTimedOut(SDL_GetTicks() - g_job.child.started, g_job.limitMs))
 	{
-		JobFail(g_job.kind == JOB_GENERATE ? "timeout" : "internal", "the runtime did not answer in time", "");
+		JobFail(g_job.kind == JOB_GENERATE || g_job.kind == JOB_POOL_PREVIEW ? "timeout" : "internal", "the runtime did not answer in time", "");
 		FinishJob();
 		return;
 	}
@@ -930,11 +965,10 @@ bool SessionSpawn()
 	std::vector<std::string> args = {"serve", "--room", g_session.roomId, "--game-pid",
 	                                 std::to_string(AP_SOLO_GETPID())};
 	if (!g_session.player.empty())
-		args.insert(args.end(), {"--player", g_session.player});
+		args.push_back("--player=" + g_session.player);
 	if (!g_sessionPassword.empty())
 	{
-		args.push_back("--password");
-		args.push_back(g_sessionPassword);
+		args.push_back("--password=" + g_sessionPassword);
 	}
 	g_session.child.release();
 	if (!g_session.child.start(args, SoloPath("rooms/" + g_session.roomId + "/runtime.log")))
@@ -1182,7 +1216,9 @@ extern "C" int AP_Solo_TracksStart(const char *yamlPath)
 		args.push_back("--yaml");
 		args.push_back(yamlPath);
 	}
-	return StartTrackPublication(args) ? 1 : 0;
+	if (!StartTrackPublication(args)) return 0;
+	g_trackSource = yamlPath ? yamlPath : "";
+	return 1;
 }
 
 extern "C" const char *AP_Solo_JobResultYaml(void)
@@ -1192,11 +1228,22 @@ extern "C" const char *AP_Solo_JobResultYaml(void)
 	return path.c_str();
 }
 
-static int StartSetupJob(JobKind kind, std::vector<std::string> args, int useOptions, bool shareTracks)
+static int StartSetupJob(JobKind kind, std::vector<std::string> args, int useOptions, bool preset,
+                         const nlohmann::json &players = nullptr)
 {
+	const bool shareTracks = players.is_array();
+	const auto options = useOptions ? AP_SoloSetArgs(g_options) : std::vector<std::string>();
+	APSoloPoolRoll next;
+	// Match the players and options themselves, ignoring temporary sidecar filenames.
+	if (preset && (kind == JOB_POOL_PREVIEW || (kind == JOB_GENERATE && g_job.roll.approved())))
+	{
+		next.players = shareTracks ? (int)players.size() : 1;
+		next.setup = {{"players", shareTracks ? players : nlohmann::json(std::vector<std::string>(args.begin() + 1, args.end()))},
+		              {"options", options}};
+	}
 	if (useOptions)
 	{
-		if (!AddOptionOverrides(AP_SoloSetArgs(g_options), args))
+		if (!AddOptionOverrides(options, args))
 		{
 			JobFail("option", "Could not save the selected options. Check free space and folder permissions.", "");
 			return 1;
@@ -1218,7 +1265,22 @@ static int StartSetupJob(JobKind kind, std::vector<std::string> args, int useOpt
 		for (const std::string &arg : AP_SoloTrackArgs(picks))
 			if (tracksChanged || shareTracks || arg != "--tracks-page")
 				args.push_back(arg);
+	if (next.players)
+	{
+		next.setup["tracks"] = picks;
+		if (kind == JOB_POOL_PREVIEW)
+		{
+			static std::mt19937_64 draws((uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count());
+			next.seed = std::to_string(std::uniform_int_distribution<uint64_t>(1, 9000000000000000000ULL)(draws));
+		}
+		else if (g_job.roll.setup == next.setup)
+			next.seed = g_job.roll.seed;
+		if (!next.seed.empty()) args.insert(args.end(), {"--seed", next.seed});
+	}
+	g_job.roll = {};
 	const bool started = JobStart(kind, args, kind == JOB_GENERATE ? kGenerateLimitMs : kQuickLimitMs);
+	if (started && kind == JOB_POOL_PREVIEW && g_job.state != AP_SOLO_JOB_FAILED)
+		g_job.roll = std::move(next);
 	if (!started) ClearOptionOverrides();
 	return started ? 1 : 0;
 }
@@ -1232,13 +1294,8 @@ static int StartSoloSetupJob(JobKind kind, const char *command, const char *yaml
 	std::vector<std::string> args = {command, "--yaml", yamlPath, "--assets", AssetsDir()};
 	if (slotName && *slotName)
 	{
-		if (kind == JOB_SAVE_ROOM_YAML)
-			args.push_back(std::string("--name=") + slotName);
-		else
-		{
-			args.push_back("--name");
-			args.push_back(slotName);
-		}
+		// argparse otherwise treats a leading dash in a slot name as an option.
+		args.push_back(std::string("--name=") + slotName);
 	}
 	if (presetId && *presetId)
 	{
@@ -1247,7 +1304,7 @@ static int StartSoloSetupJob(JobKind kind, const char *command, const char *yaml
 		// A YAML this client builds from a preset says which versions made it.
 		args.push_back("--stamp-requires");
 	}
-	return StartSetupJob(kind, std::move(args), useOptions, false);
+	return StartSetupJob(kind, std::move(args), useOptions, presetId && *presetId);
 }
 
 extern "C" int AP_Solo_RegenerateStart(const char *roomId)
@@ -1269,7 +1326,7 @@ extern "C" int AP_Solo_SaveRoomYamlStart(const char *yamlPath, const char *slotN
 
 extern "C" int AP_Solo_ExportReadyYamlStart(void)
 {
-#ifdef CTR_CUSTOM_PACKAGES
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 	const auto targets = nlohmann::json(AP_CORTEX_RELIC_TARGETS.time);
 	return StartTrackPublication({"export-ready-yaml", targets.dump(), "--assets", AssetsDir()},
 	                             JOB_SAVE_ROOM_YAML) ? 1 : 0;
@@ -1278,7 +1335,7 @@ extern "C" int AP_Solo_ExportReadyYamlStart(void)
 #endif
 }
 
-#ifdef CTR_CUSTOM_PACKAGES
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 #include "ap_track_collections.hpp"
 #endif
 
@@ -1304,7 +1361,10 @@ static int StartPlayersJob(JobKind kind, const char *command, const char *const 
 		std::error_code ec;
 		const auto path = fs::absolute(fs::u8path(yamls[i]), ec);
 		if (ec) { JobFail("yaml", "Could not open the selected YAML.", ""); return 1; }
-		players.push_back({{"name", names[i]}, {"yaml", path.u8string()}});
+		// Players can switch sources after editing the library. A replacement
+		// track page belongs only to players using that same preset or YAML.
+		const bool usePicks = g_trackSource.empty() ? !std::strcmp(yamls[i], yamls[0]) : g_trackSource == yamls[i];
+		players.push_back({{"name", names[i]}, {"yaml", path.u8string()}, {"use_track_picks", usePicks}});
 	}
 	std::vector<std::string> args = {command, "--assets", AssetsDir()};
 	if (!AddJobFile(players.dump(), "players", "--players-file", g_playersFile, args))
@@ -1312,7 +1372,12 @@ static int StartPlayersJob(JobKind kind, const char *command, const char *const 
 		JobFail("player", "Could not save the player settings. Check free space and folder permissions.", "");
 		return 1;
 	}
-	return StartSetupJob(kind, std::move(args), useOptions, true);
+	// A shared custom roster requires every player to have selected a preset.
+	const bool preset = useOptions && std::any_of(g_options.begin(), g_options.end(), [](const APSoloOption &row) {
+		return (row.name == "custom_racers" || row.name == "skin_unlocks") &&
+		       !row.roster.empty() && !AP_SoloSetEntries(row).empty();
+	});
+	return StartSetupJob(kind, std::move(args), useOptions, preset, players);
 }
 
 extern "C" int AP_Solo_PlayersStart(int saveYaml, const char *const *yamls, const char *const *names, int count, int useOptions)
@@ -1327,6 +1392,33 @@ extern "C" int AP_Solo_PadPreviewStart(const char *const *yamls, const char *con
 	if (count == 1)
 		return StartSoloSetupJob(JOB_PAD_PREVIEW, "preview-pads", yamls[0], names[0], preset, useOptions);
 	return StartPlayersJob(JOB_PAD_PREVIEW, "preview-pads", yamls, names, count, useOptions);
+}
+
+extern "C" int AP_Solo_PoolPreviewStart(const char *const *yamls, const char *const *names, int count, const char *preset, int useOptions)
+{
+	if (!yamls || !names) return 0;
+	if (count == 1)
+		return StartSoloSetupJob(JOB_POOL_PREVIEW, "preview-pool", yamls[0], names[0], preset, useOptions);
+	return StartPlayersJob(JOB_POOL_PREVIEW, "preview-pool", yamls, names, count, useOptions);
+}
+
+extern "C" void AP_Solo_PoolPreviewResult(int player, int count, char *out, size_t size)
+{
+	const bool ready = g_job.kind == JOB_POOL_PREVIEW && g_job.state == AP_SOLO_JOB_DONE;
+	const std::string text = ready ? AP_SoloPoolSummary(g_job.result, player, count) : std::string();
+	std::snprintf(out, size, "%s", text.empty() ? "Item counts unavailable." : text.c_str());
+}
+
+extern "C" int AP_Solo_PoolShortfall(int player, int count)
+{
+	if (g_job.kind != JOB_POOL_PREVIEW || g_job.state != AP_SOLO_JOB_DONE) return -1;
+	int missing = -1;
+	AP_SoloPoolSummary(g_job.result, player, count, &missing);
+	if (missing == 0 && count == g_job.roll.players && player == g_job.roll.reviewed)
+		++g_job.roll.reviewed;
+	else
+		g_job.roll = {};
+	return missing;
 }
 
 extern "C" void AP_Solo_PadPreviewResult(int player, int count, char *out, size_t size)
@@ -1371,6 +1463,7 @@ extern "C" const char *AP_Solo_JobResultRoom(void) { return g_job.resultRoom.c_s
 
 extern "C" void AP_Solo_JobCancel(void)
 {
+	g_job.roll = {};
 	// Generation writes into solo/tmp and moves the room only after success,
 	// so ending the child loses nothing.
 	if (g_job.state == AP_SOLO_JOB_RUNNING)
@@ -1388,6 +1481,7 @@ extern "C" void AP_Solo_JobClear(void)
 {
 	if (g_job.state != AP_SOLO_JOB_RUNNING)
 	{
+		if (g_job.state != AP_SOLO_JOB_DONE || !g_job.roll.approved()) g_job.roll = {};
 		g_job.state = AP_SOLO_JOB_IDLE;
 		ClearOptionOverrides();
 	}
@@ -1396,6 +1490,8 @@ extern "C" void AP_Solo_JobClear(void)
 extern "C" int AP_Solo_TracksViaOptions(int isPreset) { return AP_SoloTracksViaOptions(isPreset != 0) ? 1 : 0; }
 
 extern "C" int AP_Solo_TrackCount(void) { return (int)g_tracks.size(); }
+extern "C" int AP_Solo_TrackMinimum(void) { return g_trackMinimum; }
+extern "C" int AP_Solo_TrackEligible(void) { return g_trackEligible; }
 
 extern "C" int AP_Solo_TrackGet(int index, struct APSoloTrackInfo *out)
 {
@@ -1447,6 +1543,8 @@ extern "C" void AP_Solo_TracksClear(void)
 {
 	g_tracks.clear();
 	g_trackStarts.clear();
+	g_trackSource.clear();
+	g_trackMinimum = g_trackEligible = 0;
 }
 
 namespace
@@ -1576,6 +1674,39 @@ std::string NeedsLapsFileName(const APSoloTrackInfo &t)
 	return AP_SoloDescriptorFileName(id.substr(8, slash - 8), id.substr(slash + 1));
 }
 
+std::string FileSha256(const fs::path &path)
+{
+	std::ifstream in(path, std::ios::binary);
+	NativeSha256Ctx ctx;
+	NativeSha256_Init(&ctx);
+	std::vector<char> buffer(65536);
+	while (in.read(buffer.data(), (std::streamsize)buffer.size()) || in.gcount() > 0)
+		NativeSha256_Update(&ctx, buffer.data(), (size_t)in.gcount());
+	unsigned char digest[NATIVE_SHA256_DIGEST_BYTES];
+	char hex[NATIVE_SHA256_HEX_BYTES];
+	NativeSha256_Final(&ctx, digest);
+	NativeSha256_ToHex(digest, hex);
+	return hex;
+}
+
+// Where a track's loose files may be: assets/tracks/<key>/original, and on an
+// Expanded host every folder of its library, which names them after the track.
+std::vector<fs::path> LooseFolders(const std::string &key)
+{
+	const fs::path tracks = fs::u8path(AssetsDir()) / "tracks";
+	std::vector<fs::path> folders = {tracks / fs::u8path(key) / "original"};
+#ifdef CTR_EXPANDED_AP
+	std::error_code ec;
+	for (fs::directory_iterator it(tracks, ec), end; !ec && it != end; it.increment(ec))
+	{
+		std::error_code fe;
+		if (fs::is_directory(it->symlink_status(fe)) && !fs::exists(it->path() / ".ctr-disabled", fe))
+			folders.push_back(it->path());
+	}
+#endif
+	return folders;
+}
+
 // A file in assets/tracks/<key>/original with the pin's suffix and size,
 // whatever its name, so a waiting track is listed only while its files are
 // installed. Size only: this runs on the game thread. The wrapper checks the
@@ -1591,7 +1722,7 @@ bool PinnedFilePresent(const std::string &key, const nlohmann::json &pin)
 		return false;
 	const std::uintmax_t size = bytes->get<std::uintmax_t>();
 	std::error_code ec;
-	const fs::path folder = fs::u8path(AssetsDir()) / "tracks" / fs::u8path(key) / "original";
+	for (const fs::path &folder : LooseFolders(key))
 	for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
 	{
 		std::string name = it->path().filename().u8string();
@@ -1760,7 +1891,7 @@ bool LooseFileWithPin(const std::string &folderName, const nlohmann::json &pin)
 		return false;
 	const std::uintmax_t size = bytes->get<std::uintmax_t>();
 	std::error_code ec;
-	const fs::path folder = fs::u8path(AssetsDir()) / "tracks" / fs::u8path(folderName) / "original";
+	for (const fs::path &folder : LooseFolders(folderName))
 	for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
 	{
 		std::string name = it->path().filename().u8string();
@@ -1770,17 +1901,7 @@ bool LooseFileWithPin(const std::string &folderName, const nlohmann::json &pin)
 		if (name.size() <= 4 || name.compare(name.size() - 4, 4, "." + role) != 0 ||
 		    !fs::is_regular_file(it->symlink_status(fe)) || fs::file_size(it->path(), fe) != size || fe)
 			continue;
-		std::ifstream in(it->path(), std::ios::binary);
-		NativeSha256Ctx ctx;
-		NativeSha256_Init(&ctx);
-		char buffer[65536];
-		while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
-			NativeSha256_Update(&ctx, buffer, (size_t)in.gcount());
-		unsigned char digest[NATIVE_SHA256_DIGEST_BYTES];
-		char hex[NATIVE_SHA256_HEX_BYTES];
-		NativeSha256_Final(&ctx, digest);
-		NativeSha256_ToHex(digest, hex);
-		if (NativeSha256_HexEquals(sha.c_str(), hex))
+		if (NativeSha256_HexEquals(sha.c_str(), FileSha256(it->path()).c_str()))
 			return true;
 	}
 	return false;
@@ -2797,6 +2918,11 @@ bool g_storePublicationOwed = false;  // superseded by a Play Solo step that has
 } // namespace
 #endif
 
+#ifdef CTR_EXPANDED_AP
+namespace { std::string ExportSources(); }
+#include "ap_solo_expanded_tracks.hpp"
+#endif
+
 namespace {
 int g_storePublicationOutcome = -1; // AP_Solo_PublishInstalledStorePoll's value
 std::string g_storePublicationError;
@@ -2906,12 +3032,14 @@ bool TrackPublicationBusy()
 {
 #ifdef CTR_CUSTOM_PACKAGES
 	return g_trackPublication.valid() || g_trackPublishing;
+#elif defined(CTR_EXPANDED_AP)
+	return LibraryBusy();
 #else
 	return false;
 #endif
 }
 
-#ifdef CTR_CUSTOM_PACKAGES
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 std::string ExportSources()
 {
 	auto registry = nlohmann::json::object();
@@ -2963,6 +3091,8 @@ bool StartTrackPublication(const std::vector<std::string> &args, JobKind kind)
 	}
 	catch (const std::exception &e) { JobFail("publish", e.what(), ""); }
 	return true;
+#elif defined(CTR_EXPANDED_AP)
+	return StartLibraryJob(args, kind);
 #else
 	return JobStart(kind, args, kQuickLimitMs);
 #endif
@@ -3051,6 +3181,9 @@ bool TickTrackPublication()
 		}
 		return true;
 	}
+#elif defined(CTR_EXPANDED_AP)
+	if (TickLibraryJob())
+		return true;
 #endif
 	return false;
 }
@@ -3067,6 +3200,8 @@ void CancelTrackPublication()
 		g_storePublicationOwed = false;
 		g_storePublicationAgain = true;
 	}
+#elif defined(CTR_EXPANDED_AP)
+	CancelLibraryJob();
 #endif
 }
 
@@ -3084,6 +3219,8 @@ void FinishTrackPublication()
 	{
 		try { g_storePublication.get(); } catch (const std::exception &) {}
 	}
+#elif defined(CTR_EXPANDED_AP)
+	FinishLibraryJob();
 #endif
 }
 } // namespace
@@ -3322,6 +3459,13 @@ extern "C" int AP_Solo_RoomDelete(const char *roomId)
 	return 1;
 }
 
+#ifdef CTR_EXPANDED_AP
+extern "C" int AP_Solo_OfferCharacter(const char *id, const char *name, int base, int engine, const char *parent)
+{
+	return AP_SoloAddCharacter(g_options, id, name, base, engine, parent);
+}
+#endif
+
 extern "C" int AP_Solo_OptionCount(void) { return (int)g_options.size(); }
 
 extern "C" int AP_Solo_OptionGet(int index, struct APSoloOptionInfo *out)
@@ -3414,7 +3558,10 @@ extern "C" int AP_Solo_OptionItemOnCount(int index)
 extern "C" void AP_Solo_OptionItemToggle(int index, int item)
 {
 	if (index >= 0 && index < (int)g_options.size())
+	{
 		AP_SoloSetToggle(g_options[index], item);
+		if (!g_options[index].roster.empty()) { AP_SoloCheckRoster(g_options); }
+	}
 }
 
 extern "C" void AP_Solo_OptionItemStep(int index, int item, int direction)
@@ -3457,13 +3604,14 @@ extern "C" void AP_Solo_OptionsReset(void)
 	for (auto &o : g_options)
 	{
 		o.value = o.initial;
+		o.rosterProblem.clear();
 		o.keyWeights = o.keyInitialWeights; // weights rows: the start table, empty for other kinds
 	}
 }
 
 namespace {
 std::mutex g_pickLock;
-int g_pickState = 0; // 0 idle, 1 open, 2 picked, 3 cancelled
+int g_pickState = 0; // 0 idle, 1 open, 2 picked, 3 cancelled, 4 dialog error
 std::string g_pickPath;
 
 void SDLCALL PickCallback(void *, const char *const *files, int)
@@ -3475,7 +3623,7 @@ void SDLCALL PickCallback(void *, const char *const *files, int)
 		g_pickState = 2;
 	}
 	else
-		g_pickState = 3;
+		g_pickState = files ? 3 : 4;
 }
 } // namespace
 
@@ -3498,7 +3646,7 @@ extern "C" int AP_Solo_PickTake(char *out, int size)
 	std::lock_guard<std::mutex> lock(g_pickLock);
 	if (g_pickState < 2)
 		return 0;
-	int result = g_pickState == 2 ? 1 : -1;
+	int result = g_pickState == 2 ? 1 : g_pickState == 4 ? -3 : -1;
 	if (result == 1 && (!out || size <= 0 || g_pickPath.size() >= (size_t)size))
 		result = -2; // the path does not fit: refuse it rather than pass a cut path
 	if (result == 1)
@@ -3624,6 +3772,9 @@ extern "C" void AP_Solo_BeforeReconnect(void)
 
 extern "C" void AP_Solo_Tick(void)
 {
+	// A successful preflight submits synchronously. An idle frame means
+	// the menu abandoned the approval instead.
+	if (g_job.state == AP_SOLO_JOB_IDLE && !g_job.roll.seed.empty()) g_job.roll = {};
 	static const std::string rooms = SoloPath("rooms");
 	static const bool configured = (AP_SaveRoom_SetSoloRoot(rooms.c_str()), true);
 	(void)configured;
@@ -3660,7 +3811,7 @@ extern "C" void AP_Solo_Shutdown(void)
 		g_session.state = AP_SOLO_SESSION_NONE;
 }
 
-#ifdef CTR_CUSTOM_PACKAGES
+#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 // Merged mode builds (MR2): every known race pair with its Relic pair.
 std::vector<APSoloModePair> AP_SoloKnownModePairs()
 {
@@ -3669,19 +3820,26 @@ std::vector<APSoloModePair> AP_SoloKnownModePairs()
 	// package is never independently selectable even if it is also installed.
 	APSoloModePair cortex;
 	cortex.trackKey = "cortex-vortex";
-	cortex.raceRevision = "1.1.5";
+	cortex.raceRevision = "1.2.0";
 	cortex.raceLev = CTR_CFG_CORTEX_LEV_SHA256;
 	cortex.raceVrm = CTR_CFG_CORTEX_VRM_SHA256;
 	cortex.raceLevBytes = 2484904;
 	cortex.raceVrmBytes = 458808;
-	cortex.relicRevision = "1.1.6";
+	cortex.relicRevision = "1.2.0-relic";
 	cortex.relicLev = CTR_CFG_CORTEX_RELIC_LEV_SHA256;
 	cortex.relicVrm = CTR_CFG_CORTEX_RELIC_VRM_SHA256;
-	cortex.relicLevBytes = 2490444;
+	cortex.relicLevBytes = 2494240;
 	cortex.relicVrmBytes = 458808;
 	for (int tier = 0; tier < 3; tier++)
 		cortex.targets[tier] = AP_CORTEX_RELIC_TARGETS.time[tier];
 	cortex.source = "built-in";
+	out.push_back(cortex);
+	// The pairs bundled before 1.2.0 can still be installed as downloads.
+	cortex.raceRevision = "1.1.5";
+	cortex.raceLev = CTR_CFG_CORTEX_PREVIOUS_LEV_SHA256;
+	cortex.relicRevision = "1.1.6";
+	cortex.relicLev = CTR_CFG_CORTEX_PREVIOUS_RELIC_LEV_SHA256;
+	cortex.relicLevBytes = 2490444;
 	out.push_back(std::move(cortex));
 	for (const ApTrackModePairPins &r : ap_track_mode_pairs())
 	{
@@ -3708,7 +3866,12 @@ std::vector<APSoloModePair> AP_SoloKnownModePairs()
 
 std::set<std::string> AP_SoloInstalledVersionsByPins(const nlohmann::json &files)
 {
+#ifdef CTR_CUSTOM_PACKAGES
 	return InstalledVersionsByPins(AssetsDir(), files);
+#else
+	(void)files; // Expanded's library records no package versions
+	return {};
+#endif
 }
 #else
 // Without the package library there are no installed packages to pair.

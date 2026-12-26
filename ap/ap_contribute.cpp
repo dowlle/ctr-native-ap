@@ -275,8 +275,16 @@ int Confirm(bool relic, const std::string &alias) {
     text += "\n\nWe review submissions privately on AP-Pie and keep them for up to\n"
             "30 days. You can turn sharing off anytime.";
     const bool named = !relic && !alias.empty();
+#ifdef CTR_EXPANDED_AP
+    if (!relic) {
+        text += "\n\nThis setting and credit apply to all slots in this installation.";
+        text += named ? "\nShare anonymously or get public credit as " + alias + "." :
+                        "\nShare anonymously now, or enable from your AP slot for credit.";
+    }
+#else
     if (!relic) text += named ? "\n\nShare anonymously or get public credit as " + alias + "." :
                                 "\n\nWant credit? Set a Driver Name first, or share anonymously now.";
+#endif
     SDL_MessageBoxButtonData buttons[] = {
         {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "No thanks"},
         {0, 3, "Learn more"}, {0, 1, relic ? "Share" : "Anonymous"}, {0, 2, "Use name"}

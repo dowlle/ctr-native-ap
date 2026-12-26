@@ -59,7 +59,7 @@ static void case_identities(void)
 	};
 	int i;
 	expect("enum continues after Reverse Camera", AP_TRAP_ALWAYS_JUMPING, AP_TRAP_REVERSE_CAMERA + 1);
-	expect("29 effects", AP_TRAP_EFFECT_COUNT, 29);
+	expect("alpha3 ends at effect 28", AP_TRAP_WUMPA_LEAK, 28);
 	for (i = 0; i < 7; i++)
 	{
 		expect(rows[i].name, AP_TrapEffectForItemId(35010000LL + rows[i].index), rows[i].effect);

@@ -1,0 +1,107 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1d80c48b4d2318836b0d5da4253733ee00e0ae71..2da2d1f8b898d34a8ebe822ca1055afc9fc8c87e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -198,6 +198,11 @@ endif()
+ ctr_native_apply_common_options(crash_team_racing_expanded)
+ target_link_libraries(crash_team_racing_expanded SDL3::SDL3 tomlc17 ctr_native_io)
+ include("${CMAKE_CURRENT_LIST_DIR}/cmake/CtrNativeTrackTools.cmake")
++# Archipelago transport, off by default. See cmake/ArchipelagoTransport.cmake.
++option(CTR_EXPANDED_AP "Link the Archipelago network transport from CTR_AP_NATIVE_DIR" OFF)
++if(CTR_EXPANDED_AP)
++    include("${CMAKE_CURRENT_LIST_DIR}/cmake/ArchipelagoTransport.cmake")
++endif()
+ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+     target_link_options(crash_team_racing_expanded PRIVATE -static-libgcc)
+ endif()
+diff --git a/docs/features/OPTIONS.md b/docs/features/OPTIONS.md
+index e2e9328c7d4cee8239159af3f448f639aa22e76d..88eb0599fe26103b723ca5d07bd3d741d43ebef9 100644
+--- a/docs/features/OPTIONS.md
++++ b/docs/features/OPTIONS.md
+@@ -114,6 +114,7 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
+ | Key                       | Values           | Description                                                                                                                                                                                                                                                                                                                                                                   |
+ |---------------------------|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+ | `skip_intro`              | `true` / `false` | Skip boot intros and go straight into main menu                                                                                                                                                                                                                                                                                                                               |
++| `discord_status`          | `true` / `false` | Expanded AP only. Options > General > Discord Status is off by default. Share activity and connected check counts via the local Discord client. Imported tracks use a generic label except for the verified Cortex Vortex venues. |
+ | `skip_podium_ceremonies`  | `true` / `false` | Skip post-event podium ceremonies                                                                                                                                                                                                                                                                                                                                             |
+ | `expanded_modes`          | `true` / `false` | Offer standalone Relic Race, CTR Challenge and Crystal Challenge events in Arcade, **Custom** cups in Cup selection (create, edit, play or delete them; saved in the `custom-cups/` folder next to `config.ini`), and the **Regular / Chaos** choice with its [rules setup](CHAOS.md) when starting Arcade, VS and Battle. Adventure offers Chaos through `expanded_options`. |
+ | `engine_selection`        | `true` / `false` | Choose an engine class independently of the character with L1/R1 during character selection. Available classes are Balanced, Acceleration, Speed, Turn and Maxed Out; Adventure profiles save each player's selection.                                                                                                                                                        |
+@@ -135,9 +136,14 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
+ | Key                           | Values                               | Description                                                                                                                                                                                       |
+ |-------------------------------|--------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+ | `kart_count`                  | `2`–`16`                             | Request a total field size including humans in ordinary Arcade and Adventure races and cups. The eligible bot roster and the starting grid can reduce the field; human players are never removed. |
++| `arcade_drift_boosts`         | `1`–`5` (default `3`)                | Timed boost attempts per drift in Arcade races. The fourth and fifth add reserves at the third boost's fire level.                                                                                |
+ | `bot_selection_mode`          | `Vanilla` / `R. unlocked` / `R. all` | Choose the normal Arcade and Adventure bot roster; boss races and the Purple Gem Cup remain fixed                                                                                                 |
+ | `auto_end_when_others_finish` | `true` / `false`                     | End the race once every other racer has arrived                                                                                                                                                   |
+ 
++`arcade_drift_boosts` applies to Arcade races, including Arcade cups and Arcade CTR Challenges.
++An early press costs one attempt. Missing the window ends the chain. Wrong Kart Game keeps its own charge and release rules.
++Time Trials, Relic Races and Adventure keep their normal limits.
++
+ ## Multiplayer
+ 
+ | Key                           | Values           | Description                                                                                              |
+diff --git a/main.c b/main.c
+index e1bb7e8dcaaac9be0d9cda4a111917cf5a5280bc..c7c70b1660e1da5b7cc41d3030013b359c7751e5 100644
+--- a/main.c
++++ b/main.c
+@@ -29,6 +29,11 @@
+ #include "platform/native_bench.h"
+ #include "platform/native_perf.h"
+ #include "platform/custom-tracks/native_track_preview.h"
++#if defined(CTR_EXPANDED_AP)
++#include "platform/archipelago_link.h"
++#include "platform/archipelago_update.h"
++#include "game/adventure-rules/ArchipelagoReports.h"
++#endif
+ #include "platform/native_renderer.h"
+ #include "platform/native_replay_scheduler.h"
+ #include "platform/native_savestate.h"
+@@ -216,6 +221,15 @@ int main(int argc, char *argv[])
+ 		return NativeConsole_Return(1);
+ 	}
+ 
++#if defined(CTR_EXPANDED_AP)
++	if (!capturingPreview)
++	{
++		const int linked = ArchipelagoLink_Startup(argc, argv);
++		if (linked >= 0) { return NativeConsole_Return((u32)linked); }
++		ArchipelagoReports_Init(ArchipelagoLink_First());
++		ArchipelagoUpdate_Startup();
++	}
++#endif
+ 	if (!NativeRom_Startup(NativeAssets_GetAssetDir(), stdin, stderr)) { return 1; }
+ 	atexit(NativeRom_UnmountAll);
+ 
+@@ -265,7 +279,11 @@ int main(int argc, char *argv[])
+ 		NativeAudio_BeginOpenDevice();
+ 		// The preload worker has exclusive use of the disc cursors during platform setup.
+ 		NativeAudio_BeginVoicePreload();
++#if defined(CTR_EXPANDED_AP)
++		Platform_Init("CTR Archipelago", 800, 600);
++#else
+ 		Platform_Init("Crash Team Racing Expanded", 800, 600);
++#endif
+ 		NativeAudio_FinishVoicePreload();
+ 	}
+ 
+diff --git a/resources/text/en/expanded.toml b/resources/text/en/expanded.toml
+index b478dfbc86694c78d4b3f1a6ac519009acaedf7f..777c0f4e0925b3accf2bc94d257cd36ab0fac914 100644
+--- a/resources/text/en/expanded.toml
++++ b/resources/text/en/expanded.toml
+@@ -1,4 +1,5 @@
+ MODE = "MODE"
++ARCHIPELAGO = "ARCHIPELAGO"
+ CONTENT_FIND_CHARACTERS = "LOOKING FOR CHARACTERS"
+ CONTENT_REVIEW_CHARACTERS = "REVIEW CHARACTERS"
+ CONTENT_REVIEW_ADVENTURE = "REVIEW ADVENTURE"
+@@ -198,6 +199,9 @@ CONFIG_GRAVITY_MULTIPLIER = "GRAVITY"
+ CONFIG_TURN_MULTIPLIER = "TURNING"
+ CONFIG_JUMP_MULTIPLIER = "JUMP"
+ CONFIG_RESERVE_MULTIPLIER = "TURBO RESERVES"
++CONFIG_ARCADE_DRIFT_BOOSTS = "ARCADE DRIFT BOOSTS"
++CONFIG_DISCORD_STATUS = "DISCORD STATUS"
++AP_KART_SETUP = "KART SETUP"
+ CONFIG_MISSILE_SPEED = "MISSILE SPEED"
+ CONFIG_BOMB_SPEED = "BOMB SPEED"
+ CONFIG_WARPBALL_SPEED = "WARPBALL SPEED"

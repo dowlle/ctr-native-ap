@@ -383,6 +383,68 @@ int main() {
                ctr_wumpa_shop.goal == 0, "options off: a base fixture admits with no J11 state");
     }
 
+    // All-custom teams use the "team enabled" bit without any original teammate.
+    // Eight starters remain in the field, so every custom has seven opponents
+    // even when it shares its kart with one of those starters.
+#ifdef CTR_EXPANDED_AP
+    for (int count : {4, 8, 16, 24, 32, 5, 12, 31, 33}) {
+        J j = modes;
+        auto &p = j["content_plan"];
+        auto &t = p["racer_team"];
+        auto &f = p["required_features"];
+        t["openers"] = J::array();
+        for (int i = 0; i < count; ++i) {
+            std::string label = "teammate-" + std::to_string(i + 1);
+            p["custom_racers"].push_back({{"index", 16 + i}, {"id", label}, {"name", label}, {"key", label},
+                                          {"class", "turning"}, {"base", i % 16}, {"block", 2500 + i}, {"rival_only", false}});
+            t["team"].push_back(16 + i);
+            t["classes"].push_back(i % 4);
+        }
+        j["ctr_options"]["starting_character"] = 15 + count;
+        f.push_back("custom_racers_v1");
+        f.push_back(count == 4 ? "racer_team_v1" : "racer_team_v2");
+        const auto label = "racer team of " + std::to_string(count);
+        if (count != 4 && count != 8 && count != 16 && count != 24 && count != 32) {
+            refuse(j, label);
+            continue;
+        }
+        expect(admit(j) && ctr_cfg.racer_team == AP_RACER_TEAM_ON && ctr_cfg.custom_racer_count == count &&
+               ctr_cfg.team_class[15 + count] == 4, label + ": accepted with the last teammate's class");
+        tamper(j, label + ": wrong feature version", [count](J &x) {
+            x["content_plan"]["required_features"].back() = count == 4 ? "racer_team_v2" : "racer_team_v1"; });
+        tamper(j, label + ": short classes", [](J &x) { x["content_plan"]["racer_team"]["classes"].erase(0); });
+        // Move one original onto the team. A teammate sharing another
+        // starter's base now has only six opponents until we add one opener.
+        t["team"].insert(t["team"].begin(), 0);
+        t["team"].erase(t["team"].size() - 1);
+        auto &customs = p["custom_racers"];
+        customs.erase(customs.size() - 1);
+        j["ctr_options"]["starting_character"] = 0;
+        refuse(j, label + ": not enough opponents");
+        t["openers"] = {8};
+        expect(admit(j) && ctr_cfg.opener_racers == (1u << 8) &&
+               ctr_cfg.racer_team == (AP_RACER_TEAM_ON | 1u), label + ": one opener covers every base");
+    }
+#endif
+
+    // Permission belongs to this bound slot only. The local opt-in lives in Expanded.
+    {
+        J j = modes;
+        j["content_plan"]["allow_chaos"] = true;
+        refuse(j, "allow_chaos without its feature");
+        j["content_plan"]["required_features"].push_back("allow_chaos_v1");
+#ifdef CTR_EXPANDED_AP
+        expect(admit(j) && ap_content_plan_allow_chaos(), "host permission on");
+        expect(admit(modes) && !ap_content_plan_allow_chaos(), "old room clears host permission");
+#else
+        refuse(j, "allow_chaos needs Expanded");
+#endif
+        for (const J &bad : std::vector<J>{false, 1, "true", nullptr}) {
+            j["content_plan"]["allow_chaos"] = bad;
+            refuse(j, "only true is valid when permission is present");
+        }
+    }
+
     // ── ctr_first ──
     {
         const J cf = ctr_first(families);
@@ -807,9 +869,13 @@ int main() {
     }
 
     // ── the apworld's own J11 fixtures, when checked in ──
-    for (const char *name : {"ctr-first", "wumpa-shop", "wumpa-goal-only", "boss-shuffle", "all-030", "boss-cups-gauntlet", "chaos-final", "oxide-off-swap"}) {
+    for (const char *name : {"ctr-first", "wumpa-shop", "wumpa-goal-only", "boss-shuffle", "all-030", "boss-cups-gauntlet", "chaos-final", "final-two-races", "racer-team", "team-classes", "combined-racers", "tree-bundle", "tree-shared", "tree-slides", "oxide-off-swap"}) {
         const J room = load(name);
         if (room.is_null()) { std::cout << "note: apworld fixture " << name << ".json not checked in yet\n"; continue; }
+#ifndef CTR_EXPANDED_AP
+        const std::string n0 = name;
+        if (room["content_plan"].contains("racer_team") || room["content_plan"].contains("custom_racers") || n0.rfind("tree-", 0) == 0) { refuse(room, std::string(name) + ": needs the 0.4.0 client"); continue; }
+#endif
         expect(admit(room), std::string(name) + ": the apworld's fixture admits");
         const std::string n = name;
         if (n == "ctr-first") {
@@ -871,6 +937,131 @@ int main() {
                 j["hit_character_encounters"]["unlock_triggers"]["11"]["fallback_keys"] = 3; });
             tamper(room, "chaos: a displaced boss with no room for a race", [&](J &j) {
                 j["hit_character_encounters"]["unlock_triggers"]["12"]["any_of"] = J::array(); });
+        } else if (n == "final-two-races") {
+            const ctr_content_final &f = ap_content_plan_bosses()->final;
+            expect(f.leg_count == 2 && f.rival_count == 1 && f.rivals[0] == 15 && !f.hidden[0] && f.legs[0].cortex && f.legs[1].retail == 13,
+                   "final-two-races: N. Oxide on Cortex Vortex, then Oxide Station");
+            auto bad = [&](const char *why, const std::function<void(J &)> &f2) {
+                tamper(room, std::string("final: ") + why, [&](J &j) { f2(j["content_plan"]["bosses"]["final"]); }); };
+            bad("no track", [](J &q) { q["legs"] = J::array(); });
+            bad("three tracks", [](J &q) { q["legs"].push_back("retail:5"); });
+            bad("the same track twice", [](J &q) { q["legs"][1] = q["legs"][0]; });
+            bad("an unknown track", [](J &q) { q["legs"][1] = "retail:18"; });
+            bad("another first track than the entry", [](J &q) { std::swap(q["legs"][0], q["legs"][1]); });
+            bad("nobody", [](J &q) { q["rivals"] = J::array(); q["kits"] = J::array(); });
+            bad("three rivals", [](J &q) { q["rivals"] = {15, 10, 9}; });
+            bad("a rival twice", [](J &q) { q["rivals"] = {15, 15}; q["kits"] = {nullptr, nullptr}; });
+            bad("a rival who is no boss here", [](J &q) { q["rivals"][0] = 3; });
+            bad("a racer number without a racer", [](J &q) { q["rivals"][0] = 16; });
+            bad("a surprise who does not race", [](J &q) { q["surprise"] = {13}; });
+            bad("no kits", [](J &q) { q["kits"] = J::array(); });
+            bad("a kit without rows", [](J &q) { q["kits"][0] = J::array(); });
+            // N. Oxide's original table is taken whole, with any cooldowns.
+            const J table = {{0, 2, 0x66, 1, 2, 0}, {0x10, 2, 0x64, 1, 2, 0}, {0x21, 3, 3, 1, 12, 1}, {0x2f, 3, 1, 1, 12, 0},
+                             {0x3b, 2, 15, 1, 12, 1}, {0x40, 3, 1, 1, 12, 0}, {0x46, 2, 4, 1, 12, 1}, {0x56, 2, 15, 1, 12, 1},
+                             {0x5d, 2, 4, 1, 12, 1}, {0x60, 2, 15, 1, 12, 1}, {0x65, 2, 4, 1, 12, 1}, {0x66, 2, 15, 1, 12, 1},
+                             {0x7f, 2, 4, 1, 12, 1}};
+            J own = room;
+            own["content_plan"]["bosses"]["final"]["kits"][0] = table;
+            expect(admit(own) && ctr_boss_encounters.finalKitOn[0] && ctr_boss_encounters.finalKit[0][0].weapon == 0x66,
+                   "final-two-races: with N. Oxide's original weapons as a kit");
+            bad("part of N. Oxide's original table", [&](J &q) { q["kits"][0] = table; q["kits"][0][5][2] = 2; });
+            bad("no surprise list", [](J &q) { q.erase("surprise"); });
+            bad("an unknown key", [](J &q) { q["reveal"] = true; });
+            tamper(room, "final: without the feature", [&](J &j) {
+                auto &f2 = j["content_plan"]["required_features"];
+                f2.erase(std::remove(f2.begin(), f2.end(), J("final_challenge_v1")), f2.end()); });
+            tamper(room, "final: with chaos", [&](J &j) { j["content_plan"]["bosses"]["final_chaos"] = true; });
+        } else if (n == "racer-team") {
+            // Crash, Polar, Ripper Roo (the starter) and a custom racer on N. Oxide's kart.
+            expect(ctr_cfg.racer_team == (AP_RACER_TEAM_ON | 1u << 0 | 1u << 6 | 1u << 10) && ctr_cfg.opener_racers == 1u << 13 &&
+                   ctr_cfg.starting_character == 10 && ctr_cfg.custom_racer_count == 1 && ctr_cfg.custom_rival_count == 1,
+                   "racer-team: four racers and one opener");
+            auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+                tamper(room, std::string("team: ") + why, [&](J &j) { f(j["content_plan"]["racer_team"]); }); };
+            bad("three racers", [](J &q) { q["team"].erase(1); });
+            bad("five racers", [](J &q) { q["team"] = {0, 3, 6, 10, 16}; });
+            bad("a racer twice", [](J &q) { q["team"] = {0, 6, 6, 16}; });
+            bad("out of order", [](J &q) { q["team"] = {6, 0, 10, 16}; });
+            bad("a racer the room does not have", [](J &q) { q["team"][3] = 18; });
+            bad("a custom rival", [](J &q) { q["team"][3] = 17; });
+            bad("without a playable custom racer", [](J &q) { q["team"] = {0, 3, 6, 10}; });
+            bad("without the starting racer", [](J &q) { q["team"] = {0, 6, 9, 16}; });
+            bad("another teammate than the items", [](J &q) { q["team"] = {0, 7, 10, 16}; });
+            bad("no opener", [](J &q) { q["openers"] = J::array(); });
+            bad("one opener too many", [](J &q) { q["openers"] = {13, 14}; });
+            bad("a teammate as opener", [](J &q) { q["openers"] = {10}; });
+            bad("one of the usual racers as opener", [](J &q) { q["openers"] = {3}; });
+            bad("a custom opener", [](J &q) { q["openers"] = {17}; });
+            bad("an opener on a teammate's kart", [](J &q) { q["openers"] = {15}; });
+            bad("nothing at all", [](J &q) { q["team"] = q["openers"] = J::array(); });
+            bad("no opener list", [](J &q) { q.erase("openers"); });
+            bad("an unknown key", [](J &q) { q["name"] = "misfits"; });
+            tamper(room, "team: without the feature", [&](J &j) {
+                auto &f = j["content_plan"]["required_features"];
+                f.erase(std::remove(f.begin(), f.end(), J("racer_team_v1")), f.end()); });
+            tamper(room, "team: without the record", [&](J &j) { j["content_plan"].erase("racer_team"); });
+        } else if (n == "team-classes") {
+            expect(ctr_cfg.team_class[3] == 3 && ctr_cfg.team_class[6] == 1 && !ctr_cfg.team_class[0] && ctr_cfg.starting_stat_class == 4 &&
+                   !ctr_cfg.start_rank[3][0] && !ctr_cfg.combined_racers, "team-classes: Coco in speed, Polar balanced");
+            auto bad = [&](const char *why, const J &classes) {
+                tamper(room, std::string("classes: ") + why, [&](J &j) { j["content_plan"]["racer_team"]["classes"] = classes; }); };
+            bad("nobody", {nullptr, nullptr, nullptr, nullptr});
+            bad("three", {nullptr, 2, 0});
+            bad("an unknown class", {nullptr, 4, 0, nullptr});
+            bad("a word", {nullptr, "speed", 0, nullptr});
+            tamper(room, "classes: with starting ranks but no Progressive Stats", [](J &j) {
+                j["content_plan"]["racer_team"]["ranks"] = {{1, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}}; });
+        } else if (n == "combined-racers") {
+            const auto &rank = ctr_cfg.start_rank;
+            expect(ctr_cfg.combined_racers && rank[12][0] == 2 && rank[13][1] == 1 && rank[13][2] == 2 && rank[15][2] == 1 && !rank[0][0],
+                   "combined-racers: one line per racer, and the team's starting ranks");
+            auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+                tamper(room, std::string("combined: ") + why, [&](J &j) { f(j["content_plan"]); }); };
+            bad("false", [](J &q) { q["racers"]["combined"] = false; });
+            bad("without the record", [](J &q) { q["racers"].erase("combined"); });
+            bad("without the feature", [](J &q) {
+                auto &f = q["required_features"]; f.erase(std::remove(f.begin(), f.end(), J("combined_racers_v1")), f.end()); });
+            bad("with shared Boost", [](J &q) { q["capability"]["boost_mode"] = 1; });
+            bad("an unlock too many for the starting racer", [](J &q) {
+                for (auto &r : q["items"]["rows"]) if (r["item"] == 35010232) { r["base"] = 4; } });
+            bad("other ranks than the items", [](J &q) { q["racer_team"]["ranks"][0][0] = 1; });
+            bad("a rank past the highest class", [](J &q) { q["racer_team"]["ranks"][0][0] = 4; });
+            bad("no ranks in the list", [](J &q) { for (auto &r : q["racer_team"]["ranks"]) r = {0, 0, 0}; });
+            bad("two stats", [](J &q) { q["racer_team"]["ranks"][0] = {2, 0}; });
+            bad("a class beside Progressive Stats", [](J &q) { q["racer_team"]["classes"] = {1, nullptr, nullptr, nullptr}; });
+        } else if (n.rfind("tree-", 0) == 0) {
+            const AP_BoostTree t = ctr_cfg.boost_tree; // a refused room clears it
+            const int top = AP_BoostTreeTopRank(&t, ctr_cfg.boost_mode, ctr_cfg.boost_blue_fire);
+            expect(n == "tree-bundle" ? t.max_slides == 5 && t.slides == 3 && t.blue_fire == 2 && !t.fire_tree && ctr_cfg.combined_racers
+                 : n == "tree-shared" ? t.max_slides == 2 && t.slides == 1 && t.blue_fire == 1 && t.fire_tree == 1 && ctr_cfg.boost_mode == 1
+                                      : t.max_slides == 4 && t.slides == 2 && !t.blue_fire && !t.fire_tree && !ctr_cfg.boost_mode, n + ": the settings arrive");
+            auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+                tamper(room, n + ": " + why, [&](J &j) { f(j["content_plan"]); }); };
+            auto cap = [&](const char *why, const char *key, const J &value) {
+                bad(why, [&](J &q) { if (value.is_null()) q["capability"].erase(key); else q["capability"][key] = value; }); };
+            bad("without the feature", [](J &q) {
+                auto &f = q["required_features"]; f.erase(std::remove(f.begin(), f.end(), J("boost_tree_v1")), f.end()); });
+            cap("three slides written out", "max_slides", 3);
+            cap("six slides", "max_slides", 6);
+            cap("no slides at all", "max_slides", 0);
+            cap("an unknown slide setting", "slides", 4);
+            cap("slides off written out", "slides", 0);
+            cap("slides without items", "slides", nullptr);
+            cap("an unknown Blue Fire setting", "blue_fire", 3);
+            cap("an unknown Blue Fire line", "fire_tree", 3);
+            cap("a word", "slides", "shared");
+            // One copy too many or too few of the new lines.
+            const int64_t line = n == "tree-bundle" ? 35010217 : n == "tree-shared" ? 35010250 : 35010234;
+            for (int by : {-1, 1})
+                bad("other copies than the settings give", [&](J &q) {
+                    for (auto &r : q["items"]["rows"]) if (r["item"] == line) r["base"] = r["base"].get<int>() + by; });
+            bad("a rank past the highest", [&](J &q) {
+                for (auto &c : q["checks"]) if (c.contains("boost")) { c["boost"] = top + 1; break; } });
+            if (n == "tree-slides") {
+                cap("slides in a Boost line that is not there", "slides", 3);
+                cap("Blue Fire settings without Blue Fire", "blue_fire", 1);
+            }
         } else if (n == "all-030") {
             expect(ap_content_plan_ctr_first() && ap_content_plan_bosses()->home_venues && ctr_wumpa_shop.slots == 4 &&
                    ctr_wumpa_shop.goal == 500 && ctr_wumpa_shop.slot[0][0].price == 10, "all-030: all four features filled");
@@ -879,6 +1070,257 @@ int main() {
         const J &p = room["content_plan"];
         for (const char *key : {"adventure_structure", "wumpa_shop", "bosses", "goal"})
             if (p.contains(key)) walk(room, p[key], J::json_pointer(std::string("/content_plan/") + key), name);
+    }
+    // Larger race grids: a size on a pad with a race, and its feature last.
+    {
+        J room = load("tree-bundle");
+        J &p = room["content_plan"];
+        auto pad = [](J &plan, const std::string &entry) -> J & {
+            for (auto &q : plan["pads"]) if (q["entry_id"] == entry) return q;
+            throw std::runtime_error("no pad holds " + entry); };
+        const auto ends = [](const std::string &id) { return std::stoi(id.substr(4)); };
+        pad(p, "entry/retail:1")["karts"] = 9;
+        pad(p, "entry/gem_cup:2")["karts"] = 16;
+        p["required_features"].push_back("race_grid_v1");
+#ifndef CTR_EXPANDED_AP
+        refuse(room, "grid: needs the 0.4.0 client");
+#else
+        expect(admit(room), "grid: admitted");
+        const auto *race = ap_content_plan_pad(ends(pad(p, "entry/retail:1")["id"])), *cup = ap_content_plan_pad(ends(pad(p, "entry/gem_cup:2")["id"])),
+                   *plain = ap_content_plan_pad(ends(pad(p, "entry/retail:11")["id"]));
+        expect(race && race->karts == 9 && cup && cup->karts == 16 && plain && !plain->karts, "grid: the sizes arrive on their pads");
+        verify(room, "grid");
+        auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+            tamper(room, std::string("grid: ") + why, [&](J &j) { f(j["content_plan"]); }); };
+        auto size = [&](const char *why, const char *entry, const J &karts) {
+            bad(why, [&](J &q) { pad(q, entry)["karts"] = karts; }); };
+        bad("without the feature", [](J &q) { q["required_features"].erase(q["required_features"].size() - 1); });
+        bad("the feature without a size", [](J &q) { for (auto &x : q["pads"]) x.erase("karts"); });
+        size("eight written out", "entry/retail:1", 8);
+        size("seventeen karts", "entry/retail:1", 17);
+        size("a word", "entry/retail:1", "9");
+        size("on a crystal arena", "entry/arena:20", 12);
+        size("on the Purple Gem Cup", "entry/gem_cup:4", 12);
+        bad("on an empty garage", [](J &q) { for (auto &x : q["pads"]) if (x["id"] == "garage:0") x["karts"] = 12; });
+#endif
+        (void)ends;
+    }
+    // Hub gates with a price of their own, and garages that do not follow the pads.
+    {
+        J room = load("tree-bundle");
+        const auto count = [](int item, int n) { return J{{"op", "count"}, {"item", 35010000 + item}, {"count", n}}; };
+        const auto gated = [&](J &q, const J &valley, const J &glacier, const J &citadel, const J &cups) {
+            q["hub_gates"] = {{"valley", valley}, {"glacier", glacier}, {"citadel", citadel}, {"cups", cups}};
+            const auto all = [](const J &a, const J &b) { return J{{"op", "all"}, {"terms", J::array({a, b})}}; };
+            J kept = J::array();
+            for (const auto &r : q["requirements"]) if (r["id"].get<std::string>().rfind("hub:", 0) != 0) kept.push_back(r);
+            kept.push_back({{"id", "hub:valley"}, {"predicate", valley}});
+            kept.push_back({{"id", "hub:glacier"}, {"predicate", glacier}});
+            kept.push_back({{"id", "hub:citadel"}, {"predicate", all(glacier, citadel)}});
+            kept.push_back({{"id", "hub:cups"}, {"predicate", all(valley, cups)}});
+            kept.push_back({{"id", "hub:oxide"}, {"predicate", all(valley, count(14, 4))}});
+            q["requirements"] = kept;
+        };
+        J &p = room["content_plan"];
+        for (auto &pad : p["pads"]) {
+            if (pad["entrance_req"] == "free") continue;
+            const std::string id = pad["id"], hub = pad["hub_id"];
+            pad["entrance_req"] = id == "garage:4" ? "hub:oxide" : id.rfind("pad:10", 0) == 0 && id.size() == 7 ? "hub:cups" :
+                                  hub == "hub:28" ? "hub:glacier" : hub == "hub:29" ? "hub:citadel" : "hub:valley";
+        }
+        gated(p, count(0, 3), count(14, 1), count(1, 2), J{{"op", "sum"}, {"items", {35010004, 35010005, 35010006, 35010007, 35010008}}, {"count", 4}});
+        p["required_features"].push_back("hub_gates_v1");
+#ifndef CTR_EXPANDED_AP
+        refuse(room, "gates: needs the 0.4.0 client");
+#else
+        expect(admit(room), "gates: admitted");
+        const AP_HubGates *g = ap_content_plan_hub_gates();
+        expect(g->present && g->gate[0].mask == 1 && g->gate[0].count == 3 && g->gate[1].mask == 1u << 14 && g->gate[2].mask == 2 &&
+               g->gate[3].mask == 0x1f0u && g->gate[3].count == 4, "gates: the prices arrive");
+        int have[15] = {0};
+        const auto opens = [&](int physical) { const auto *pad = ap_content_plan_pad(physical); return pad && ap_content_pad_hub_met(pad, have); };
+        expect(opens(3) && !opens(16) && !opens(100) && !AP_HubOpen(g, 4, -1, have), "gates: only the beach is open at first");
+        have[14] = 3;
+        expect(AP_HubOpen(g, 3, -1, have) && !AP_HubOpen(g, 2, -1, have) && !AP_HubOpen(g, 4, -1, have), "gates: Keys open Glacier Park alone");
+        have[1] = 2;
+        expect(AP_HubOpen(g, 4, -1, have) && !AP_HubOpen(g, 0, -1, have), "gates: Citadel City lies behind two gates");
+        have[0] = 3;
+        expect(AP_HubOpen(g, 0, -1, have) && opens(16) && !opens(100), "gates: the Cups Room keeps a door of its own");
+        have[4] = 1; have[7] = 3;
+        expect(opens(100) && opens(104), "gates: tokens of any colour open the Cups Room");
+        verify(room, "gates");
+        auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+            tamper(room, std::string("gates: ") + why, [&](J &j) { f(j["content_plan"]); }); };
+        bad("without the feature", [](J &q) { q["required_features"].erase(q["required_features"].size() - 1); });
+        bad("without the prices", [](J &q) { q.erase("hub_gates"); });
+        bad("a gate left out", [](J &q) { q["hub_gates"].erase("cups"); });
+        bad("a way in that asks something else", [](J &q) { for (auto &r : q["requirements"]) if (r["id"] == "hub:citadel") r["predicate"]["terms"].erase(1); });
+        bad("a pad behind the wrong gate", [](J &q) { for (auto &x : q["pads"]) if (x["id"] == "pad:100") x["entrance_req"] = "hub:valley"; });
+        bad("a pad that still asks Keys", [](J &q) { for (auto &x : q["pads"]) if (x["id"] == "pad:16") x["entrance_req"] = "keys:1"; });
+        bad("four Keys", [&](J &q) { gated(q, count(14, 4), count(14, 1), count(1, 2), count(14, 2)); });
+        bad("more than exist", [&](J &q) { gated(q, count(0, 99), count(14, 1), count(1, 2), count(14, 2)); });
+        bad("nothing at all", [&](J &q) { gated(q, count(0, 0), count(14, 1), count(1, 2), count(14, 2)); });
+        bad("two families", [&](J &q) { gated(q, J{{"op", "sum"}, {"items", {35010000, 35010001}}, {"count", 2}}, count(14, 1), count(1, 2), count(14, 2)); });
+        bad("half a family", [&](J &q) { gated(q, J{{"op", "sum"}, {"items", {35010004, 35010005}}, {"count", 1}}, count(14, 1), count(1, 2), count(14, 2)); });
+
+        // The garages: vanilla prices beside random pads.
+        J own = load("tree-bundle");
+        J &o = own["content_plan"];
+        int trophies = 0;
+        for (const auto &r : o["items"]["rows"]) if (r["item"] == 35010000) trophies = r["base"];
+        o["garage_requirements"] = "vanilla";
+        o["required_features"].push_back("garage_requirements_v1");
+        for (auto &r : o["requirements"]) {
+            const std::string id = r["id"];
+            if (id.rfind("boss:", 0) == 0) r["predicate"] = trophies ? count(0, std::min(4 * (id[5] - '0' + 1), trophies)) : J{{"op", "always"}};
+        }
+        expect(admit(own), "garages: vanilla prices beside random pads");
+        verify(own, "garages");
+        const auto refused = [&](const char *why, const std::function<void(J &)> &f) {
+            tamper(own, std::string("garages: ") + why, [&](J &j) { f(j["content_plan"]); }); };
+        refused("another price", [&](J &q) { for (auto &r : q["requirements"]) if (r["id"] == "boss:1") r["predicate"] = count(0, 7); });
+        refused("the pads' own mode", [](J &q) { q["garage_requirements"] = "randomized"; });
+        refused("without the feature", [](J &q) { q["required_features"].erase(q["required_features"].size() - 1); });
+        refused("without the setting", [](J &q) { q.erase("garage_requirements"); });
+#endif
+    }
+    // Hidden Mode and the reveal settings the older options cannot say.
+    {
+        J room = load("tree-bundle");
+        J &p = room["content_plan"];
+        int normal = -1, cup = -1;
+        for (const auto &x : p["pads"]) {
+            const std::string id = x["id"];
+            if (id.rfind("pad:", 0) || x["entry_id"].is_null()) continue;
+            const int n = std::stoi(id.substr(4));
+            const std::string entry = x["entry_id"];
+            if (entry.rfind("entry/gem_cup:", 0) == 0 || entry.rfind("entry/cup:", 0) == 0) cup = n;
+            else if (normal < 0) normal = n;
+        }
+        expect(normal >= 0 && cup >= 0, "hidden: the room has a pad and a cup");
+        p["hidden"] = {{"pads", {std::min(cup, normal), std::max(cup, normal)}}, {"legs", {cup}}, {"garages", {0, 2}}};
+        p["required_features"].push_back("hidden_mode_v1");
+#ifndef CTR_EXPANDED_AP
+        refuse(room, "hidden: needs the 0.4.0 client");
+#else
+        expect(admit(room), "hidden: admitted");
+        const ctr_content_hidden *h = ap_content_plan_hidden();
+        expect(h->present && h->pad[normal] && h->pad[cup] && h->leg[cup] && !h->leg[normal] && h->garage[0] && !h->garage[1] && h->garage[2] &&
+               !h->garage_leg[0], "hidden: the places arrive");
+        verify(room, "hidden");
+        auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+            tamper(room, std::string("hidden: ") + why, [&](J &j) { f(j["content_plan"]); }); };
+        bad("without the feature", [](J &q) { q["required_features"].erase(q["required_features"].size() - 1); });
+        bad("without the places", [](J &q) { q.erase("hidden"); });
+        bad("no place at all", [](J &q) { q["hidden"] = {{"pads", J::array()}, {"legs", J::array()}, {"garages", J::array()}}; });
+        bad("a list left out", [](J &q) { q["hidden"].erase("legs"); });
+        bad("out of order", [&](J &q) { q["hidden"]["pads"] = {std::max(cup, normal), std::min(cup, normal)}; });
+        bad("a place twice", [&](J &q) { q["hidden"]["pads"] = {normal, normal}; });
+        bad("a pad that does not exist", [](J &q) { q["hidden"]["pads"] = {99}; });
+        bad("legs of a pad without a cup", [&](J &q) { q["hidden"]["legs"] = {normal}; });
+        bad("legs of a garage without a boss cup", [](J &q) { q["hidden"]["legs"] = {200}; });
+        bad("N. Oxide's garage", [](J &q) { q["hidden"]["garages"] = {4}; });
+        bad("a word", [](J &q) { q["hidden"]["pads"] = {"3"}; });
+#endif
+        // The reveal settings. `packs` moves the item pool's rows along.
+        J plain = load("tree-bundle");
+        J &o = plain["content_plan"], &co = plain["ctr_options"];
+        const bool boxes = o.contains("item_boxes");
+        expect(boxes && co["color_boxes_by_item"] == true && co["spoiler_items"] == false, "reveal: the room starts with coloured boxes");
+        o["reveal"] = {{"pads", "never"}, {"boxes", "always"}};
+        o["required_features"].push_back("reveal_v1");
+#ifndef CTR_EXPANDED_AP
+        refuse(plain, "reveal: needs the 0.4.0 client");
+#else
+        expect(admit(plain), "reveal: pads never");
+        expect(ap_content_plan_reveal()->present && ap_content_plan_reveal()->pads == AP_REVEAL_NEVER && ap_content_plan_reveal()->boxes == AP_REVEAL_ALWAYS &&
+               ctr_cfg.color_boxes_by_item, "reveal: the settings arrive");
+        verify(plain, "reveal");
+        J dark = plain;
+        dark["content_plan"]["reveal"]["boxes"] = "never";
+        refuse(dark, "reveal: boxes never beside coloured boxes");
+        dark["ctr_options"]["color_boxes_by_item"] = false;
+        expect(admit(dark), "reveal: nothing is ever shown");
+        auto wrong = [&](const char *why, const std::function<void(J &)> &f) { tamper(plain, std::string("reveal: ") + why, f); };
+        wrong("without the feature", [](J &j) { auto &q = j["content_plan"]; q["required_features"].erase(q["required_features"].size() - 1); });
+        wrong("without the settings", [](J &j) { j["content_plan"].erase("reveal"); });
+        wrong("an unknown word", [](J &j) { j["content_plan"]["reveal"]["pads"] = "sometimes"; });
+        wrong("what the older options say", [](J &j) { j["content_plan"]["reveal"]["pads"] = "always"; });
+        wrong("after an item that is not there", [](J &j) { j["content_plan"]["reveal"]["pads"] = "after_unlock"; });
+        wrong("boxes after an item that is not there", [](J &j) { j["content_plan"]["reveal"]["boxes"] = "after_unlock"; });
+        wrong("spoiler_items without an item", [](J &j) { j["ctr_options"]["spoiler_items"] = true; });
+#endif
+    }
+    // Item colours on crates, fruit and letters.
+    {
+        J room = load("sanity");
+        J &p = room["content_plan"];
+        bool pickups = p.contains("sanity");
+        for (const auto &c : p["checks"]) pickups = pickups || c["kind"] == "letter";
+        expect(pickups, "pickups: the room has pickup checks");
+        p["reveal_pickups"] = "always";
+        p["required_features"].push_back("reveal_pickups_v1");
+#ifndef CTR_EXPANDED_AP
+        refuse(room, "pickups: needs the 0.4.0 client");
+#else
+        expect(admit(load("sanity")) && ap_content_plan_reveal_pickups() == AP_REVEAL_NEVER, "pickups: never without the setting");
+        expect(admit(room) && ap_content_plan_reveal_pickups() == AP_REVEAL_ALWAYS, "pickups: always");
+        J later = room;
+        J &q = later["content_plan"], &items = q["items"];
+        q["reveal_pickups"] = "after_unlock";
+        q["item_packs"] = {{"ap_pickup_colours", true}};
+        items["rows"].push_back({{"item", 35010267}, {"base", 1}, {"extra", 0}, {"start_from_pool", 0}, {"start_additional", 0},
+                                 {"locked_selected", 0}, {"remaining", 1}, {"receipt_cap", 1}, {"requirement_ceiling", 1}});
+        items["filler_count"] = items["filler_count"].get<int>() - 1;
+        const J names = q["required_features"];
+        for (std::size_t at = 0; at <= names.size() && !parse(later); at++) {
+            J order = names;
+            order.insert(order.begin() + at, "item_packs_v1");
+            q["required_features"] = order;
+        }
+        expect(admit(later) && ap_content_plan_reveal_pickups() == AP_REVEAL_AFTER_UNLOCK, "pickups: after an item");
+        tamper(later, "pickups: an item that has no use", [](J &j) { j["content_plan"]["reveal_pickups"] = "always"; });
+        verify(room, "pickups");
+        auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+            tamper(room, std::string("pickups: ") + why, [&](J &j) { f(j["content_plan"]); }); };
+        bad("without the feature", [](J &q) { q["required_features"].erase(q["required_features"].size() - 1); });
+        bad("without the setting", [](J &q) { q.erase("reveal_pickups"); });
+        bad("never is not written", [](J &q) { q["reveal_pickups"] = "never"; });
+        bad("after an item that is not there", [](J &q) { q["reveal_pickups"] = "after_unlock"; });
+#endif
+    }
+    // Skins as filler items.
+    {
+        J room = load("sanity");
+        J &p = room["content_plan"], &items = p["items"];
+        p["skins"] = {{{"id", "author:tux"}, {"name", "Tuxedo Crash"}}, {{"id", std::string(255, 'x')}, {"name", "Long"}}};
+        p["required_features"].push_back("skin_unlocks_v1");
+        for (int code : {35195000, 35195001})
+            items["rows"].push_back({{"item", code}, {"base", 1}, {"extra", 0}, {"start_from_pool", 0}, {"start_additional", 0},
+                                     {"locked_selected", 0}, {"remaining", 1}, {"receipt_cap", 1}, {"requirement_ceiling", 1}});
+        items["filler_count"] = items["filler_count"].get<int>() - 2;
+#ifndef CTR_EXPANDED_AP
+        refuse(room, "skins: need the 0.4.0 client");
+#else
+        int count = 9;
+        expect(admit(load("sanity")) && !ap_content_plan_skins(&count) && !count, "skins: none without the list");
+        expect(admit(room), "skins: admitted");
+        const ctr_content_skin *skins = ap_content_plan_skins(&count);
+        expect(count == 2 && !std::strcmp(skins[0].id, "author:tux") && !std::strcmp(skins[0].name, "Tuxedo Crash") && std::strlen(skins[1].id) == 255,
+               "skins: the list arrives");
+        verify(room, "skins");
+        auto bad = [&](const char *why, const std::function<void(J &)> &f) {
+            tamper(room, std::string("skins: ") + why, [&](J &j) { f(j["content_plan"]); }); };
+        bad("without the feature", [](J &q) { q["required_features"].erase(q["required_features"].size() - 1); });
+        bad("without the list", [](J &q) { q.erase("skins"); });
+        bad("an empty list", [](J &q) { q["skins"] = J::array(); });
+        bad("one item too many", [](J &q) { q["skins"].erase(1); });
+        bad("the same id twice", [](J &q) { q["skins"][1]["id"] = "author:tux"; });
+        bad("the same name twice", [](J &q) { q["skins"][1]["name"] = "Tuxedo Crash"; });
+        bad("an id that is too long", [](J &q) { q["skins"][1]["id"] = std::string(256, 'x'); });
+        bad("a control character", [](J &q) { q["skins"][0]["id"] = "a\nb"; });
+        bad("another field", [](J &q) { q["skins"][0]["base"] = 3; });
+#endif
     }
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;

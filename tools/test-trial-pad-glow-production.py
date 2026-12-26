@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import ap_hooks_unit
 root=Path(__file__).resolve().parents[1]
-source=ap_hooks_unit.read()
+source=ap_hooks_unit.read() + (root/'ap/ap_pad_codes.c').read_text()
 def extract(signature):
  start=source.index(signature+'\n{')
  return source[start:source.index('\n}\n',start)+3]
@@ -168,6 +168,7 @@ signatures=['int AP_PadUncollectedBoxCount(int destLevelID)',
  'static int AP_VisiblePadGlow(int physical, int *bits, int64_t *codes, int cap)',
  'int AP_PadUncollectedGlowBits(int destLevelID, int *outBits, int cap)',
  'int AP_PadUncollectedDisplayBits(int destLevelID, int *outBits, int cap)',
+ 'static int AP_ContentGlowGroup(int globalBit)',
  'static int AP_GlowBitRewardGroup(int globalBit)']
 with tempfile.TemporaryDirectory() as tmp:
  src=Path(tmp)/'fixture.c';exe=Path(tmp)/'fixture'
