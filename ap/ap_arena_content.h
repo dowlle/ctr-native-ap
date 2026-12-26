@@ -26,7 +26,12 @@ static inline int AP_ArenaPickupCode(int level,int ordinal) {
  return a<0?0:35028400+20*a+ordinal;
 }
 static inline int AP_ArenaTimeLimit(int level) {
- return level==20?62400:level==22?86400:level==24?48000:level==21?79680:level==19?81600:level==23?76800:level==18?115200:0;
+ return level==20?72000:level==22?86400:level==24?48000:level==21?79680:level==19?81600:level==23?76800:level==18?115200:0;
+}
+/* Parking Lot had 65 seconds before; its older rooms still carry that number.
+ * They load, and play with the current limit. */
+static inline int AP_ArenaTimeLimitKnown(int level,long long ticks) {
+ return ticks>0 && (ticks==AP_ArenaTimeLimit(level) || (level==20 && ticks==62400));
 }
 static const short ap_arcade_anchors[3][20][3] = {
  { /* Parking Lot */
