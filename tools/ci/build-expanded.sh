@@ -41,6 +41,12 @@ if [ "$platform" = windows ]; then
     "-DCMAKE_CXX_STANDARD_LIBRARIES=-lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32 -lpathcch")
 fi
 cmake -S "$work/engine" -B "$work/build" -G Ninja "${options[@]}"
+# One failed download of the patch decoder should not cost a whole build.
+for try in 1 2 3 4 5; do
+  cmake --build "$work/build" --target ctr_track_tools && break
+  [ "$try" -lt 5 ] || exit 1
+  sleep $((try * 15))
+done
 cmake --build "$work/build" --parallel "${CTR_BUILD_JOBS:-2}" -- -k 0
 # The version probe starts the real executable, which needs a display.
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir "$work/build" \
