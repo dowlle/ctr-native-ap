@@ -151,7 +151,7 @@ jobs:
           python -m pip install --disable-pip-version-check -q -r archipelago/requirements.txt
           mkdir -p archipelago/custom_worlds template
           cp world/ctr.apworld archipelago/custom_worlds/
-          (cd archipelago && SKIP_REQUIREMENTS_UPDATE=1 python -c \
+          (cd archipelago && PYTHONHASHSEED=0 SKIP_REQUIREMENTS_UPDATE=1 python -c \
             "from Options import generate_yaml_templates; generate_yaml_templates('../template', False)")
           test -s 'template/Crash Team Racing.yaml'
       - name: Assemble and check the packages
