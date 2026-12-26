@@ -199,7 +199,7 @@ int ap_xvenue_pin_of(int source, ap_xvenue_pin *pin)
         const int relic = source == AP_XVENUE_CORTEX_RELIC;
         snprintf(pin->lev_sha256, sizeof pin->lev_sha256, "%s", relic ? CTR_CFG_CORTEX_RELIC_LEV_SHA256 : CTR_CFG_CORTEX_LEV_SHA256);
         snprintf(pin->vrm_sha256, sizeof pin->vrm_sha256, "%s", relic ? CTR_CFG_CORTEX_RELIC_VRM_SHA256 : CTR_CFG_CORTEX_VRM_SHA256);
-        pin->lev_bytes = relic ? 2490444 : 2484904;
+        pin->lev_bytes = relic ? 2494240 : 2484904;
         pin->vrm_bytes = 458808;
         return 1;
     }

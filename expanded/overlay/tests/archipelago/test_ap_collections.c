@@ -24,7 +24,7 @@ int OtherFX_Play(u32 id, int mode) { (void)id; (void)mode; return 0; }
 #define NativeTextEdit_Close() ((void)(typing = false))
 #include <game/230/custom-content/MM_APCollections.c>
 
-static struct AP_CollectionRow track = {.title = "Cortex Vortex", .revision = "1.1.5"};
+static struct AP_CollectionRow track = {.title = "Cortex Vortex", .revision = "1.2.0"};
 struct CustomTrackLibrary { int count; };
 static struct CustomTrackLibrary library = {1};
 
