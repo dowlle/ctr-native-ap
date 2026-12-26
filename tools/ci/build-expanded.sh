@@ -41,7 +41,7 @@ if [ "$platform" = windows ]; then
     "-DCMAKE_CXX_STANDARD_LIBRARIES=-lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32 -lpathcch")
 fi
 cmake -S "$work/engine" -B "$work/build" -G Ninja "${options[@]}"
-cmake --build "$work/build" --parallel "${CTR_BUILD_JOBS:-2}"
+cmake --build "$work/build" --parallel "${CTR_BUILD_JOBS:-2}" -- -k 0
 # The version probe starts the real executable, which needs a display.
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir "$work/build" \
   -E '^crash_team_racing_expanded_version$' --parallel "${CTR_BUILD_JOBS:-2}" --timeout 120 --output-on-failure
