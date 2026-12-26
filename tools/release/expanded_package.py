@@ -48,7 +48,9 @@ def check_distribution(root, extra_roots=()):
             if marker in raw or marker.decode().encode("utf-16le") in raw:
                 raise ValueError(f"Private build path in {name}")
     for path in root.rglob('*'):
-        if path.is_file():
+        # Upstream built its xdelta3 release on a GitHub runner too. The engine
+        # checks that download against a pinned hash.
+        if path.is_file() and path.relative_to(root).as_posix() not in ('assets/tools/xdelta3', 'assets/tools/xdelta3.exe'):
             check(path.read_bytes(), path.name)
             if path.suffix in ('.apworld', '.zip'):
                 with zipfile.ZipFile(path) as archive:

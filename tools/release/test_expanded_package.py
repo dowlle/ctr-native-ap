@@ -37,3 +37,14 @@ class ExpandedPackageTest(unittest.TestCase):
         (self.root / "lib").write_bytes(str(other / "project").encode("utf-16le"))
         with self.assertRaisesRegex(ValueError, "Private build path"):
             check_distribution(self.root, extra_roots=[other])
+
+    def test_only_the_pinned_patch_decoder_may_name_the_runner(self):
+        tools = self.root / "assets/tools"
+        tools.mkdir(parents=True)
+        path = str(self.home / "work").encode()
+        with patch.object(Path, "home", return_value=self.home):
+            (tools / "xdelta3").write_bytes(path)
+            check_distribution(self.root)
+            (tools / "other").write_bytes(path)
+            with self.assertRaisesRegex(ValueError, "Private build path"):
+                check_distribution(self.root)
