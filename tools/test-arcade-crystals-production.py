@@ -98,6 +98,9 @@ static void setup(struct GameTracker *g,int level){
 int main(void){
  struct Model model={96};struct Instance kart={0};struct Thread driverTh={0};struct Driver driver={0};struct GameTracker g={0};
  driver.instSelf=&kart;kart.thread=&driverTh;struct Level arcadeLev={0};g.level1=&arcadeLev;g.drivers[0]=&driver;g.modelPtr[96]=&model;sdata->gGT=&g;
+ /* 75 seconds in Parking Lot; a room with the older 65 seconds still loads. */
+ assert(AP_ArenaTimeLimit(20)==75*960&&AP_ArenaTimeLimitKnown(20,72000)&&AP_ArenaTimeLimitKnown(20,62400));
+ assert(!AP_ArenaTimeLimitKnown(20,62401)&&!AP_ArenaTimeLimitKnown(22,62400)&&!AP_ArenaTimeLimitKnown(25,0));
  for(int a=0;a<3;a++){
   setup(&g,20+2*a);AP_ArcadeCrystals_Spawn(&g);assert(born==20&&g.numCrystalsInLEV==20);
   for(int n=0;n<20;n++){
