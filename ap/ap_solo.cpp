@@ -3820,19 +3820,26 @@ std::vector<APSoloModePair> AP_SoloKnownModePairs()
 	// package is never independently selectable even if it is also installed.
 	APSoloModePair cortex;
 	cortex.trackKey = "cortex-vortex";
-	cortex.raceRevision = "1.1.5";
+	cortex.raceRevision = "1.2.0";
 	cortex.raceLev = CTR_CFG_CORTEX_LEV_SHA256;
 	cortex.raceVrm = CTR_CFG_CORTEX_VRM_SHA256;
 	cortex.raceLevBytes = 2484904;
 	cortex.raceVrmBytes = 458808;
-	cortex.relicRevision = "1.1.6";
+	cortex.relicRevision = "1.2.0-relic";
 	cortex.relicLev = CTR_CFG_CORTEX_RELIC_LEV_SHA256;
 	cortex.relicVrm = CTR_CFG_CORTEX_RELIC_VRM_SHA256;
-	cortex.relicLevBytes = 2490444;
+	cortex.relicLevBytes = 2494240;
 	cortex.relicVrmBytes = 458808;
 	for (int tier = 0; tier < 3; tier++)
 		cortex.targets[tier] = AP_CORTEX_RELIC_TARGETS.time[tier];
 	cortex.source = "built-in";
+	out.push_back(cortex);
+	// The pairs bundled before 1.2.0 can still be installed as downloads.
+	cortex.raceRevision = "1.1.5";
+	cortex.raceLev = CTR_CFG_CORTEX_PREVIOUS_LEV_SHA256;
+	cortex.relicRevision = "1.1.6";
+	cortex.relicLev = CTR_CFG_CORTEX_PREVIOUS_RELIC_LEV_SHA256;
+	cortex.relicLevBytes = 2490444;
 	out.push_back(std::move(cortex));
 	for (const ApTrackModePairPins &r : ap_track_mode_pairs())
 	{

@@ -62,15 +62,16 @@ static void sanity_checks(const J &p, State &out, const J &registry, std::map<in
     }
     std::map<std::string, J> measured;
     // `pin` is a sanity row's lev_sha256. Cortex Vortex rows name the bundled
-    // main LEV; a room from before CV1 named the all-in-one build, whose
-    // crates are 1.1.5's at the same places and in the same order, so it
-    // keeps its own catalog row (CTR_CFG_CORTEX_LEGACY_LEV_SHA256).
+    // main LEV. An older room named the 1.1.5 main LEV or, before CV1, the
+    // all-in-one build. Their crates are at the same places and in the same
+    // order, so such a room keeps its own catalog row.
     auto measured_inventory = [&](const J &track, const J *pin = nullptr) -> const J * {
         std::string key;
         if (track["origin"] == "retail") key = "retail:" + std::to_string(number(track["retail_id"], 0, 17));
         else if (track["origin"] == "cortex_vortex") key = rules_version < 2 ? "cortex_vortex"
-            : pin && *pin == CTR_CFG_CORTEX_LEGACY_LEV_SHA256 ? CTR_CFG_CORTEX_LEGACY_LEV_SHA256
-            : CTR_CFG_CORTEX_LEV_SHA256;
+            : pin && (*pin == CTR_CFG_CORTEX_PREVIOUS_LEV_SHA256 || *pin == CTR_CFG_CORTEX_LEGACY_LEV_SHA256)
+                ? pin->get<std::string>()
+            : std::string(CTR_CFG_CORTEX_LEV_SHA256);
         else if (track.contains("named_block")) {
             const J &pkg = *packages.at(track["package_id"]);
             for (const auto &file : pkg["files"]) if (file["role"] == "lev") key = file["sha256"];
