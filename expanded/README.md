@@ -22,7 +22,7 @@ ctest --test-dir ../ctr-expanded-ap-build --output-on-failure \
   -E '^crash_team_racing_expanded_version$'
 ```
 
-The version probe runs the actual executable and is excluded from that headless test command. The output is `crash_team_racing_expanded`. Keep the generated `resources` directory with it. CMake combines the two credits lists and installs the AP startup cards there. A local build needs your own NTSC-U retail BIN in `assets/ROMS/`. For a hosted room use the matching 0.4.0 alpha world. Play Solo also needs the packaged runtime. The root build and release workflows still target the previous executable.
+The version probe runs the actual executable and is excluded from that headless test command. The output is `crash_team_racing_expanded`. Keep the generated `resources` directory with it. CMake combines the two credits lists and installs the AP startup cards there. A local build needs your own NTSC-U retail BIN in `assets/ROMS/`. For a hosted room use the matching 0.4.0 alpha world. Play Solo also needs the packaged runtime. The `Build Expanded clients` workflow runs the same steps for Linux and Windows through `tools/ci/build-expanded.sh`. The root build and release workflows still target the previous executable.
 
 ## Review the engine changes
 

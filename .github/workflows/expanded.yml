@@ -1,0 +1,88 @@
+name: Build Expanded clients
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'dev/**', 'release/**', 'ci/**']
+  workflow_dispatch:
+
+# The 0.4.0 client on CTR Expanded. build.yml still builds the 0.3.0 client.
+# Build artifacts only. No release uploads, credentials, signing or game assets.
+permissions:
+  contents: read
+
+concurrency:
+  group: expanded-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Expanded Linux x86 (glibc <= 2.38)
+    runs-on: ubuntu-24.04
+    container: debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
+    timeout-minutes: 60
+    steps:
+      - name: Install multiarch toolchain
+        run: |
+          dpkg --add-architecture i386
+          apt-get update -q
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git python3 cmake ninja-build pkg-config \
+            gcc-multilib g++-multilib libssl-dev:i386 zlib1g-dev:i386 \
+            libx11-dev:i386 libxext-dev:i386 libxrandr-dev:i386 \
+            libxcursor-dev:i386 libxi-dev:i386 libxfixes-dev:i386 \
+            libgl1-mesa-dev:i386 libasound2-dev:i386 libudev-dev:i386 \
+            libdbus-1-dev:i386 libpulse-dev:i386 libwayland-dev:i386 \
+            libxkbcommon-dev:i386
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, test and check
+        shell: bash
+        env:
+          PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          CTR_BUILD_JOBS: 4
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash tools/ci/build-expanded.sh linux expanded-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expanded-linux-x86-${{ github.sha }}
+          path: expanded-ci/artifacts
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Expanded Windows x86 (MinGW32)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Keep checkout line endings consistent with MSYS2 Git
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: MINGW32
+          update: true
+          cache: true
+          install: >-
+            git python curl
+            mingw-w64-i686-gcc mingw-w64-i686-cmake
+            mingw-w64-i686-ninja mingw-w64-i686-openssl
+            mingw-w64-i686-zlib
+      - name: Build, test and check
+        env:
+          CTR_BUILD_JOBS: 4
+        run: bash tools/ci/build-expanded.sh windows expanded-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expanded-windows-x86-${{ github.sha }}
+          path: expanded-ci/artifacts
+          if-no-files-found: error
+          retention-days: 30
