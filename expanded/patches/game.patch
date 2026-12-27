@@ -4062,12 +4062,13 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  				if (RaceFlag_IsFullyOffScreen())
  				{
  					RaceFlag_SetFullyOnScreen();
-@@ -118,6 +160,9 @@ u32 CTR_Main(void)
+@@ -118,6 +160,10 @@ u32 CTR_Main(void)
  			GAMEPROG_CustomBeginLevel(gGT->levelID);
  			GAMEPROG_GetPtrHighScoreTrack();
  			MainInit_FinalizeInit(gGT);
 +#if defined(CTR_EXPANDED_AP)
 +			APStall_Split(AP_STALL_INIT);
++			ArchipelagoSession_LevelReady();
 +#endif
  			GAMEPAD_GetNumConnected(gGS);
  

@@ -139,6 +139,11 @@ void ArchipelagoSession_ArenaFinish(int collected)
 	ap_xroute_award award;
 	if (!pad || s_arena.finished || s_arena.failed || GAME_TRACKER->numCrystalsInLEV != pad->target || collected < pad->target) { return; }
 	const int status = ap_xroute_finish_arena(&s_ap.session, &s_io, &s_ap.attempt, collected, &award);
+	char line[164];
+	snprintf(line, sizeof(line), "[AP TRACE] arena finish level=%d collected=%d target=%d location=%lld status=%d awards=%d\n",
+	         GAME_TRACKER->levelID, collected, pad->target, (long long)pad->trophy_location, status,
+	         status == AP_XROUTE_OK ? award.count : 0);
+	AP_LogLine(line);
 	if (status != AP_XROUTE_OK)
 	{
 		HostChallengeRefused("AP RESULT REFUSED", status);

@@ -1,5 +1,5 @@
-CTR Archipelago 0.4.0-alpha2
-ALPHA 2 | TESTING ONLY
+CTR Archipelago 0.4.0-alpha3
+ALPHA 3 | TESTING ONLY
 
 Keep your current installation and saves separate. Report any issue that
 blocks progress with the seed, mode, OS and steps to reproduce it.

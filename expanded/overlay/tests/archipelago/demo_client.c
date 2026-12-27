@@ -54,6 +54,8 @@ void RB_MinePool_Remove(struct MineWeapon *mine) { abort(); }
 void VehFire_Increment(struct Driver *driver, int reserves, u32 type, int level) { abort(); }
 b32 VehPickupItem_MaskBoolGoodGuy(struct Driver *driver) { abort(); }
 void Voiceline_RequestPlay(u32 voice, u32 a, u32 b) { abort(); }
+static int stoppedVoices;
+void Voiceline_StopAll(void) { ++stoppedVoices; }
 static int s_speedWritten;
 void VehBirth_SetConstsForClass(struct Driver *driver, int class)
 {
@@ -619,7 +621,9 @@ static void run_shuffle(void)
 		pad_world_reset(N_SANITY_BEACH, 0);
 		sdata->queueReady = 1;
 		REQUIRE(ArchipelagoKart_RacerState(racer) == AP_RACER_AVAILABLE);
+		int before = stoppedVoices;
 		REQUIRE(APHub_Select(racer));
+		REQUIRE(stoppedVoices == before + 1);
 		REQUIRE(data.characterIDs[0] == racer && sdata->advProgress.characterID == racer);
 		SVec3 position;
 		s16 heading;

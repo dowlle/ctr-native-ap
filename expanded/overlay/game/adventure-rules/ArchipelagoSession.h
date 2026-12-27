@@ -29,6 +29,7 @@ int ArchipelagoSession_Racer(void);
 int ArchipelagoSession_CupID(void);
 const char *ArchipelagoSession_CupTitle(int pad);
 void ArchipelagoSession_Load(int level);
+void ArchipelagoSession_LevelReady(void);
 int ArchipelagoSession_CustomLoadFailed(int level);
 // True once after the Oxide win that completed the room goal.
 int ArchipelagoSession_TakeOxideEnding(void);

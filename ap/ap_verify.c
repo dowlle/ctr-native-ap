@@ -35,6 +35,9 @@ static unsigned ap_vf_won_bits = 0;     // #458 boss-won flags the last content-
 // times in a row with identical numbers.
 static int      ap_vf_wait_last_reachable = -1;
 static int      ap_vf_wait_last_keys = -1;
+#ifdef CTR_EXPANDED_AP
+static char ap_vf_last_success[256];
+#endif
 
 // Requirement met under SIMULATED counts. Single source of truth is
 // AP_ReqMetCounts (ap_hooks.c) -- the same comparator the live gates use,
@@ -108,6 +111,15 @@ static void ap_vf_publish(int listed)
 				         "players.\n",
 				         ap_vf_reachable, ap_vf_total, ap_vf_keys_fp);
 		}
+#ifdef CTR_EXPANDED_AP
+		// Still recompute on every change. Only suppress identical complete successes.
+		if (!ap_vf_truncated && ap_vf_coverage_exact && ap_vf_goal_ok && ap_vf_reachable == ap_vf_total)
+		{
+			wait_repeat = strcmp(msg, ap_vf_last_success) == 0;
+			if (!wait_repeat) { snprintf(ap_vf_last_success, sizeof ap_vf_last_success, "%s", msg); }
+		}
+		else { ap_vf_last_success[0] = 0; }
+#endif
 		if (!wait_repeat)
 			AP_LogLine(msg);
 		if (ap_vf_truncated == 1)

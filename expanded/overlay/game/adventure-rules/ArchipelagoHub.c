@@ -822,10 +822,16 @@ static bool APHub_Idle(void)
 	       !sdata->AkuAkuHintState && !sdata->pause_state && !sdata->ptrActiveMenu && !sdata->ptrDesiredMenu;
 }
 
-static bool APHub_ApplySelection(enum ArchipelagoKartResult result)
+static bool APHub_ApplySelection(int previous, enum ArchipelagoKartResult result)
 {
 	if (result != AP_KART_RELOAD) { return result == AP_KART_UNCHANGED; }
 	struct Driver *d = GAME_TRACKER->drivers[0];
+	char line[128];
+	snprintf(line, sizeof line, "[AP TRACE] kart reload hub=%d old=%d new=%d pending_voice=%d\n",
+	         GAME_TRACKER->levelID, previous, ArchipelagoKart_Racer(), sdata->Voiceline2.first != NULL);
+	AP_LogLine(line);
+	// A line queued in the hub can otherwise play as the previous racer in the next race.
+	Voiceline_StopAll();
 	s_swapLevel = GAME_TRACKER->levelID;
 	s_swapPosition = (SVec3){d->posCurr.x >> 8, (d->posCurr.y >> 8) + 0x80, d->posCurr.z >> 8};
 	s_swapHeading = d->rotCurr.y;
@@ -836,13 +842,15 @@ static bool APHub_ApplySelection(enum ArchipelagoKartResult result)
 bool APHub_Select(int racer)
 {
 	if (APHub_Pending() || !APHub_Live()) { return false; }
-	return APHub_ApplySelection(ArchipelagoKart_Apply(racer));
+	int previous = ArchipelagoKart_Racer();
+	return APHub_ApplySelection(previous, ArchipelagoKart_Apply(racer));
 }
 
 bool APHub_SelectLook(int racer, int look)
 {
 	if (APHub_Pending() || !APHub_Live()) { return false; }
-	return APHub_ApplySelection(ArchipelagoKart_ApplyLook(racer, look));
+	int previous = ArchipelagoKart_Racer();
+	return APHub_ApplySelection(previous, ArchipelagoKart_ApplyLook(racer, look));
 }
 
 void APHub_Tick(void)

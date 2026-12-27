@@ -351,6 +351,10 @@ static int HostEnterPad(int hub, int pad)
 static int HostEnter(int hub, int pad)
 {
 	const int level = HostEnterPad(hub, pad);
+	char line[128];
+	snprintf(line, sizeof(line), "[AP TRACE] enter hub=%d pad=%d level=%d racer=%d\n",
+	         hub, pad, level, data.characterIDs[0]);
+	AP_LogLine(line);
 	if (level >= 0) { HostFoundNode(pad); }
 	return level;
 }
@@ -415,8 +419,26 @@ static void HostSeat(int level)
 	else { ArchipelagoKart_Return(); }
 }
 
+static unsigned s_loadGeneration;
+
+void ArchipelagoSession_LevelReady(void)
+{
+	if (!s_ap.attached) { return; }
+	char line[128];
+	snprintf(line, sizeof(line), "[AP TRACE] ready load=%u level=%d mode=%x racer=%d\n",
+	         s_loadGeneration, GAME_TRACKER->levelID, (unsigned)GAME_TRACKER->gameMode1, data.characterIDs[0]);
+	AP_LogLine(line);
+}
+
 void ArchipelagoSession_Load(int level)
 {
+	if (s_ap.attached && (sdata->Loading.stage != LOAD_REQUESTED || sdata->Loading.Lev_ID_To_Load != level))
+	{
+		char line[128];
+		snprintf(line, sizeof(line), "[AP TRACE] request load=%u from=%d to=%d mode=%x racer=%d\n",
+		         ++s_loadGeneration, GAME_TRACKER->levelID, level, (unsigned)GAME_TRACKER->gameMode1, data.characterIDs[0]);
+		AP_LogLine(line);
+	}
 	HostSeat(level);
 	ap_xcup *cup = &s_ap.cup;
 	if (!cup->armed) { return; }

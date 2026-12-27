@@ -153,11 +153,8 @@ void AP_TrapDriveInput(struct Driver *driver, struct GamepadBuffer *pad,
 // table is the only place a map's crates can be counted before the race starts.
 void AP_TrapLevelInstances(struct InstDef *defs, int count);
 
-// Drop that cached table. Called from the dev savestate restore path
-// (platform/native_checkpoint.c), which rewrites the mempack arena the table
-// points into without relocating this cache. The next census then reports no
-// eligible crates until a real level load republishes the table, which keeps
-// Empty Crates armed rather than reading relocated memory.
+// Forget crate eligibility on savestate restore. Empty Crates waits until
+// the next level load publishes a fresh result.
 void AP_TrapForgetLevelInstances(void);
 
 // Called after an ordinary weapon or Wumpa crate has broken. Nonzero suppresses

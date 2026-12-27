@@ -86,6 +86,7 @@ int main(void)
 	HostVerifyReceive(ITEM, 0);
 	HostVerifyFrame();
 	CTR_TEST_CHECK(grants == 1 && strstr(message, "seed OK"), "starting inventory changes the verdict");
+	const int successful = messages;
 	source = 2;
 	location = 1;
 	HostVerifyReceive(SPARSE, 0);
@@ -96,6 +97,11 @@ int main(void)
 	wins = AP_BOSS_WON_BIT(0) | AP_BOSS_WON_OXIDE_FIRST;
 	HostVerifyFrame();
 	CTR_TEST_CHECK_EQ(sweeps, 5, "a check and then a personal win each invalidate the verdict");
+	CTR_TEST_CHECK_EQ(messages, successful, "unchanged successful sweeps stay quiet");
+	HostVerifyReset();
+	HostVerifyReceive(SPARSE, 0);
+	HostVerifyFrame();
+	CTR_TEST_CHECK_EQ(messages, successful + 1, "same success in a new room is visible");
 	HostVerifyReset();
 	slots = 2;
 	HostVerifyFrame();
