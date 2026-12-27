@@ -27,7 +27,7 @@ index 79e37795c1b14837b0b7a10d98e0de3c45d81fb4..3e41d1800d5e4c2c08538ac878f87b78
 +    ctr_add_test_suite(test_ap_seed_import SOURCES archipelago/test_ap_seed_import.c
 +        ${CMAKE_SOURCE_DIR}/platform/custom-content/ap_seed_import.c LIBRARIES SDL3::SDL3)
 +    target_include_directories(test_ap_seed_import PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
-+    foreach(_ap_suite boxes feed fill hit letters prize hidden seats surface trial_letters laps collections discord verify)
++    foreach(_ap_suite blast boxes feed fill hit letters prize hidden seats surface trial_letters laps collections discord verify)
 +        ctr_add_test_suite(test_ap_${_ap_suite} SOURCES archipelago/test_ap_${_ap_suite}.c LIBRARIES SDL3::SDL3)
 +        target_compile_definitions(test_ap_${_ap_suite} PRIVATE CTR_AP CTR_EXPANDED_AP)
 +        target_include_directories(test_ap_${_ap_suite} PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
