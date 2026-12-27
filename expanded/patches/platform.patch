@@ -270,6 +270,38 @@ index 45cb54a10ddeda3f1a92d9681c4ca6581524a4d6..2066cf1695b3226c884cb5dcd8982674
  	if (s_keyboardState == NULL)
  	{
  		return 0;
+diff --git a/platform/native_log.c b/platform/native_log.c
+--- a/platform/native_log.c
++++ b/platform/native_log.c
+@@ -76,4 +76,5 @@
+ void Platform_LogInit(const char *appName)
+ {
++	const char *mode = "wb";
+ 	if (s_logPath[0] == '\0')
+ 	{
+@@ -85,7 +86,21 @@ void Platform_LogInit(const char *appName)
+ 			return;
+ 		}
++#if defined(CTR_EXPANDED_AP)
++		// Rotate only the default player log. Leave explicit replay paths alone.
++		// If rotation fails, append so a restart never truncates the evidence.
++		char previous[sizeof(s_logPath) + sizeof(".previous")];
++		snprintf(previous, sizeof(previous), "%s.previous.log", appName);
++#ifdef _WIN32
++		if (!MoveFileExA(s_logPath, previous, MOVEFILE_REPLACE_EXISTING))
++#else
++		if (rename(s_logPath, previous) != 0)
++#endif
++		{
++			mode = "ab";
++		}
++#endif
+ 	}
+ 
+-	s_logStream = fopen(s_logPath, "wb");
++	s_logStream = fopen(s_logPath, mode);
+ 
+ 	if (s_logStream == NULL)
 diff --git a/platform/native_platform.c b/platform/native_platform.c
 index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b5484fcd8 100644
 --- a/platform/native_platform.c
@@ -317,7 +349,13 @@ index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b
  
  internal void Platform_UpdateHostAltKeyState(const s32 key, const s8 down)
  {
-@@ -348,11 +346,24 @@ void Platform_Init(const char *title, int width, int height)
+@@ -323,2 +321,5 @@ void Platform_Init(const char *title, int width, int height)
+ 	Platform_LogInit(title);
++#if defined(CTR_EXPANDED_AP)
++	Platform_Log("[AP TRACE] build=%s id=%s\n", NativeBuildInfo_GetVersion(), NativeBuildInfo_GetBuildId());
++#endif
+ 	Platform_GetWindowName(title, windowName, sizeof(windowName));
+@@ -348,11 +349,28 @@ void Platform_Init(const char *title, int width, int height)
  		return;
  	}
  
@@ -334,7 +372,11 @@ index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b
 +{
 +	if (msg != NULL)
 +	{
-+		Platform_Log("%s", msg);
++		if (strncmp(msg, "[AP TRACE]", 10) == 0)
++		{
++			Platform_Log("[%llums] %s", (unsigned long long)SDL_GetTicks(), msg);
++		}
++		else { Platform_Log("%s", msg); }
 +	}
 +}
 +#endif

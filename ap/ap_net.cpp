@@ -19,6 +19,7 @@
 #include "ap_content_plan.h"
 #if defined(CTR_EXPANDED_AP)
 #include "ap_expanded_venue.h"
+#include "ap_arena_content.h"
 #include "ap_expanded_support.hpp"
 #endif
 #include "ap_seed_refusal.hpp"
@@ -168,6 +169,21 @@ static void ap_fx_store_clear()
 // events must reach the persistent log, not just stderr: the Steam launch
 // path does not capture stderr, and support bundles read ctr-ap.log (#103).
 extern "C" void AP_LogLine(const char *msg);
+
+#if defined(CTR_EXPANDED_AP)
+// Trace only the seven arena wins, never the individual pickup stream.
+static void ap_log_arena_check(const char *phase, int64_t code)
+{
+	for (int level = 18; level <= 24; ++level)
+	{
+		if (code != AP_ArenaCompletionCode(level)) continue;
+		char line[100];
+		std::snprintf(line, sizeof line, "[AP TRACE] arena %s level=%d location=%lld\n", phase, level, (long long)code);
+		AP_LogLine(line);
+		break;
+	}
+}
+#endif
 
 static APClient            *g_ap = nullptr;
 
@@ -1522,6 +1538,11 @@ extern "C" int ap_net_init(const char *uuid, const char *game, const char *uri)
 		AP_TIME_NET_PHASE(checkTimer, AP_NET_CHECK_REPLY);
 		for (int64_t code : codes)
 		{
+#if defined(CTR_EXPANDED_AP)
+			// Slot connection also replays every previously checked location.
+			if (g_connected && !g_rejected && g_sent_unconfirmed.count(code))
+				ap_log_arena_check("ack", code);
+#endif
 			g_sent_unconfirmed.erase(code);
 			if (g_connected && !g_rejected) ap_measure_response(code);
 			if (g_connected && !g_rejected)
@@ -2123,6 +2144,9 @@ static void ap_solo_journal_resend(const std::string &seed)
 		return;
 	AP_NET_GUARD("solo_journal_resend", {
 		g_ap->LocationChecks(std::list<int64_t>(resend.begin(), resend.end()));
+#if defined(CTR_EXPANDED_AP)
+		for (auto code : resend) ap_log_arena_check("resent", code);
+#endif
 		ap_locs_invalidate();
 		auto &pending = g_ap->get_receive_own_locations() ? g_sent_unconfirmed : g_pending_checks;
 		pending.insert(resend.begin(), resend.end());
@@ -2158,6 +2182,9 @@ static bool ap_net_try_send_location(int64_t code)
 			return true;
 		}
 		g_ap->LocationChecks({code});
+#if defined(CTR_EXPANDED_AP)
+		ap_log_arena_check("sent", code);
+#endif
 		ap_measure_send(code);
 		if (waitForServer)
 		{

@@ -322,66 +322,24 @@ static int AP_TrapFruitProtected(struct GameTracker *gGT, struct Driver *local)
 	return local->kartState == KS_MASK_GRABBED;
 }
 
-// The LEV instance table, handed over once per load from INSTANCE.c after every
-// entry's ptrInstance is filled. Same seam and same reason as the Tizi helper's:
-// there is no crate thread list to walk, because a crate has no thread at all
-// until a driver first touches it (RB_Crate.c:195-223).
-static struct InstDef *g_trap_lev_defs = 0;
-static int g_trap_lev_count = 0;
-static int g_trap_crate_epoch = -1;
+// The loader owns the table and can reuse its storage during a transition.
+// Keep only the answer computed after mode filtering, even for same-map loads.
 static int g_trap_crate_present = 0;
 
-void AP_TrapLevelInstances(struct InstDef *defs, int count)
-{
-	g_trap_lev_defs = defs;
-	// Same guard shape as AP_TiziLevelInstances: a null table means no entries,
-	// however large the count claims to be.
-	g_trap_lev_count = (defs != 0 && count > 0) ? count : 0;
-	g_trap_crate_epoch = -1; // force a fresh census on the next observation
-}
-
-// Forget the cached LEV table. The pointer is into the mempack arena, which a
-// dev savestate restore rewrites wholesale: native_checkpoint.c relocates the
-// pointer slots it knows about, and this cache is not one of them, so after a
-// cross-level restore it would address whatever now occupies those bytes. There
-// is nothing to relocate it TO either, because the restored level's InstDefs are
-// only re-published when INSTANCE.c next instantiates a level. Dropping the
-// cache is therefore the whole fix: the census answers "no eligible crates" and
-// Empty Crates stays armed until the next real load re-publishes the table,
-// which is the safe direction for a trap that is ruled to wait.
-void AP_TrapForgetLevelInstances(void)
-{
-	g_trap_lev_defs = 0;
-	g_trap_lev_count = 0;
-	g_trap_crate_epoch = -1;
-}
-
-// Does the loaded map carry at least one crate Empty Crates would suppress?
-//
 // The census counts weapon boxes and Wumpa crates, and tests DRAW_COLLISION_MASK
 // rather than the model id alone. That flag is exactly where the engine records
 // its own per-mode crate filtering (INSTANCE.c:385-432): Time Trial and Relic
 // Race clear it on both arcade crate models, and Crystal Challenge clears it on
 // the fruit crate. Reading the flag therefore gives the matrix's "conditional:
 // Wumpa crates" column for free and cannot drift from the engine's own rule.
-//
-// Cached per map epoch. The table only changes at a load, and walking a few
-// thousand InstDefs every frame to answer a question with a per-map answer would
-// be pure waste.
-static int AP_TrapEligibleCrates(int epoch)
+void AP_TrapLevelInstances(struct InstDef *defs, int count)
 {
-	struct InstDef *def;
-	int i;
-
-	if (g_trap_crate_epoch == epoch)
-		return g_trap_crate_present;
-
-	g_trap_crate_epoch = epoch;
 	g_trap_crate_present = 0;
-
-	def = g_trap_lev_defs;
-	for (i = 0; i < g_trap_lev_count; i++, def++)
+	if (!defs || count < 0)
+		count = 0;
+	for (int i = 0; i < count; ++i)
 	{
+		struct InstDef *def = &defs[i];
 		int modelID;
 		if (def->model == 0 || def->ptrInstance == 0)
 			continue;
@@ -394,7 +352,14 @@ static int AP_TrapEligibleCrates(int epoch)
 		g_trap_crate_present = 1;
 		break;
 	}
-	return g_trap_crate_present;
+	char line[96];
+	snprintf(line, sizeof line, "[AP TRACE] level instances=%d eligible_crates=%d\n", count, g_trap_crate_present);
+	AP_LogLine(line);
+}
+
+void AP_TrapForgetLevelInstances(void)
+{
+	g_trap_crate_present = 0;
 }
 
 // Continuous time the local player has held first place under active control,
@@ -447,7 +412,7 @@ static int AP_TrapAiLead(struct GameTracker *gGT, struct Driver *local, int coun
 // lets anything fire; only the lead timer needs it, because it is the one
 // predicate that accumulates rather than sampling.
 static unsigned AP_TrapConditions(struct GameTracker *gGT, struct Driver *local,
-                                  int epoch, int counting, int elapsedMs)
+                                  int counting, int elapsedMs)
 {
 	unsigned bits = 0;
 
@@ -467,7 +432,7 @@ static unsigned AP_TrapConditions(struct GameTracker *gGT, struct Driver *local,
 	    !AP_TrapFruitProtected(gGT, local))
 		bits |= AP_TRAP_COND_TWO_WUMPA;
 
-	if (AP_TrapEligibleCrates(epoch))
+	if (g_trap_crate_present)
 		bits |= AP_TRAP_COND_ELIGIBLE_CRATES;
 
 	if (AP_TrapAiLead(gGT, local, counting, elapsedMs) && gGT != 0 &&
@@ -1490,7 +1455,7 @@ void AP_TrapTick(struct GameTracker *gGT)
 	w.scripted = AP_TrapScripted(gGT, local);
 	w.finishOrPodium = AP_TrapFinishOrPodium(gGT, local);
 	w.elapsedMs = gGT->elapsedTimeMS > 0 ? gGT->elapsedTimeMS : 32;
-	w.conditions = AP_TrapConditions(gGT, local, g_epoch,
+	w.conditions = AP_TrapConditions(gGT, local,
 	                                 w.controlUnlocked && !w.paused && !w.scripted &&
 	                                     !w.finishOrPodium,
 	                                 w.elapsedMs);

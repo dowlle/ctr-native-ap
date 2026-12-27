@@ -131,6 +131,28 @@ struct Instance *INSTANCE_Birth3D(struct Model *model, const char *name, struct 
 void INSTANCE_Death(struct Instance *inst) { inst->model = NULL; }
 void ConvertRotToMatrix(MATRIX *m, const SVec3 *rot) { (void)m; (void)rot; }
 
+static void TestPublishedCrates(void)
+{
+	CTR_TEST_SECTION("Empty Crates only reads the table at publication");
+	static struct Model model;
+	static struct Instance crate;
+	struct InstDef entry = {.model = &model, .ptrInstance = &crate};
+	model.id = PU_RANDOM_CRATE;
+	for (int enabled = 0; enabled <= 1; ++enabled)
+	{
+		Begin();
+		crate.flags = enabled ? DRAW_COLLISION_MASK : 0;
+		AP_TrapLevelInstances(&entry, 1);
+		// The cup's storage can be reused before the next hub load request.
+		crate.flags ^= DRAW_COLLISION_MASK;
+		LoadMap();
+		AP_TrapReceive(AP_TRAP_EMPTY_CRATES);
+		Frames(8000);
+		CTR_TEST_CHECK_EQ(AP_TrapSuppressCrateReward(&player), enabled, "use the post-filter result");
+	}
+	AP_TrapLevelInstances(NULL, 1);
+}
+
 static void TestAddedCrates(void)
 {
 	CTR_TEST_SECTION("Empty Crates on a custom course without level crates");
@@ -500,6 +522,7 @@ static void TestPartialDrift(void)
 
 int main(void)
 {
+	TestPublishedCrates();
 	TestAddedCrates();
 	TestChaosPermission();
 	TestChaosCamera();

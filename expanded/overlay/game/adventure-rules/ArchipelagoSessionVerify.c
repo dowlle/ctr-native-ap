@@ -38,6 +38,7 @@ static void HostVerifyReset(void)
 {
 	memset(&s_verify, 0, sizeof(s_verify));
 	ap_vf_have = 0;
+	ap_vf_last_success[0] = 0;
 	ap_vf_wait_last_reachable = ap_vf_wait_last_keys = -1;
 }
 

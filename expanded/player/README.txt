@@ -1,5 +1,5 @@
-CTR Archipelago 0.4.0-alpha2
-ALPHA 2 | TESTING ONLY | Windows, Linux and Steam Deck
+CTR Archipelago 0.4.0-alpha3
+ALPHA 3 | TESTING ONLY | Windows, Linux and Steam Deck
 
 Expect bugs. Progression may break and saves may be incompatible with
 later builds. Use a fresh folder, a new room and a new save slot.
@@ -25,7 +25,7 @@ Start here
 
 For a hosted game
 
-Use the paired alpha2 ctr.apworld when generating and hosting a new room.
+Use the paired alpha3 ctr.apworld when generating and hosting a new room.
 The optional Crash.Team.Racing.yaml template targets Archipelago 0.6.8.
 Use a separate AP installation or profile for testing. Avoid loading two
 copies of the CTR world. Ask the host for the server, port, slot name and
