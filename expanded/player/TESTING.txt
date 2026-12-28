@@ -1,5 +1,5 @@
-CTR Archipelago 0.4.0-alpha3
-ALPHA 3 | TESTING ONLY
+CTR Archipelago 0.4.0-alpha4
+ALPHA 4 | TESTING ONLY
 
 Keep your current installation and saves separate. Report any issue that
 blocks progress with the seed, mode, OS and steps to reproduce it.
@@ -14,6 +14,12 @@ A short first session
    that the race and rewards stayed recorded without a duplicate.
 
 Pick another test
+
+Gem Stone Valley
+Drive in from N. Sanity Beach, then try Travel. Check that the doors and
+pad requirements appear. Save in the Valley and reopen the same slot.
+If Slide Coliseum is on a Valley pad, try returning after a CTR or relic
+win. If the game closes, keep CTR Archipelago.log and the previous log.
 
 Driving upgrades
 Try Standard for shared upgrades or Full Adventure for separate upgrades

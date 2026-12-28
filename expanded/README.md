@@ -13,7 +13,7 @@ bash expanded/prepare-engine.sh ../ctr-expanded-ap-engine
 bash ap/vendor/fetch-deps.sh
 cmake -S ../ctr-expanded-ap-engine -B ../ctr-expanded-ap-build \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-  -DCRASH_TEAM_RACING_EXPANDED_VERSION=0.4.0-alpha3 \
+  -DCRASH_TEAM_RACING_EXPANDED_VERSION=0.4.0-alpha4 \
   -DCMAKE_C_FLAGS=-m32 -DCMAKE_CXX_FLAGS=-m32 \
   -DCTR_EXPANDED_AP=ON -DCTR_AP_NATIVE_DIR="$PWD" \
   -DCTR_AP_TEST_DEFAULTS=OFF
@@ -26,7 +26,7 @@ The version probe runs the actual executable and is excluded from that headless 
 
 ## Review the engine changes
 
-- The upstream revision is `733cb23853d84623a577d769357c080baf7560b9` in `thecodingbob/ctr-expanded`. The assembled alpha engine tree is `edeb7ccc0feec78c31f0308fc8f5b862128167b9`. Compare it with the tree printed by the preparation script.
+- The upstream revision is `733cb23853d84623a577d769357c080baf7560b9` in `thecodingbob/ctr-expanded`. The assembled alpha engine tree is `65280ed06065b97818c67044391f9cbabf5e2a25`. Compare it with the tree printed by the preparation script.
 - `patches/` holds the changes to existing Expanded files. These cover the build, menus, platform integration, event callbacks and tests. Preparation uses Git's index and checks patch whitespace.
 - `overlay/` holds new sources and tests at their paths relative to the engine root. Start in `game/adventure-rules/ArchipelagoSession.c` for the room lifecycle and `game/230/MM_Archipelago.c` for the menu.
 - In the prepared engine directory, use `git diff --cached` to review all changes relative to the pinned revision. The script makes no commits. Keep contributions to upstream separate from AP integration work.

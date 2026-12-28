@@ -4191,7 +4191,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  }
  
 diff --git a/game/MAIN/MainPools.c b/game/MAIN/MainPools.c
-index 127b3f8855e678332833a09c4a9039b17c6f106d..422fc5eaa53d2abb6cb451c8e6fe9cbc22507448 100644
+index 127b3f8855e678332833a09c4a9039b17c6f106d..fcea70a38afbfe549ec3c617ad1f3824ef80cf6c 100644
 --- a/game/MAIN/MainPools.c
 +++ b/game/MAIN/MainPools.c
 @@ -1,5 +1,11 @@
@@ -4206,7 +4206,18 @@ index 127b3f8855e678332833a09c4a9039b17c6f106d..422fc5eaa53d2abb6cb451c8e6fe9cbc
  #include <race_field.h>
  #include <game/adventure-rules/AdventureSession.h>
  #include <platform/custom-tracks/native_track_library.h>
-@@ -62,6 +68,12 @@ static void MainInit_GetPoolSpecs(struct GameTracker *gGT, struct MainInitPoolSp
+@@ -52,7 +58,9 @@ static void MainInit_GetPoolSpecs(struct GameTracker *gGT, struct MainInitPoolSp
+ 	const int extraRankDigits = sdata->loadedRaceFieldSize >= 10 ? gGT->numPlyrCurrGame : 0;
+ 	// Each extra kart can use an instance for itself and another for its wake.
+ 	int instanceCount = (renderBucketSize >> 5) * objectScale + 2 * extraRacers + extraRankDigits;
+-	if (AdventureSession_IsCustom())
++	// Hosted hubs also draw custom requirements and prizes. The Valley can
++	// exhaust the retail pool before the second door leaf is created.
++	if (AdventureSession_IsCustom() || ((gameMode & ADVENTURE_ARENA) && AdventureSession_HasPadHost()))
+ 	{
+ 		instanceCount += MAIN_INIT_CUSTOM_ADVENTURE_INSTANCES;
+ 	}
+@@ -62,6 +70,12 @@ static void MainInit_GetPoolSpecs(struct GameTracker *gGT, struct MainInitPoolSp
  		u32 available = CUSTOM_TRACK_MAX_INSTANCE_POOL - instanceCount;
  		instanceCount += (int)(gGT->level1->numInstances < available ? gGT->level1->numInstances : available);
  	}
