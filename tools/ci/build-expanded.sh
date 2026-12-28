@@ -17,7 +17,7 @@ if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
 fi
 mkdir -- "$work"
 work=$(cd "$work" && pwd)
-# "v0.4.0-alpha3" in the header, "0.4.0-alpha3" for Expanded.
+# "v0.4.0-alpha4" in the header, "0.4.0-alpha4" for Expanded.
 version=$(sed -n 's/^#define CTR_AP_VERSION "v\(.*\)"$/\1/p' ap/ap_version.h)
 [ -n "$version" ] || { echo 'No CTR_AP_VERSION in ap/ap_version.h' >&2; exit 1; }
 
