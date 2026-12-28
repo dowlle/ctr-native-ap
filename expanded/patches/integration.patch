@@ -1,10 +1,10 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 1d80c48b4d2318836b0d5da4253733ee00e0ae71..2da2d1f8b898d34a8ebe822ca1055afc9fc8c87e 100644
+index 756d1f81205abffab665fadba2822ac88a698857..e6f2179f12b515476ba1d57eccd9203d8d1a8ccb 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -198,6 +198,11 @@ endif()
+@@ -230,6 +230,11 @@ endif()
  ctr_native_apply_common_options(crash_team_racing_expanded)
- target_link_libraries(crash_team_racing_expanded SDL3::SDL3 tomlc17 ctr_native_io)
+ target_link_libraries(crash_team_racing_expanded SDL3::SDL3 tomlc17 ctr_migrations)
  include("${CMAKE_CURRENT_LIST_DIR}/cmake/CtrNativeTrackTools.cmake")
 +# Archipelago transport, off by default. See cmake/ArchipelagoTransport.cmake.
 +option(CTR_EXPANDED_AP "Link the Archipelago network transport from CTR_AP_NATIVE_DIR" OFF)
@@ -15,10 +15,10 @@ index 1d80c48b4d2318836b0d5da4253733ee00e0ae71..2da2d1f8b898d34a8ebe822ca1055afc
      target_link_options(crash_team_racing_expanded PRIVATE -static-libgcc)
  endif()
 diff --git a/docs/features/OPTIONS.md b/docs/features/OPTIONS.md
-index e2e9328c7d4cee8239159af3f448f639aa22e76d..88eb0599fe26103b723ca5d07bd3d741d43ebef9 100644
+index 8326427bd937dfbc847eae8e04a7383b890cd940..ff05b80531439aacbf81b6e635c8aa6de1c38743 100644
 --- a/docs/features/OPTIONS.md
 +++ b/docs/features/OPTIONS.md
-@@ -114,6 +114,7 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
+@@ -153,6 +153,7 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
  | Key                       | Values           | Description                                                                                                                                                                                                                                                                                                                                                                   |
  |---------------------------|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
  | `skip_intro`              | `true` / `false` | Skip boot intros and go straight into main menu                                                                                                                                                                                                                                                                                                                               |
@@ -26,10 +26,10 @@ index e2e9328c7d4cee8239159af3f448f639aa22e76d..88eb0599fe26103b723ca5d07bd3d741
  | `skip_podium_ceremonies`  | `true` / `false` | Skip post-event podium ceremonies                                                                                                                                                                                                                                                                                                                                             |
  | `expanded_modes`          | `true` / `false` | Offer standalone Relic Race, CTR Challenge and Crystal Challenge events in Arcade, **Custom** cups in Cup selection (create, edit, play or delete them; saved in the `custom-cups/` folder next to `config.ini`), and the **Regular / Chaos** choice with its [rules setup](CHAOS.md) when starting Arcade, VS and Battle. Adventure offers Chaos through `expanded_options`. |
  | `engine_selection`        | `true` / `false` | Choose an engine class independently of the character with L1/R1 during character selection. Available classes are Balanced, Acceleration, Speed, Turn and Maxed Out; Adventure profiles save each player's selection.                                                                                                                                                        |
-@@ -135,9 +136,14 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
- | Key                           | Values                               | Description                                                                                                                                                                                       |
- |-------------------------------|--------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+@@ -177,9 +178,14 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
  | `kart_count`                  | `2`–`16`                             | Request a total field size including humans in ordinary Arcade and Adventure races and cups. The eligible bot roster and the starting grid can reduce the field; human players are never removed. |
+ | `starting_position`           | `1`–`kart_count` (default `1`) | Choose player one's Arcade grid position. In cups this applies only to the first race. Smaller fields use the last available position if needed. Adventure keeps its own grid. |
+ | `crate_respawn`               | `0s`–`10s` in 0.5s steps, then `Never` | Delay before weapon and fruit crates regrow. The default is `1s`. Zero starts the 16-tick growth immediately. Time crates stay single-use. |
 +| `arcade_drift_boosts`         | `1`–`5` (default `3`)                | Timed boost attempts per drift in Arcade races. The fourth and fifth add reserves at the third boost's fire level.                                                                                |
  | `bot_selection_mode`          | `Vanilla` / `R. unlocked` / `R. all` | Choose the normal Arcade and Adventure bot roster; boss races and the Purple Gem Cup remain fixed                                                                                                 |
  | `auto_end_when_others_finish` | `true` / `false`                     | End the race once every other racer has arrived                                                                                                                                                   |
@@ -42,7 +42,7 @@ index e2e9328c7d4cee8239159af3f448f639aa22e76d..88eb0599fe26103b723ca5d07bd3d741
  
  | Key                           | Values           | Description                                                                                              |
 diff --git a/main.c b/main.c
-index e1bb7e8dcaaac9be0d9cda4a111917cf5a5280bc..c7c70b1660e1da5b7cc41d3030013b359c7751e5 100644
+index 67ea89b42e9b762208e0eae37ed73070e883c9aa..d9af180350c404f7343958680e5d90e43574f25f 100644
 --- a/main.c
 +++ b/main.c
 @@ -29,6 +29,11 @@
@@ -57,7 +57,7 @@ index e1bb7e8dcaaac9be0d9cda4a111917cf5a5280bc..c7c70b1660e1da5b7cc41d3030013b35
  #include "platform/native_renderer.h"
  #include "platform/native_replay_scheduler.h"
  #include "platform/native_savestate.h"
-@@ -216,6 +221,15 @@ int main(int argc, char *argv[])
+@@ -224,6 +229,15 @@ int main(int argc, char *argv[])
  		return NativeConsole_Return(1);
  	}
  
@@ -72,8 +72,8 @@ index e1bb7e8dcaaac9be0d9cda4a111917cf5a5280bc..c7c70b1660e1da5b7cc41d3030013b35
 +#endif
  	if (!NativeRom_Startup(NativeAssets_GetAssetDir(), stdin, stderr)) { return 1; }
  	atexit(NativeRom_UnmountAll);
- 
-@@ -265,7 +279,11 @@ int main(int argc, char *argv[])
+ 	for (int id = 0; id < NATIVE_DISC_IMAGE_COUNT; id++)
+@@ -279,7 +293,11 @@ int main(int argc, char *argv[])
  		NativeAudio_BeginOpenDevice();
  		// The preload worker has exclusive use of the disc cursors during platform setup.
  		NativeAudio_BeginVoicePreload();
@@ -86,7 +86,7 @@ index e1bb7e8dcaaac9be0d9cda4a111917cf5a5280bc..c7c70b1660e1da5b7cc41d3030013b35
  	}
  
 diff --git a/resources/text/en/expanded.toml b/resources/text/en/expanded.toml
-index b478dfbc86694c78d4b3f1a6ac519009acaedf7f..777c0f4e0925b3accf2bc94d257cd36ab0fac914 100644
+index 4a27dc1b62a8240965956f2b6ecaea6ba8b44889..5db0197996e4353e2d646a0e81ee75b9db9c65b5 100644
 --- a/resources/text/en/expanded.toml
 +++ b/resources/text/en/expanded.toml
 @@ -1,4 +1,5 @@
@@ -95,7 +95,7 @@ index b478dfbc86694c78d4b3f1a6ac519009acaedf7f..777c0f4e0925b3accf2bc94d257cd36a
  CONTENT_FIND_CHARACTERS = "LOOKING FOR CHARACTERS"
  CONTENT_REVIEW_CHARACTERS = "REVIEW CHARACTERS"
  CONTENT_REVIEW_ADVENTURE = "REVIEW ADVENTURE"
-@@ -198,6 +199,9 @@ CONFIG_GRAVITY_MULTIPLIER = "GRAVITY"
+@@ -207,6 +208,9 @@ CONFIG_GRAVITY_MULTIPLIER = "GRAVITY"
  CONFIG_TURN_MULTIPLIER = "TURNING"
  CONFIG_JUMP_MULTIPLIER = "JUMP"
  CONFIG_RESERVE_MULTIPLIER = "TURBO RESERVES"

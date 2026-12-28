@@ -1178,7 +1178,7 @@ static void Solo_DrawPreset(int rows, u32 *ot)
 	{
 		const int y = FullScreenMenu_RowY(2 + notes + i, lines);
 		FullScreenMenu_CallDrawRow(Solo_DrawRow, NULL, i, y, i == selected, ot);
-		if (i == selected) { FullScreenMenu_DrawRowHighlight(GAME_TRACKER, ot, y); }
+		if (i == selected) { FullScreenMenu_DrawRowHighlight(GAME_TRACKER, ot, y, 1); }
 	}
 	FullScreenMenu_DrawTitle(Solo_Title(), lines, 0, ot);
 	FullScreenMenu_DrawFrame(lines);

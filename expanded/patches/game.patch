@@ -48,7 +48,7 @@ index 867c4169ff12f6f5399d3bb1ea4062f706b67eb0..d4bc5981a3e6e4e81d5d1be7af926ebf
  				MainRaceTrack_RequestLoad(returnGT->prevLEV); // Adventure hub.
  			}
 diff --git a/game/222.c b/game/222.c
-index 753c3f6847483ec0f6f741a6442a2420249cdf69..d87c96e06bffa9e9b7273533316ac693bc99c649 100644
+index 7687336d4d2a144cd1d9cb5cac7fb4931f8f043a..acc3bf93335b8fd4226814a24b6ea247fc65bfb6 100644
 --- a/game/222.c
 +++ b/game/222.c
 @@ -1,5 +1,8 @@
@@ -58,9 +58,9 @@ index 753c3f6847483ec0f6f741a6442a2420249cdf69..d87c96e06bffa9e9b7273533316ac693
 +#include <game/adventure-rules/ArchipelagoSession.h>
 +#endif
  #include <character_icon.h>
- #include "UI/UI_ResultGrid.h"
+ #include "UI/rank/UI_ResultGrid.h"
  
-@@ -344,6 +347,9 @@ void AA_EndEvent_DrawMenu(void)
+@@ -349,6 +352,9 @@ void AA_EndEvent_DrawMenu(void)
  				hudWork = gameHudR;
  				hudWork->depthBiasNormal = 1;
  
@@ -70,7 +70,7 @@ index 753c3f6847483ec0f6f741a6442a2420249cdf69..d87c96e06bffa9e9b7273533316ac693
  				hudToken = GAME_TOKEN;
  				hudWork->matrix.t[1] = letterRPositionY;
  				if (hudToken != NULL)
-@@ -530,7 +536,7 @@ void AA_EndEvent_DrawMenu(void)
+@@ -535,7 +541,7 @@ void AA_EndEvent_DrawMenu(void)
  		}
  		else
  		{
@@ -79,7 +79,7 @@ index 753c3f6847483ec0f6f741a6442a2420249cdf69..d87c96e06bffa9e9b7273533316ac693
  		}
  
  		// If you do not "Press X to continue"
-@@ -601,6 +607,17 @@ race_won:
+@@ -599,6 +605,17 @@ race_won:
  		return;
  	}
  	RECTMENU_ClearInput();
@@ -97,7 +97,7 @@ index 753c3f6847483ec0f6f741a6442a2420249cdf69..d87c96e06bffa9e9b7273533316ac693
  	GAME_FRAMES_SINCE_RACE_ENDED = 0;
  	gameNumIconsEOR = 1;
  	{
-@@ -647,6 +664,13 @@ race_won:
+@@ -645,6 +662,13 @@ race_won:
  				else
  				{
  					GAME_TRACKER->podiumRewardID = STATIC_BIG1;
@@ -111,7 +111,7 @@ index 753c3f6847483ec0f6f741a6442a2420249cdf69..d87c96e06bffa9e9b7273533316ac693
  				}
  			}
  
-@@ -662,6 +686,15 @@ race_won:
+@@ -660,6 +684,15 @@ race_won:
  		}
  	}
  
@@ -128,7 +128,7 @@ index 753c3f6847483ec0f6f741a6442a2420249cdf69..d87c96e06bffa9e9b7273533316ac693
  	// letters were collected between them, the track's CTR token.
  	if (AdventureSession_GrantPad(ADV_EVENT_TROPHY_RACE, AdventureSession_PadOfLevel(GAME_TRACKER->levelID), 0))
 diff --git a/game/223.c b/game/223.c
-index 5f5292602039e9518e98960569fe0a6b35be7042..cb8ac310fd9b2d3604a1bcbeff2239639bf930cf 100644
+index d2e3d81adabd33547e17e92f9f3981b5a56c91b0..eb8a091b43d3b53590804a9668aded3b27b69e39 100644
 --- a/game/223.c
 +++ b/game/223.c
 @@ -1,5 +1,9 @@
@@ -140,8 +140,8 @@ index 5f5292602039e9518e98960569fe0a6b35be7042..cb8ac310fd9b2d3604a1bcbeff223963
 +#endif
  #include <character_icon.h>
  
- extern struct RectMenu menuArcadeRaceEnd;
-@@ -81,6 +85,16 @@ void RR_EndEvent_UnlockAward(void)
+ enum RelicRaceEndMenuConstants
+@@ -79,6 +83,16 @@ void RR_EndEvent_UnlockAward(void)
  	{
  		return;
  	}
@@ -158,7 +158,7 @@ index 5f5292602039e9518e98960569fe0a6b35be7042..cb8ac310fd9b2d3604a1bcbeff223963
  	const int tier = MainGameEnd_RelicTier(gGT, MainGameEnd_GradeDriver(gGT));
  	bool newSapphire;
  	const int highest = AdventureSession_GrantRelics(AdventureSession_PadOfLevel(gGT->levelID), tier, &newSapphire);
-@@ -298,6 +312,15 @@ void RR_EndEvent_DrawMenu(void)
+@@ -296,6 +310,15 @@ void RR_EndEvent_DrawMenu(void)
  	textColor = (GAME_TRACKER->timer & 1) ? (JUSTIFY_CENTER | ORANGE) : (JUSTIFY_CENTER | WHITE);
  
  	// The relic instance is created with its sapphire color.
@@ -174,7 +174,7 @@ index 5f5292602039e9518e98960569fe0a6b35be7042..cb8ac310fd9b2d3604a1bcbeff223963
  	if ((GAME_TRACKER->gameMode1 & ADVENTURE_MODE) != 0)
  	{
  		if (CHECK_ADV_BIT(GAME_ADV_PROGRESS.rewards, GAME_TRACKER->levelID + ADV_REWARD_FIRST_PLATINUM_RELIC))
-@@ -519,6 +542,7 @@ draw_relic_done:
+@@ -517,6 +540,7 @@ draw_relic_done:
  						// The all-crates bonus is the team's, so the visible deduction
  						// comes off the clock the screen and high score entry report.
  						driver->timeElapsedInRace -= RR_RACE_TIME_ONE_SECOND;
@@ -182,7 +182,7 @@ index 5f5292602039e9518e98960569fe0a6b35be7042..cb8ac310fd9b2d3604a1bcbeff223963
  						OtherFX_Play(RR_COUNTDOWN_TICK_SFX, 1);
  					}
  
-@@ -561,9 +585,18 @@ skip_countdown:
+@@ -559,9 +583,18 @@ skip_countdown:
  
  draw_relic_awarded:
  {
@@ -204,7 +204,7 @@ index 5f5292602039e9518e98960569fe0a6b35be7042..cb8ac310fd9b2d3604a1bcbeff223963
  }
  
  skip_relic_awarded:
-@@ -630,7 +663,21 @@ skip_new_high_score:
+@@ -628,7 +661,21 @@ skip_new_high_score:
  
  	    ((GAME_TRACKER->gameModeEnd & NEW_HIGH_SCORE) == 0))
  	{
@@ -228,24 +228,10 @@ index 5f5292602039e9518e98960569fe0a6b35be7042..cb8ac310fd9b2d3604a1bcbeff223963
  		DecalFont_DrawLine(GAME_LANGUAGE_STRINGS[LNG_PRESS_TO_CONTINUE], promptPos.x, promptPos.y, FONT_BIG, JUSTIFY_CENTER | ORANGE);
  
 diff --git a/game/226/226_00_DrawLevelOvr1P.c b/game/226/226_00_DrawLevelOvr1P.c
-index 807c91fe91c42f04e62e1e0479f6796174c6fbb4..8e02575dea98c48224eb13897199dd1e9135d5ef 100644
+index c6cb191b94184b7f239b970c127f3c231bdef7c4..7dbcaa66b22ce8eb5dfa9fbeef2e66f735c138ad 100644
 --- a/game/226/226_00_DrawLevelOvr1P.c
 +++ b/game/226/226_00_DrawLevelOvr1P.c
-@@ -1434,9 +1434,11 @@ static int DrawLevelOvr1P_NclipProjected(const struct DrawLevelOvr1PScratchVerte
- 		const NativeProjectionVertex a = LevelScreen_Read(vertex0->posScreen);
- 		const NativeProjectionVertex b = LevelScreen_Read(vertex1->posScreen);
- 		const NativeProjectionVertex c = LevelScreen_Read(vertex2->posScreen);
--		return (s32)NativeProjection_Area(&a, &b, &c);
-+		const s32 area = (s32)NativeProjection_Area(&a, &b, &c);
-+		return CameraView_Mirrored(NULL) ? -area : area;
- 	}
--	return NativeGte_NclipProjectedTriangle(vertex0->posScreen, vertex1->posScreen, vertex2->posScreen);
-+	const s32 nclip = NativeGte_NclipProjectedTriangle(vertex0->posScreen, vertex1->posScreen, vertex2->posScreen);
-+	return CameraView_Mirrored(NULL) ? -nclip : nclip;
- }
- 
- static u32 DrawLevelOvr1P_PackProjectedSxy(const struct DrawLevelOvr1PScratchVertex *projected)
-@@ -2621,7 +2623,8 @@ static s32 DrawLevelOvr1P_ProjectClipTriangle(struct DrawLevelOvr1PScratchVertex
+@@ -2574,7 +2574,8 @@ static s32 DrawLevelOvr1P_ProjectClipTriangle(struct DrawLevelOvr1PScratchVertex
  		{
  			v[i] = LevelScreen_Clip(&projected[indices[i]], &source[i], dst[i].posScreen, &points[i]);
  		}
@@ -255,7 +241,7 @@ index 807c91fe91c42f04e62e1e0479f6796174c6fbb4..8e02575dea98c48224eb13897199dd1e
  	}
  	CTR_GteLoadSV3(&source[0], &source[1], &source[2]);
  	for (int i = 0; i < 3; i++)
-@@ -2636,7 +2639,7 @@ static s32 DrawLevelOvr1P_ProjectClipTriangle(struct DrawLevelOvr1PScratchVertex
+@@ -2589,7 +2590,7 @@ static s32 DrawLevelOvr1P_ProjectClipTriangle(struct DrawLevelOvr1PScratchVertex
  	s32 nclip;
  	gte_nclip();
  	gte_stopz(&nclip);
@@ -264,11 +250,23 @@ index 807c91fe91c42f04e62e1e0479f6796174c6fbb4..8e02575dea98c48224eb13897199dd1e
  }
  
  static int Ovr226_800aac00_EmitClipRecordGT3(struct PushBuffer *pb, struct PrimMem *primMem, u32 *otEntry, const struct DrawLevelOvr1PScratchVertex *projected,
+@@ -3349,6 +3350,11 @@ static u32 DrawLevelOvr1P_SelectDirectMask(const struct QuadBlock *block, const
+ 	{
+ 		NativeGte_NclipProjectedQuad(a, b, c, d, &primary, &secondary);
+ 	}
++	if (CameraView_Mirrored(NULL))
++	{
++		primary = -primary;
++		secondary = -secondary;
++	}
+ 	const u32 drawOrderLow = DrawLevelOvr1P_GetActiveDrawOrderLow();
+ 	u32 directMask = DrawLevelOvr1P_SelectDirectBit(primary, tableWord, drawOrderLow, 1, DRAW_LEVEL_OVR1P_DIRECT_TRI_PRIMARY);
+ 	directMask |= DrawLevelOvr1P_SelectDirectBit(secondary, tableWord, drawOrderLow, 0, DRAW_LEVEL_OVR1P_DIRECT_TRI_SECONDARY);
 diff --git a/game/230.c b/game/230.c
-index b9bc91023daf88f280c06f56d1da9d17d78264dd..d631d992e207d70c5c5031cb8e4dbdfad7cf6b7b 100644
+index 375abea69417af69eda52a12116a8ac0bdbbbf04..5f6740a2af0c25ece6cece1e462496bea2b383cb 100644
 --- a/game/230.c
 +++ b/game/230.c
-@@ -235,9 +235,15 @@
+@@ -236,9 +236,15 @@
  #include "230/custom-content/MM_CustomContent.c"
  #include "230/custom-characters/MM_CustomCharacters.c"
  #include "230/config/MM_ProfileMenu.c"
@@ -284,7 +282,7 @@ index b9bc91023daf88f280c06f56d1da9d17d78264dd..d631d992e207d70c5c5031cb8e4dbdfa
  #include "230/MM_MenuFlow.c"
  #include "230/chaos/MM_Chaos.c"
  #include "230/chaos/MM_ChaosTestRace.c"
-@@ -254,6 +260,9 @@
+@@ -255,6 +261,9 @@
  #include "230/MM_OxideModel.c"
  #include "230/menu-helpers/MM_ModelPreview.c"
  #include "230/character-select/MM_Characters.c"
@@ -360,7 +358,7 @@ index 810e4092db420c665c67848c1787a5a68ea2c8e9..0f91cbe91124bb90611123e0aad2a3a8
  	case LNG_ADVENTURE:
  	{
 diff --git a/game/230/MM_Title.c b/game/230/MM_Title.c
-index e0d3f4dfd041d23787bb67a43a153254ac637ad7..b10b01342f6a9020596046c8dedbda83b8c2a178 100644
+index e0d3f4dfd041d23787bb67a43a153254ac637ad7..97aabe435f83994d55d5fb40bd19c8bd38dfb6fb 100644
 --- a/game/230/MM_Title.c
 +++ b/game/230/MM_Title.c
 @@ -3,6 +3,18 @@
@@ -421,8 +419,68 @@ index e0d3f4dfd041d23787bb67a43a153254ac637ad7..b10b01342f6a9020596046c8dedbda83
  	// adventure save/load
  	case MM_EXIT_ROUTE_ADV_LOAD:
  
+@@ -611,7 +641,8 @@ void MM_Title_Init(void)
+ 	    (GAME_TRACKER->modelPtr[STATIC_RINGTOP] != 0) &&
+ 
+ 	    // IntroCam ptr exists
+-	    (GAME_TRACKER->level1->ptrSpawnType1->count > 2))
++	    GAME_TRACKER->level1->ptrSpawnType1 != NULL &&
++	    (GAME_TRACKER->level1->ptrSpawnType1->count > ST1_CAMERA_PATH))
+ 	{
+ 		// freecam mode
+ 		GAME_TRACKER->cameraDC[0].cameraMode = CAMERA_MODE_FREECAM;
+diff --git a/game/230/character-select/MM_Characters.c b/game/230/character-select/MM_Characters.c
+index 3abaa3d8fadc9412339ba5a08cc314773f3d6c9a..151ba99c079e19052504087ab283caee4c4c75a3 100644
+--- a/game/230/character-select/MM_Characters.c
++++ b/game/230/character-select/MM_Characters.c
+@@ -1102,11 +1102,12 @@ static inline u8 MM_Characters_ScaleColor(u8 color)
+ }
+ 
+ #include "MM_CharacterSelectShared.c"
+-static void MM_Characters_DrawPortrait(int character, RECT cell, Color color, const struct MM_CharacterIconLayout *layout)
++static void MM_Characters_DrawIcon(struct Icon *icon, RECT cell, Color color, const struct MM_CharacterIconLayout *layout, u32 *ot)
+ {
+-	struct Icon *icon = LOAD_GetCharacterIcon(MM_Characters_GetReference(character));
+ 	if (!icon)
+ 	{
++		DecalFont_DrawLineOT("?", cell.x + cell.w / 2, cell.y + (cell.h - data.font_charPixHeight[FONT_SMALL]) / 2,
++		                     FONT_SMALL, JUSTIFY_CENTER | GRAY, ot);
+ 		return;
+ 	}
+ 	struct GameTracker *gGT = GAME_TRACKER;
+@@ -1114,12 +1115,18 @@ static void MM_Characters_DrawPortrait(int character, RECT cell, Color color, co
+ 	cell.y += FP_MULT(MM_CHARACTER_SELECT_ICON_DECAL_OFFSET_Y, layout->scale);
+ 	cell.w = layout->portraitWidth;
+ 	cell.h = FP_MULT(icon->texLayout.v2 - icon->texLayout.v0, layout->scale);
+-	DecalHUD_DrawFramedIcon(icon, cell, &gGT->backBuffer->primMem, gGT->pushBuffer_UI.ptrOT, color, TRANS_50_DECAL);
++	DecalHUD_DrawFramedIcon(icon, cell, &gGT->backBuffer->primMem, ot, color, TRANS_50_DECAL);
++}
++
++static void MM_Characters_DrawPortrait(int character, RECT cell, Color color, const struct MM_CharacterIconLayout *layout)
++{
++	struct Icon *icon = LOAD_GetCharacterIcon(MM_Characters_GetReference(character));
++	MM_Characters_DrawIcon(icon, cell, color, layout, GAME_TRACKER->pushBuffer_UI.ptrOT);
+ }
+ 
+-static void MM_Characters_DrawHighlight(int playerIndex, RECT cell, const struct MM_CharacterIconLayout *layout)
++static void MM_Characters_DrawHighlight(int playerIndex, RECT cell, const struct MM_CharacterIconLayout *layout, bool roster)
+ {
+-	if (MM_Characters_IsConfirmed(playerIndex))
++	if (!roster && MM_Characters_IsConfirmed(playerIndex))
+ 	{
+ 		return;
+ 	}
+@@ -1362,7 +1369,7 @@ outerPlayerLoopComplete:
+ 	{
+ 		const int playerIcon = iconPerPlayer[playerIndex];
+ 		RECT cell = MM_Characters_CellRect(&icons, playerIcon, &MM_ACTIVE_CHARACTER_SELECT_META[playerIcon]);
+-		MM_Characters_DrawHighlight(playerIndex, cell, &icons);
++		MM_Characters_DrawHighlight(playerIndex, cell, &icons, false);
+ 		MM_Characters_DrawName(playerIndex, playerIcon);
+ 		MM_CHARACTER_SELECT_ANGLE[playerIndex] += MM_CHARACTER_SELECT_SPIN_STEP;
+ 	}
 diff --git a/game/230/character-select/MM_CharactersExpanded.c b/game/230/character-select/MM_CharactersExpanded.c
-index e5f0de641daf6e845974e1df24ef4e002baf409b..116cb87e3f04223740abce585f407fb3772636cb 100644
+index 73a376cc6b86bdb670a8d923388f0dae67a4d16b..4b2b17d327f38e72c544a288f8a1a4920f5548cc 100644
 --- a/game/230/character-select/MM_CharactersExpanded.c
 +++ b/game/230/character-select/MM_CharactersExpanded.c
 @@ -159,6 +159,9 @@ struct MM_CharactersExpandedView
@@ -435,9 +493,9 @@ index e5f0de641daf6e845974e1df24ef4e002baf409b..116cb87e3f04223740abce585f407fb3
  };
  
  static struct MM_CharactersExpandedView MM_CharactersExpanded_View(int playerIndex)
-@@ -448,9 +451,10 @@ static void MM_CharactersExpanded_DrawCursor(int playerIndex, const struct MM_Ch
- 	const int labelY = rect.y + FP_MULT(MM_CHARACTER_SELECT_CURSOR_LABEL_OFFSET_Y, grid->scale);
- 	Widescreen_CompressRect(&rect);
+@@ -444,9 +447,10 @@ static void MM_CharactersExpanded_DrawCursor(int playerIndex, const struct MM_Ch
+ 	const int labelY = rect.y + FP_MULT(MM_CHARACTER_SELECT_CURSOR_LABEL_OFFSET_Y, grid->icons.scale);
+ 
  	Color playerColor;
 -	MM_Characters_AnimateColors((u8 *)&playerColor, playerIndex, (int)(s16)(MM_CHARACTER_SELECT_FLAGS & (u16)(1 << playerIndex)));
 +	const bool confirmed = !view->portrait && MM_Characters_IsConfirmed(playerIndex);
@@ -446,56 +504,26 @@ index e5f0de641daf6e845974e1df24ef4e002baf409b..116cb87e3f04223740abce585f407fb3
 -	if (!MM_Characters_IsConfirmed(playerIndex))
 +	if (!confirmed)
  	{
- 		const int font = grid->scale < FP(1.0) ? FONT_SMALL : FONT_BIG;
- 		DecalFont_DrawLine(MM_PLAYER_NUMBER_STRINGS[playerIndex], rect.x + FP_MULT(MM_CHARACTER_SELECT_CURSOR_LABEL_OFFSET_X, grid->scale),
-@@ -467,11 +471,34 @@ static void MM_CharactersExpanded_DrawIcons(int playerIndex, const struct MM_Cha
+ 		const int font = grid->icons.scale < FP(1.0) ? FONT_SMALL : FONT_BIG;
+ 		DecalFont_DrawLine(MM_PLAYER_NUMBER_STRINGS[playerIndex], rect.x + FP_MULT(MM_CHARACTER_SELECT_CURSOR_LABEL_OFFSET_X, grid->icons.scale),
+@@ -462,6 +466,16 @@ static void MM_CharactersExpanded_DrawIcons(int playerIndex, const struct MM_Cha
  	for (int position = first; position < end; position++)
  	{
  		RECT cell = MM_CharactersExpanded_CellRect(grid, position, view->firstRow);
--		const Color color = MM_CharactersExpanded_IsTaken(position, playerIndex) ? s_expandedTakenColor : MM_CHARACTER_SELECT_NEUTRAL_COLOR;
--		MM_RECTMENU_DRAW_POLY_GT4(LOAD_GetCharacterIcon(MM_Characters_GetReference(view->entries[position])),
-+		bool dimmed;
-+		struct Icon *icon;
 +		if (view->portrait)
 +		{
-+			// A filtered roster maps visible cells to room IDs. Its badge
-+			// sits on top of the icon, in the same compressed cell as the frame.
-+			RECT badgeCell = cell;
-+			if (view->entries) { Widescreen_CompressRect(&badgeCell); }
-+			icon = view->portrait(view->entries ? view->entries[position] : position, &dimmed,
-+			                      view->entries ? &badgeCell : NULL);
-+		}
-+		else
-+		{
-+			dimmed = MM_CharactersExpanded_IsTaken(position, playerIndex);
-+			icon = LOAD_GetCharacterIcon(MM_Characters_GetReference(view->entries[position]));
-+		}
-+		if (!icon)
-+		{
-+			DecalFont_DrawLineOT("?", cell.x + cell.w / 2, cell.y + (cell.h - data.font_charPixHeight[FONT_SMALL]) / 2,
-+			                     FONT_SMALL, JUSTIFY_CENTER | GRAY, gGT->backBuffer->otMem.uiOT);
++			bool dimmed = false;
++			struct Icon *icon = view->portrait(view->entries ? view->entries[position] : position, &dimmed,
++			                                  view->entries ? &cell : NULL);
++			struct GameTracker *gGT = GAME_TRACKER;
++			const Color color = dimmed ? s_expandedTakenColor : MM_CHARACTER_SELECT_NEUTRAL_COLOR;
++			MM_Characters_DrawIcon(icon, cell, color, &grid->icons, gGT->backBuffer->otMem.uiOT);
 +			continue;
 +		}
-+		const Color color = dimmed ? s_expandedTakenColor : MM_CHARACTER_SELECT_NEUTRAL_COLOR;
-+		MM_RECTMENU_DRAW_POLY_GT4(icon,
- 		                          cell.x + FP_MULT(MM_CHARACTER_SELECT_ICON_DECAL_OFFSET_X, grid->scale),
- 		                          cell.y + FP_MULT(MM_CHARACTER_SELECT_ICON_DECAL_OFFSET_Y, grid->scale),
--		                          &gGT->backBuffer->primMem, gGT->pushBuffer_UI.ptrOT, color, color, color, color, TRANS_50_DECAL, grid->scale);
-+		                          &gGT->backBuffer->primMem, view->portrait ? gGT->backBuffer->otMem.uiOT : gGT->pushBuffer_UI.ptrOT,
-+		                          color, color, color, color, TRANS_50_DECAL, grid->scale);
+ 		const Color color = MM_CharactersExpanded_IsTaken(position, playerIndex) ? s_expandedTakenColor : MM_CHARACTER_SELECT_NEUTRAL_COLOR;
+ 		MM_Characters_DrawPortrait(view->entries[position], cell, color, &grid->icons);
  	}
- }
- 
-@@ -479,7 +506,7 @@ static void MM_CharactersExpanded_DrawIcons(int playerIndex, const struct MM_Cha
- static void MM_CharactersExpanded_DrawHighlight(int playerIndex, const struct MM_CharactersExpandedGrid *grid,
-                                                const struct MM_CharactersExpandedView *view)
- {
--	if (MM_Characters_IsConfirmed(playerIndex)) { return; }
-+	if (!view->portrait && MM_Characters_IsConfirmed(playerIndex)) { return; }
- 	struct GameTracker *gGT = GAME_TRACKER;
- 	Color color;
- 	MM_Characters_AnimateColors((u8 *)&color, playerIndex, 0);
-@@ -515,26 +542,55 @@ static void MM_CharactersExpanded_DrawScrollbar(const struct MM_CharactersExpand
+@@ -487,25 +501,53 @@ static void MM_CharactersExpanded_DrawScrollbar(const struct MM_CharactersExpand
  }
  
  // Submitted top layer first: within a UI slot the last primitive is drawn first.
@@ -512,7 +540,7 @@ index e5f0de641daf6e845974e1df24ef4e002baf409b..116cb87e3f04223740abce585f407fb3
 -	MM_CharactersExpanded_DrawScrollbar(&grid, &view);
 -	MM_CharactersExpanded_DrawCursor(playerIndex, &grid, &view);
 -	MM_CharactersExpanded_DrawIcons(playerIndex, &grid, &view, first, end);
--	MM_CharactersExpanded_DrawHighlight(playerIndex, &grid, &view);
+-	MM_Characters_DrawHighlight(playerIndex, MM_CharactersExpanded_CellRect(&grid, view.cursor, view.firstRow), &grid.icons);
 +	const int first = view->firstRow * grid->layout->columns;
 +	int end = first + grid->layout->visibleRows * grid->layout->columns;
 +	if (end > view->count) { end = view->count; }
@@ -520,13 +548,13 @@ index e5f0de641daf6e845974e1df24ef4e002baf409b..116cb87e3f04223740abce585f407fb3
 +	MM_CharactersExpanded_DrawScrollbar(grid, view);
 +	MM_CharactersExpanded_DrawCursor(playerIndex, grid, view);
 +	MM_CharactersExpanded_DrawIcons(playerIndex, grid, view, first, end);
-+	MM_CharactersExpanded_DrawHighlight(playerIndex, grid, view);
++	MM_Characters_DrawHighlight(playerIndex, MM_CharactersExpanded_CellRect(grid, view->cursor, view->firstRow), &grid->icons, view->portrait != NULL);
  	for (int position = first; position < end; position++)
  	{
 -		RECT cell = MM_CharactersExpanded_CellRect(&grid, position, view.firstRow);
+-		RECTMENU_DrawInnerRectWithBorder(&cell, 0, GAME_TRACKER->backBuffer->otMem.uiOT, grid.icons.side, grid.icons.top);
 +		RECT cell = MM_CharactersExpanded_CellRect(grid, position, view->firstRow);
- 		Widescreen_CompressRect(&cell);
- 		RECTMENU_DrawInnerRect(&cell, 0, GAME_TRACKER->backBuffer->otMem.uiOT);
++		RECTMENU_DrawInnerRectWithBorder(&cell, 0, GAME_TRACKER->backBuffer->otMem.uiOT, grid->icons.side, grid->icons.top);
  	}
  }
  
@@ -550,8 +578,7 @@ index e5f0de641daf6e845974e1df24ef4e002baf409b..116cb87e3f04223740abce585f407fb3
 +	const struct MM_CharactersExpandedGrid grid = {
 +		.originX = FULLSCREEN_MENU_TITLE_X - ((layout.columns - 1) * layout.columnStep + MM_CHARACTER_SELECT_ICON_RECT_W) / 2,
 +		.originY = top, .centerX = FULLSCREEN_MENU_TITLE_X,
-+		.cellW = MM_CHARACTER_SELECT_ICON_RECT_W, .cellH = MM_CHARACTER_SELECT_ICON_RECT_H,
-+		.scale = layout.iconScale, .layout = &layout,
++		.cellW = MM_CHARACTER_SELECT_ICON_RECT_W, .icons = MM_Characters_IconLayout(layout.iconScale), .layout = &layout,
 +	};
 +	const struct MM_CharactersExpandedView view = {
 +		.count = list->count, .cursor = cursor, .firstRow = firstRow, .portrait = portrait, .entries = entries,
@@ -564,7 +591,7 @@ index e5f0de641daf6e845974e1df24ef4e002baf409b..116cb87e3f04223740abce585f407fb3
  static void MM_CharactersExpanded_Update(void)
  {
 diff --git a/game/230/config/MM_ConfigMenu.c b/game/230/config/MM_ConfigMenu.c
-index 42d3eb5cc9f1ae9e9fcfdef1b4ceb9c8017d94dd..3743572695205748e98a3c33a39de5b95453e4ab 100644
+index b3743419dc8e35e26951fd074557213d93584619..9ddb060d1b6c98f689d0e364500318a26b788ebb 100644
 --- a/game/230/config/MM_ConfigMenu.c
 +++ b/game/230/config/MM_ConfigMenu.c
 @@ -1,4 +1,14 @@
@@ -663,8 +690,8 @@ index 42d3eb5cc9f1ae9e9fcfdef1b4ceb9c8017d94dd..3743572695205748e98a3c33a39de5b9
 +#endif
  	s_textExportStatus = 0;
  	s_languageMenuOpen = false;
- 	if (Config_IsSection(s_currentSection, CONFIG_SECTION_AUDIO))
-@@ -196,6 +242,9 @@ static bool Config_IsLanguageEntry(const ConfigEntry *entry)
+ 	if (Juke_InEditor()) { Juke_Close(); }
+@@ -197,6 +243,9 @@ static bool Config_IsLanguageEntry(const ConfigEntry *entry)
  
  static bool Config_CanEdit(const ConfigEntry *entry)
  {
@@ -674,7 +701,7 @@ index 42d3eb5cc9f1ae9e9fcfdef1b4ceb9c8017d94dd..3743572695205748e98a3c33a39de5b9
  	if (entry->valuePtr == &g_config.retailTextPriority && !NativeLanguageDisc_HasAnyText())
  	{
  		return false;
-@@ -368,6 +417,134 @@ static void Config_LanguageMenu(const ConfigEntry *entry, struct GameTracker *gG
+@@ -369,6 +418,134 @@ static void Config_LanguageMenu(const ConfigEntry *entry, struct GameTracker *gG
  	                          s_languageChoiceCount, s_languageChoice, Config_DrawLanguageRow, entry, gGT, ot);
  }
  
@@ -809,17 +836,17 @@ index 42d3eb5cc9f1ae9e9fcfdef1b4ceb9c8017d94dd..3743572695205748e98a3c33a39de5b9
  static void MM_MenuProc_Config(struct RectMenu *menu)
  {
  	if (g_config.retailTextPriority != RETAIL_TEXT_PRIORITY_EXPANDED && !NativeLanguageDisc_HasAnyText())
-@@ -378,6 +555,9 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
- 	struct GameTracker *gGT = sdata->gGT;
- 	uint32_t *ot = gGT->backBuffer->otMem.uiOT;
- 	struct GamepadBuffer *pad = &sdata->gGamepads->gamepad[0];
+@@ -386,6 +563,9 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
+ 		if (!active) { MM_MenuProc_Audio(menu); }
+ 		return;
+ 	}
 +#if defined(CTR_EXPANDED_AP)
 +	if (s_apOptionsOpen) { Config_APUpdate(menu, pad, ot); return; }
 +#endif
  	const bool inRomMenu = s_romMenu.page != ROM_CLOSED;
  	if (inRomMenu)
  	{
-@@ -543,6 +723,25 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
+@@ -553,6 +733,25 @@ static void MM_MenuProc_Config(struct RectMenu *menu)
  		if (!inRomMenu && FullScreenMenu_Confirm((u32)pad->buttonsTapped))
  		{
  			const ConfigEntry *selected = entries[menu->rowSelected];
@@ -846,10 +873,10 @@ index 42d3eb5cc9f1ae9e9fcfdef1b4ceb9c8017d94dd..3743572695205748e98a3c33a39de5b9
  			{
  				memset(&s_romMenu, 0, sizeof(s_romMenu));
 diff --git a/game/230/custom-content/MM_ContentImport.c b/game/230/custom-content/MM_ContentImport.c
-index b760a7ef0fb2c9bb617d13cb5ecab58b14667dbb..1fcf44c65b87d5dde03808ab0f7e9b1f614882eb 100644
+index 82f9e3cb4d3f4ea6b8ee264899a70a31e6af9a9d..bbaf8f3a55a82cd4cc0fcad5bf8a7266ce263390 100644
 --- a/game/230/custom-content/MM_ContentImport.c
 +++ b/game/230/custom-content/MM_ContentImport.c
-@@ -362,6 +362,15 @@ static void MM_ContentImport_PrepareFolder(const char *path)
+@@ -363,6 +363,15 @@ static void MM_ContentImport_PrepareFolder(const char *path)
  	else { s_contentImportMessage = error; s_contentImportState = CONTENT_IMPORT_RESULT; }
  }
  
@@ -866,7 +893,7 @@ index b760a7ef0fb2c9bb617d13cb5ecab58b14667dbb..1fcf44c65b87d5dde03808ab0f7e9b1f
  {
  	if (NativeContentImport_StartReview(NativeAssets_GetAssetDir(), path, CustomCharacter_ImportSource, VehPhysForce_IsSlowTerrainType))
 diff --git a/game/230/custom-content/MM_CustomContent.c b/game/230/custom-content/MM_CustomContent.c
-index df428e27a1860cef857db1e4393ca9e46d5e3dcb..164a6e7ceec62184d08ff896688d63c997bf7a10 100644
+index 2fd7c6400f58a127a3ac39b389b6e0c71422290b..d77eab2a9d40fff3f93626e489485b263e94b342 100644
 --- a/game/230/custom-content/MM_CustomContent.c
 +++ b/game/230/custom-content/MM_CustomContent.c
 @@ -14,6 +14,9 @@
@@ -879,39 +906,39 @@ index df428e27a1860cef857db1e4393ca9e46d5e3dcb..164a6e7ceec62184d08ff896688d63c9
  
  CTR_STATIC_ASSERT((int)NATIVE_TRACK_DEFAULT_RETAIL_MUSIC == (int)CRASH_COVE);
  CTR_STATIC_ASSERT((int)NATIVE_TRACK_RETAIL_MUSIC_COUNT == (int)LAB_BASEMENT + 1);
-@@ -37,6 +40,9 @@ enum CustomContentManageRow
- 	CUSTOM_CONTENT_MANAGE_TRACKS,
+@@ -38,6 +41,9 @@ enum CustomContentManageRow
  	CUSTOM_CONTENT_MANAGE_CHARACTERS,
  	CUSTOM_CONTENT_MANAGE_ADVENTURES,
+ 	CUSTOM_CONTENT_MANAGE_MUSIC,
 +#if defined(CTR_EXPANDED_AP)
 +	CUSTOM_CONTENT_MANAGE_AP,
 +#endif
  };
  
  enum CustomContentImportRow
-@@ -86,6 +92,9 @@ static void CustomTracks_CloseDetail(void)
- 
+@@ -90,6 +96,9 @@ static void CustomTracks_CloseDetail(void)
  void MM_CustomContent_ResetNavigation(void)
  {
+ 	MusicFiles_Reset();
 +#if defined(CTR_EXPANDED_AP)
 +	APLists_Close();
 +#endif
  	MM_ContentImport_Reset();
  	CustomTracks_CloseDetail();
  	MM_CustomCharacters_ResetNavigation();
-@@ -107,7 +116,7 @@ static void CustomContent_DrawMenuRow(const void *context, int row, int y, bool
+@@ -111,7 +120,7 @@ static void CustomContent_DrawMenuRow(const void *context, int row, int y, bool
  	const char *const *labels = context;
  	(void)selected;
  	const bool needsEditing = (s_customContentPage == CUSTOM_CONTENT_ROOT && row != 0) ||
--	                          (s_customContentPage == CUSTOM_CONTENT_MANAGE && row == CUSTOM_CONTENT_MANAGE_ADVENTURES);
+-	                          (s_customContentPage == CUSTOM_CONTENT_MANAGE && (row == CUSTOM_CONTENT_MANAGE_ADVENTURES || row == CUSTOM_CONTENT_MANAGE_MUSIC));
 +	                          (s_customContentPage == CUSTOM_CONTENT_MANAGE && row >= CUSTOM_CONTENT_MANAGE_ADVENTURES);
  	FullScreenMenu_DrawRowLabelEnabled(labels[row], !needsEditing || s_customContentEditingEnabled, y, ot);
  }
  
-@@ -565,6 +574,13 @@ b32 MM_CustomContent_Update(struct RectMenu *menu)
- 	struct GameTracker *gGT = sdata->gGT;
- 	uint32_t *ot = gGT->backBuffer->otMem.uiOT;
- 	struct GamepadBuffer *pad = &sdata->gGamepads->gamepad[0];
+@@ -558,6 +567,13 @@ b32 MM_CustomContent_Update(struct RectMenu *menu)
+ 		if (MusicFiles_Update(pad->buttonsTapped, NULL)) { return true; }
+ 		RECTMENU_ClearInputAndTaps();
+ 	}
 +#if defined(CTR_EXPANDED_AP)
 +	if (s_apLists.active)
 +	{
@@ -922,9 +949,9 @@ index df428e27a1860cef857db1e4393ca9e46d5e3dcb..164a6e7ceec62184d08ff896688d63c9
  	if (s_customContentPage == CUSTOM_CONTENT_CHARACTERS)
  	{
  		if (!MM_CustomCharacters_Update(menu, pad, gGT, ot))
-@@ -656,6 +672,9 @@ b32 MM_CustomContent_Update(struct RectMenu *menu)
- 		[CUSTOM_CONTENT_MANAGE_TRACKS] = LANG_GetString(LNG_EXPANDED_CONTENT_TRACKS),
+@@ -651,6 +667,9 @@ b32 MM_CustomContent_Update(struct RectMenu *menu)
  		[CUSTOM_CONTENT_MANAGE_CHARACTERS] = LANG_GetString(LNG_EXPANDED_CONTENT_CHARACTERS),
+ 		[CUSTOM_CONTENT_MANAGE_MUSIC] = LANG_GetString(LNG_EXPANDED_CONTENT_MUSIC),
  		[CUSTOM_CONTENT_MANAGE_ADVENTURES] = LANG_GetString(LNG_EXPANDED_CONTENT_ADVENTURES),
 +#if defined(CTR_EXPANDED_AP)
 +		[CUSTOM_CONTENT_MANAGE_AP] = "AP TRACKS AND YAML",
@@ -933,8 +960,8 @@ index df428e27a1860cef857db1e4393ca9e46d5e3dcb..164a6e7ceec62184d08ff896688d63c9
  	// A folder holds one track or one character.
  	const char *folderItems[] = {
 @@ -687,6 +706,12 @@ b32 MM_CustomContent_Update(struct RectMenu *menu)
- 					sdata->ptrDesiredMenu = MM_AdventureLibrary_Manage(menu);
- 				}
+ 			{
+ 				if (s_customContentEditingEnabled) { MusicFiles_Open(true, NULL); }
  			}
 +#if defined(CTR_EXPANDED_AP)
 +			else if (menu->rowSelected == CUSTOM_CONTENT_MANAGE_AP)
@@ -946,13 +973,13 @@ index df428e27a1860cef857db1e4393ca9e46d5e3dcb..164a6e7ceec62184d08ff896688d63c9
  			{
  				s_customContentPage = CUSTOM_TRACKS_AVAILABLE;
 diff --git a/game/230/menu-helpers/MM_FullScreenMenu.c b/game/230/menu-helpers/MM_FullScreenMenu.c
-index ace161848763c754e7632cf22368f055cf36274f..eb68a83ee4e41e67d8602ea59b876b4e185046b3 100644
+index df45d8a9ae4542a3e618013b2dbaa79ee7465473..0e3161bd6e64d7be39c1001c58fa0bcbab375f5d 100644
 --- a/game/230/menu-helpers/MM_FullScreenMenu.c
 +++ b/game/230/menu-helpers/MM_FullScreenMenu.c
 @@ -85,7 +85,8 @@ static void FullScreenMenu_DrawFrame(int numRows)
- static void FullScreenMenu_DrawRowHighlight(struct GameTracker *gGT, uint32_t *ot, int y)
+ static void FullScreenMenu_DrawRowHighlight(struct GameTracker *gGT, uint32_t *ot, int y, int lines)
  {
- 	RECT sel = {FULLSCREEN_MENU_CONTENT_X, y - 2, FULLSCREEN_MENU_CONTENT_W, 0x0C};
+ 	RECT sel = {FULLSCREEN_MENU_CONTENT_X, y - 2, FULLSCREEN_MENU_CONTENT_W, lines * FULLSCREEN_MENU_ROW_SPACING - 2};
 -	CTR_Box_DrawClearBox(&sel, &sdata->menuRowHighlight_Normal, TRANS_50_DECAL, ot, &gGT->backBuffer->primMem);
 +	Color *color = (s_frameDrawStyle & SELECT_PROFILE_DRAW_STYLE_GREEN) ? &sdata->menuRowHighlight_Green : &sdata->menuRowHighlight_Normal;
 +	CTR_Box_DrawClearBox(&sel, color, TRANS_50_DECAL, ot, &gGT->backBuffer->primMem);
@@ -982,7 +1009,7 @@ index dafd4e3239341f9f50c68551b32170d57d7297b8..452929868c9e81a09b64d71f9de2db0e
  	sps->Union.ThBuckColl.thread = weaponInst->thread;
  	sps->Input1.modelID = weaponInst->model->id;
 diff --git a/game/231/RB_CrateCollision.c b/game/231/RB_CrateCollision.c
-index 114b2fa3a9526512f5bfa5e577071a68daa9c105..160d7cabf3d68bd746c9d4a39fc7b2e09a280e3d 100644
+index e9fdef7049fb14b4260dd94550c5a78d090d873e..e5bbdfdaa9dbf39c75e0be20ecb6558e020cfaf8 100644
 --- a/game/231/RB_CrateCollision.c
 +++ b/game/231/RB_CrateCollision.c
 @@ -1,3 +1,9 @@
@@ -995,7 +1022,7 @@ index 114b2fa3a9526512f5bfa5e577071a68daa9c105..160d7cabf3d68bd746c9d4a39fc7b2e0
  static inline struct Thread *RB_CrateAny_LInC_Birth(const char *debugName)
  {
  	return PROC_BirthWithObject(
-@@ -101,6 +107,9 @@ int RB_CrateWeapon_ThCollide(struct Thread *crateThread, struct Thread *collidin
+@@ -107,6 +113,9 @@ int RB_CrateWeapon_ThCollide(struct Thread *crateThread, struct Thread *collidin
  				driver = collidingTh->object;
  				Chaos_ApplyCrateRules(driver, crateInst);
  			}
@@ -1005,7 +1032,7 @@ index 114b2fa3a9526512f5bfa5e577071a68daa9c105..160d7cabf3d68bd746c9d4a39fc7b2e0
  
  			if ((driver->heldItemID != HELD_ITEM_NONE) && (driver->noItemTimer == 0))
  			{
-@@ -129,6 +138,7 @@ int RB_CrateWeapon_ThCollide(struct Thread *crateThread, struct Thread *collidin
+@@ -135,6 +144,7 @@ int RB_CrateWeapon_ThCollide(struct Thread *crateThread, struct Thread *collidin
  			if (driver->clockReceive == 0 || g_config.allowWeaponsDuringClock)
  			{
  				VehPhysProc_StartItemRoulette(driver);
@@ -1013,7 +1040,7 @@ index 114b2fa3a9526512f5bfa5e577071a68daa9c105..160d7cabf3d68bd746c9d4a39fc7b2e0
  				driver->numTimesHitWeaponBox++;
  
  				driver->PickupTimeboxHUD.cooldown = 5;
-@@ -251,6 +261,8 @@ int RB_CrateFruit_ThCollide(struct Thread *crateThread, struct Thread *colliding
+@@ -257,6 +267,8 @@ int RB_CrateFruit_ThCollide(struct Thread *crateThread, struct Thread *colliding
  			{
  				driver = collidingTh->object;
  				Chaos_ApplyCrateRules(driver, crateInst);
@@ -1022,7 +1049,7 @@ index 114b2fa3a9526512f5bfa5e577071a68daa9c105..160d7cabf3d68bd746c9d4a39fc7b2e0
  
  				driver->PickupWumpaHUD.cooldown = 5;
  				driver->PickupWumpaHUD.numCollected = newWumpa;
-@@ -266,6 +278,8 @@ int RB_CrateFruit_ThCollide(struct Thread *crateThread, struct Thread *colliding
+@@ -272,6 +284,8 @@ int RB_CrateFruit_ThCollide(struct Thread *crateThread, struct Thread *colliding
  			else if ((hitModelID == DYNAMIC_BOMB) || (hitModelID == DYNAMIC_ROCKET) || (hitModelID == DYNAMIC_SHIELD) || (hitModelID == DYNAMIC_SHIELD_GREEN))
  			{
  				driver = ((struct TrackerWeapon *)collidingTh->object)->driverParent;
@@ -1031,7 +1058,7 @@ index 114b2fa3a9526512f5bfa5e577071a68daa9c105..160d7cabf3d68bd746c9d4a39fc7b2e0
  
  				driver->PickupWumpaHUD.cooldown = 5;
  				driver->PickupWumpaHUD.numCollected = newWumpa;
-@@ -399,7 +413,15 @@ int RB_CrateTime_ThCollide(struct Thread *crateThread, struct Thread *driverTh,
+@@ -405,7 +419,15 @@ int RB_CrateTime_ThCollide(struct Thread *crateThread, struct Thread *driverTh,
  			driver->numTimeCrates++;
  			modelID = crateInst->model->id;
  
@@ -1048,7 +1075,7 @@ index 114b2fa3a9526512f5bfa5e577071a68daa9c105..160d7cabf3d68bd746c9d4a39fc7b2e0
  			{
  				GAME_TRACKER->frozenTimeRemaining += 0x3C0;
  				GAME_TRACKER->timeCrateTypeSmashed = 1;
-@@ -418,6 +440,7 @@ int RB_CrateTime_ThCollide(struct Thread *crateThread, struct Thread *driverTh,
+@@ -424,6 +446,7 @@ int RB_CrateTime_ThCollide(struct Thread *crateThread, struct Thread *driverTh,
  				GAME_TRACKER->timeCrateTypeSmashed = 3;
  			}
  
@@ -1493,10 +1520,10 @@ index 3788e5d350ec3ae729ca75184ce261cdc0ccf3d8..ca6216d6ef8934aae65925b23c24aa1e
 +#endif
  }
 diff --git a/game/232/AH_Door.c b/game/232/AH_Door.c
-index d1f8d7d8f7a60b893a06ba89fca485a59b7d3eb7..b4e1e7cba8d3589667eec7c12bc321b6713c0267 100644
+index d3b06e580fe592379b9e0c946dec37fd2a661863..f08e3c505d786cc9daa529936e740c2eda2d6349 100644
 --- a/game/232/AH_Door.c
 +++ b/game/232/AH_Door.c
-@@ -143,7 +143,20 @@ void AH_Door_ThTick(struct Thread *t)
+@@ -148,7 +148,20 @@ void AH_Door_ThTick(struct Thread *t)
  	AH_Requirements_TickOpening(&door->requirements, leaves, &threshold, AH_Door_Facing(doorInst));
  
  	// Each route has its own reward bit, including the two beach doors.
@@ -1518,7 +1545,7 @@ index d1f8d7d8f7a60b893a06ba89fca485a59b7d3eb7..b4e1e7cba8d3589667eec7c12bc321b6
  	distX = CTR_MipsSubLo(threshold.x, driver->instSelf->matrix.t[0]);
  	distY = CTR_MipsSubLo(threshold.y, driver->instSelf->matrix.t[1]);
  	distZ = CTR_MipsSubLo(threshold.z, driver->instSelf->matrix.t[2]);
-@@ -181,8 +194,9 @@ void AH_Door_ThTick(struct Thread *t)
+@@ -186,8 +199,9 @@ void AH_Door_ThTick(struct Thread *t)
  	struct AdventureUnlockProgress unlock = {0};
  	AdventureSession_DoorUnlockProgress(doorIndex, &unlock);
  	const int requiredCount = unlock.needed;
@@ -1529,16 +1556,25 @@ index d1f8d7d8f7a60b893a06ba89fca485a59b7d3eb7..b4e1e7cba8d3589667eec7c12bc321b6
  		if (requiredCount == 1)
  		{
  			if (AH_STORY_REWARDS & ADV_REWARD_HINT_MUST_HAVE_ONE_BOSS_KEY_MASK)
-@@ -426,7 +440,7 @@ doorOpened:
+@@ -423,7 +437,7 @@ checkOpening:
+ 	cDC->flags |= CAMERA_FLAG_TRANSITION_BACK;
+ 
+ 	// Custom routes can reach the first greeting without the retail key spawn.
+-	if (AH_Door_GreetingPending())
++	if (!hosted && AH_Door_GreetingPending())
+ 	{
+ 		gGT->gameMode2 |= VEH_FREEZE_DOOR;
+ 	}
+@@ -436,7 +450,7 @@ doorOpened:
  	{
  		return;
  	}
--	if (g_config.skipHints || (AH_STORY_REWARDS & ADV_REWARD_HINT_NEW_WORLD_GREETING_MASK))
-+	if (hosted || g_config.skipHints || (AH_STORY_REWARDS & ADV_REWARD_HINT_NEW_WORLD_GREETING_MASK))
+-	if (!AH_Door_GreetingPending())
++	if (hosted || !AH_Door_GreetingPending())
  	{
  		if (dist < AH_DOOR_NEAR_DIST_SQ)
  		{
-@@ -521,7 +535,7 @@ void AH_Door_LInB(struct Instance *inst)
+@@ -531,7 +545,7 @@ void AH_Door_LInB(struct Instance *inst)
  	door->otherDoor->model->headers->flags |= 2;
  
  	const int doorIndex = AdventureSession_FindDoor(GAME_TRACKER->levelID, door->doorID);
@@ -1786,7 +1822,7 @@ index 07ac3cb85f612514008246ffc7894fdbaa0a769f..d0b496d384d903a4051aab9c895e3602
  		u32 *rewards = GAME_ADV_PROGRESS.rewards;
  		// check if boss was NOT beaten on this hub (levelID - 0x19)
 diff --git a/game/232/AH_Map.c b/game/232/AH_Map.c
-index 0236778da64edfef26f61979fa98bfcece6cb4ab..f279f5a7978796bc3f0dae691d89de218c0f3159 100644
+index 43ebdf9e58d9b1c0a8c07096d6643e702fe49a78..e6f659becd0f9949aed4d621cf82fb9ba1e7338b 100644
 --- a/game/232/AH_Map.c
 +++ b/game/232/AH_Map.c
 @@ -1,10 +1,22 @@
@@ -1812,7 +1848,7 @@ index 0236778da64edfef26f61979fa98bfcece6cb4ab..f279f5a7978796bc3f0dae691d89de21
  enum AHMapIconID
  {
  	AH_MAP_ICON_WARPPAD = 0x31,
-@@ -452,11 +464,12 @@ void AH_Map_HubItems(struct UIMap *map, s16 *arrowCounter)
+@@ -459,11 +471,12 @@ void AH_Map_HubItems(struct UIMap *map, s16 *arrowCounter)
  			case AH_HUB_ITEM_PINSTRIPE_GARAGE:
  			case AH_HUB_ITEM_OXIDE_WARPPAD:
  			{
@@ -1828,7 +1864,7 @@ index 0236778da64edfef26f61979fa98bfcece6cb4ab..f279f5a7978796bc3f0dae691d89de21
  				}
  				break;
  			}
-@@ -510,7 +523,7 @@ void AH_Map_HubItems(struct UIMap *map, s16 *arrowCounter)
+@@ -517,7 +530,7 @@ void AH_Map_HubItems(struct UIMap *map, s16 *arrowCounter)
  				if (bossState != AH_MAP_BOSS_ITEM_COMPLETE)
  				{
  					if (bossState == AH_MAP_BOSS_ITEM_OPEN)
@@ -1837,7 +1873,7 @@ index 0236778da64edfef26f61979fa98bfcece6cb4ab..f279f5a7978796bc3f0dae691d89de21
  					else
  						bossIconColor = AH_MAP_COLOR_LOCKED;
  				}
-@@ -572,7 +585,7 @@ void AH_Map_Warppads(struct UIMap *map, struct Thread *warppadThread, s16 *arrow
+@@ -579,7 +592,7 @@ void AH_Map_Warppads(struct UIMap *map, struct Thread *warppadThread, s16 *arrow
  			break;
  		case AH_WP_VISUAL_TROPHY_OPEN:
  			color = AH_MAP_COLOR_FLASH_PRIMARY;
@@ -1846,7 +1882,7 @@ index 0236778da64edfef26f61979fa98bfcece6cb4ab..f279f5a7978796bc3f0dae691d89de21
  			{
  				color = AH_MAP_COLOR_FLASH_SECONDARY;
  			}
-@@ -701,6 +714,9 @@ void AH_Map_Main(void)
+@@ -708,6 +721,9 @@ void AH_Map_Main(void)
  	}
  
  	if (
@@ -2547,10 +2583,10 @@ index fe82f5d5cb82fb35fce26a2f1d875c12385cedb4..37e04aa78135411e77cefade25d51e6e
 +	if (view.hosted) { warppadObj->viewFlags |= refused; }
  }
 diff --git a/game/233/CS_Camera.c b/game/233/CS_Camera.c
-index 3eb941f5854a2c32c6a49909f4f135bcc90a00ee..4febf3eb43fb2f3db5986fa90b3e5b4c703b231a 100644
+index c3a0a84c87bc1fb0b80dcc49d2bf881791a390e6..7d487cc7e725787b1603f3ede3d181f3936415d5 100644
 --- a/game/233/CS_Camera.c
 +++ b/game/233/CS_Camera.c
-@@ -503,7 +503,7 @@ void CS_Camera_ThTick_Podium(struct Thread *th)
+@@ -499,7 +499,7 @@ void CS_Camera_ThTick_Podium(struct Thread *th)
  				gGT->gameMode1 &= ~ADVENTURE_ARENA;
  				gGT->gameMode2 &= ~VEH_FREEZE_PODIUM;
  
@@ -2560,10 +2596,10 @@ index 3eb941f5854a2c32c6a49909f4f135bcc90a00ee..4febf3eb43fb2f3db5986fa90b3e5b4c
  				else
  					MainRaceTrack_RequestLoad(OXIDE_ENDING);
 diff --git a/game/233/CS_Credits.c b/game/233/CS_Credits.c
-index 28683fdaa317e7c1008ac38040de3a77e23dc9d6..6f6e6be87345889d16127bfc035f3d76d41c2da2 100644
+index 0d4e31b79f4fbbbaa323cf795b68e6b196c6ce91..a0841c0bf51dfc071f246617f905b1d1cb3da356 100644
 --- a/game/233/CS_Credits.c
 +++ b/game/233/CS_Credits.c
-@@ -258,7 +258,12 @@ void CS_Credits_End(void)
+@@ -276,7 +276,12 @@ void CS_Credits_End(void)
  	CS_Credits_DestroyCreditGhost();
  	CS_CREDITS_THREAD->flags |= THREAD_FLAG_DEAD;
  	CS_Credits_RestorePodiumAudioForNativeHandoff();
@@ -2629,7 +2665,7 @@ index fe01c16e93885d16d88e6b18c04ab3fc2696ba05..dd6eade71f974325a5dbca117732ca03
  	{
  		return false;
 diff --git a/game/BOTS.c b/game/BOTS.c
-index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab6d28d870 100644
+index 007d4cdc35506ea8b59b8e1cb7d0f7531d8e8436..16249a65fd0bc10a716a9c911f096d81c908a613 100644
 --- a/game/BOTS.c
 +++ b/game/BOTS.c
 @@ -1,5 +1,10 @@
@@ -2695,7 +2731,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  	BOTS_Adv_LerpDifficulty(sdata->arcade_difficultyParams, (s16)currDifficulty);
  
  	if (((gameMode1 & ADVENTURE_CUP) != 0) || ((gameMode2 & CUP_ANY_KIND) != 0))
-@@ -474,6 +491,11 @@ void BOTS_Adv_AdjustDifficulty(int racerCount)
+@@ -476,6 +493,11 @@ void BOTS_Adv_AdjustDifficulty(int racerCount)
  	{
  		sdata->driver_pathIndexIDs[0] = 0;
  		sdata->driver_pathIndexIDs[LOAD_AdventureBossDriverSlot()] = 1;
@@ -2707,7 +2743,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  	}
  
  	if ((gameMode1 & BATTLE_MODE) != 0)
-@@ -736,6 +758,7 @@ void BOTS_ThTick_RevEngine(struct Thread *botThread)
+@@ -738,6 +760,7 @@ void BOTS_ThTick_RevEngine(struct Thread *botThread)
  void BOTS_MaskGrab(struct Thread *botThread)
  {
  	struct Driver *bot = botThread->object;
@@ -2715,7 +2751,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  	struct NavFrame *frame = bot->botData.botNavFrame;
  	struct NavFrame *nextFrame = frame + 1;
  
-@@ -938,6 +961,10 @@ void BOTS_ThTick_Drive(struct Thread *botThread)
+@@ -940,6 +963,10 @@ void BOTS_ThTick_Drive(struct Thread *botThread)
  			botDriver->botData.weaponCooldown = (s16)CTR_MipsSubLo((u16)botDriver->botData.weaponCooldown, 1);
  		}
  	}
@@ -2726,7 +2762,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  	else
  	{
  		BOTS_ChangeState(botDriver, botDriver->pendingDamageType, botDriver->pendingDamageAttacker, botDriver->pendingDamageReasonByte);
-@@ -1296,7 +1323,9 @@ UpdateTireColorTimer:
+@@ -1298,7 +1325,9 @@ UpdateTireColorTimer:
  				int driverRank = botDriver->driverRank; // uVar8
  				b32 isInAdvArcadeOrVSCup = false;       // bVar1
  
@@ -2737,7 +2773,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  				{
  					isInAdvArcadeOrVSCup = true;
  				}
-@@ -1643,6 +1672,7 @@ UpdateTireColorTimer:
+@@ -1645,6 +1674,7 @@ UpdateTireColorTimer:
  		{
  			deltaPosThisFrame = 0;
  		}
@@ -2745,7 +2781,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  		deltaPosThisFrame = CTR_MipsAddLo(deltaPosThisFrame, botDriver->botData.navProgressRemainder);
  	}
  	else
-@@ -2818,6 +2848,9 @@ FinishHazardTimerUpdate:
+@@ -2820,6 +2850,9 @@ FinishHazardTimerUpdate:
  
  u32 BOTS_ChangeState(struct Driver *driverVictim, int damageType, struct Driver *driverAttacker, int reason)
  {
@@ -2755,7 +2791,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  	driverVictim->pendingDamageType = 0;
  
  	if (driverVictim->kartState == KS_MASK_GRABBED)
-@@ -2943,6 +2976,9 @@ u32 BOTS_ChangeState(struct Driver *driverVictim, int damageType, struct Driver
+@@ -2945,6 +2978,9 @@ u32 BOTS_ChangeState(struct Driver *driverVictim, int damageType, struct Driver
  		driverVictim->botData.ai_progress_cooldown = 0x3c;
  	}
  
@@ -2766,7 +2802,7 @@ index d371e687ca4a83f7bd08a8a9661fdc8a77d266db..3d1df7296e832e16cf68d0cf3daf62ab
  	{
  		driverAttacker->numTimesAttacking++;
 diff --git a/game/CAM.c b/game/CAM.c
-index 143a3327eca2edad47707b37ea97e3c8b34904e8..f4dcc079b19b82e0ed33c9ec4dbd999e5449d7f7 100644
+index 143a3327eca2edad47707b37ea97e3c8b34904e8..b8c54fb3c5e3b7bd2e3d7de798dc2dfe5b64ebdc 100644
 --- a/game/CAM.c
 +++ b/game/CAM.c
 @@ -1,6 +1,7 @@
@@ -2777,6 +2813,15 @@ index 143a3327eca2edad47707b37ea97e3c8b34904e8..f4dcc079b19b82e0ed33c9ec4dbd999e
  #include <platform/config/native_config.h>
  #include <platform/config/native_camera_preferences.h>
  
+@@ -432,7 +433,7 @@ s32 CAM_Path_GetNumPoints(void)
+ 	}
+ 
+ 	ptrSpawnType1 = level1->ptrSpawnType1;
+-	if (ptrSpawnType1->count < 3)
++	if (ptrSpawnType1 == NULL || ptrSpawnType1->count <= ST1_CAMERA_PATH)
+ 	{
+ 		return 0;
+ 	}
 @@ -1045,7 +1046,7 @@ void CAM_FollowDriver_Normal(struct CameraDC *cDC, struct Driver *d, SVec3 *push
  	    ((gGT->gameMode1 & START_OF_RACE) == 0) &&
  
@@ -2797,12 +2842,13 @@ index 143a3327eca2edad47707b37ea97e3c8b34904e8..f4dcc079b19b82e0ed33c9ec4dbd999e
  		uVar4 = cDC->zoomToggleState + 1;
  		cDC->zoomToggleState = uVar4;
 diff --git a/game/COLL.c b/game/COLL.c
-index 5dbe711aa290681ef0f87d037ced7007f217798f..cbca10862cbe6571eba7cb56c55f9d977fd9533e 100644
+index 770b1bcba8bae49bfc2f33f9806a738ff77ab8e6..10376e1f89e2727d7d4a015260f060e5fbfade10 100644
 --- a/game/COLL.c
 +++ b/game/COLL.c
-@@ -1,5 +1,11 @@
+@@ -1,6 +1,12 @@
  #include <common.h>
  #include <ctr_scratchpad.h>
+ #include "CollHitbox.h"
 +#include <game/adventure-rules/ArchipelagoDeathLink.h>
 +#include <game/adventure-rules/ArchipelagoCrates.h>
 +#include <game/adventure-rules/ArchipelagoFill.h>
@@ -2812,7 +2858,7 @@ index 5dbe711aa290681ef0f87d037ced7007f217798f..cbca10862cbe6571eba7cb56c55f9d97
  
  struct MetaDataMODEL *COLL_LevModelMeta(u32 id)
  {
-@@ -137,6 +143,7 @@ void COLL_SearchBSP_CallbackPARAM(struct BSP *root, struct BoundingBox *bbox, Co
+@@ -138,6 +144,7 @@ void COLL_SearchBSP_CallbackPARAM(struct BSP *root, struct BoundingBox *bbox, Co
  
  		COLL_SearchBSP_CallbackPARAM_PushChildren(root, child, &bounds, &stackTop);
  	}
@@ -2820,7 +2866,7 @@ index 5dbe711aa290681ef0f87d037ced7007f217798f..cbca10862cbe6571eba7cb56c55f9d97
  }
  
  
-@@ -1468,6 +1475,7 @@ void COLL_FIXED_PlayerSearch(struct Thread *t, struct Driver *d)
+@@ -1464,6 +1471,7 @@ void COLL_FIXED_PlayerSearch(struct Thread *t, struct Driver *d)
  		goto DriverAirborne;
  	}
  
@@ -2828,7 +2874,7 @@ index 5dbe711aa290681ef0f87d037ced7007f217798f..cbca10862cbe6571eba7cb56c55f9d97
  	if ((d->rainCloudEffect == RAIN_CLOUD_EFFECT_ICE_TERRAIN) || ((gGT->gameMode2 & CHEAT_ICY) != 0))
  	{
  		d->currentTerrain = TERRAIN_ICE;
-@@ -1475,6 +1483,7 @@ void COLL_FIXED_PlayerSearch(struct Thread *t, struct Driver *d)
+@@ -1471,6 +1479,7 @@ void COLL_FIXED_PlayerSearch(struct Thread *t, struct Driver *d)
  	else
  	{
  		u8 terrainType = d->currBlockTouching->terrain_type;
@@ -2836,7 +2882,7 @@ index 5dbe711aa290681ef0f87d037ced7007f217798f..cbca10862cbe6571eba7cb56c55f9d97
  
  		if ((terrainType != TERRAIN_ICE) && (d->currentTerrain == TERRAIN_ICE))
  		{
-@@ -1484,7 +1493,12 @@ void COLL_FIXED_PlayerSearch(struct Thread *t, struct Driver *d)
+@@ -1480,7 +1489,12 @@ void COLL_FIXED_PlayerSearch(struct Thread *t, struct Driver *d)
  		d->currentTerrain = terrainType;
  	}
  
@@ -2849,7 +2895,7 @@ index 5dbe711aa290681ef0f87d037ced7007f217798f..cbca10862cbe6571eba7cb56c55f9d97
  	d->terrainMeta2 = d->terrainMeta1;
  	d->jump_CoyoteTimerMS = COLL_FIXED_PLAYER_SEARCH_COYOTE_TIME_MS;
  
-@@ -1662,6 +1676,8 @@ UpdateGroundOffset:
+@@ -1658,6 +1672,8 @@ UpdateGroundOffset:
  		d->collisionFlags |= DRIVER_COLL_FLAG_MASK_GRAB_REQUEST;
  	}
  
@@ -2858,7 +2904,7 @@ index 5dbe711aa290681ef0f87d037ced7007f217798f..cbca10862cbe6571eba7cb56c55f9d97
  	if ((d->kartState != KS_MASK_GRABBED) && ((d->collisionFlags & DRIVER_COLL_FLAG_MASK_GRAB_REQUEST) != 0) && (d->lastValid != NULL) &&
  	    ((sdata->HudAndDebugFlags & HUD_FLAG_DISABLE_MASK_RESCUE) == 0) && ((d->stepFlagSet & COLL_STEP_TRIGGER_SUPPRESS_MASK_GRAB) == 0))
  	{
-@@ -2215,6 +2231,14 @@ internal int CollMoved_PlayerSearch_RunHitboxLInC(struct ScratchpadStruct *sps,
+@@ -2211,6 +2227,14 @@ internal int CollMoved_PlayerSearch_RunHitboxLInC(struct ScratchpadStruct *sps,
  		}
  
  		modelID = instDef->modelID;
@@ -2892,12 +2938,12 @@ index 5e9a4631b04b6a63511e8e29011adaf35bcd2975..cc570076d495074267cc788faecd9503
  void CameraView_TransitionDriver(struct GameTracker *game, struct PushBuffer *pb, const SVec3 *start, const SVec3 *angles, int phase);
  void PushBuffer_UpdateFrustum(struct PushBuffer *pb, int viewIndex, const struct CameraPose *pose);
 diff --git a/game/GAMEPROG.c b/game/GAMEPROG.c
-index 80be681256a0ffee242e29278e8f033771a642e8..b1da1eb6bdce6f149956a375f5f7f2a4fd62f240 100644
+index fe610ff78e8275990d4ddc202cfd764fbab38073..516edc4c62c97bf0f83d2651b4be27efbaac7843 100644
 --- a/game/GAMEPROG.c
 +++ b/game/GAMEPROG.c
 @@ -6,6 +6,10 @@
  #include <platform/custom-tracks/native_track_library.h>
- #include <platform/custom-tracks/native_track_records.h>
+ #include "CustomGhost.h"
  #include <platform/native_log.h>
 +#if defined(CTR_EXPANDED_AP)
 +#include <game/adventure-rules/ArchipelagoSession.h>
@@ -2941,7 +2987,7 @@ index 80be681256a0ffee242e29278e8f033771a642e8..b1da1eb6bdce6f149956a375f5f7f2a4
  	const struct NativeTrackMetadata *metadata = NativeTrackRegistry_Get(NativeTrackLibrary_Current(), levelID);
  	if (metadata == NULL || s_customRecordLevel != levelID || !s_customRecordKeyValid)
  	{
-@@ -666,6 +684,15 @@ int GAMEPROG_AdventureTimeLimit(int time)
+@@ -704,6 +722,15 @@ int GAMEPROG_AdventureTimeLimit(int time)
  // can never disagree about what the round demands.
  int GAMEPROG_RelicTargetTime(int levelID, int tier)
  {
@@ -2957,7 +3003,7 @@ index 80be681256a0ffee242e29278e8f033771a642e8..b1da1eb6bdce6f149956a375f5f7f2a4
  	const struct NativeTrackMetadata *customTrack = NativeTrackRegistry_Get(NativeTrackLibrary_Current(), levelID);
  	int soloTime = customTrack != NULL ? NativeTrackLibrary_RelicTargetTime(customTrack, tier) :
  	    data.RelicTime[levelID * GAMEPROG_RELIC_TIER_COUNT + tier];
-@@ -678,8 +705,28 @@ int GAMEPROG_RelicTargetTime(int levelID, int tier)
+@@ -716,8 +743,28 @@ int GAMEPROG_RelicTargetTime(int levelID, int tier)
  }
  
  
@@ -2987,7 +3033,7 @@ index 80be681256a0ffee242e29278e8f033771a642e8..b1da1eb6bdce6f149956a375f5f7f2a4
  	struct HighScoreTrack *customTrack = GAMEPROG_CustomHighScoreTrack(gGT->levelID);
  	if (customTrack != NULL)
 diff --git a/game/HOWL/HOWL_Music.c b/game/HOWL/HOWL_Music.c
-index 4f73c9af5f0e30c80077c5c4f56280a7b01da7ad..b3387f8d875d3d0b920169152204b6737d3c3dbf 100644
+index 5735178f3acc5ccfefa459f67014e74aa972f0ce..d35f5716017ed665dfdc3830ed27cd37ee043639 100644
 --- a/game/HOWL/HOWL_Music.c
 +++ b/game/HOWL/HOWL_Music.c
 @@ -1,4 +1,7 @@
@@ -2997,8 +3043,8 @@ index 4f73c9af5f0e30c80077c5c4f56280a7b01da7ad..b3387f8d875d3d0b920169152204b673
 +#endif
  #include <game/adventure-rules/AdventureSession.h>
  #include <platform/custom-tracks/native_track_library.h>
- #include <stdio.h>
-@@ -100,11 +103,21 @@ void Music_LoadBanks(void)
+ static void Music_ApplyAssignment(bool resume);
+@@ -115,11 +118,21 @@ void Music_LoadBanks(void)
  	arr[1] = 3;
  }
  
@@ -3023,7 +3069,7 @@ index 4f73c9af5f0e30c80077c5c4f56280a7b01da7ad..b3387f8d875d3d0b920169152204b673
  	return gGT->numPlyrCurrGame + (needsBoss ? 1 : 0);
  }
  
-@@ -155,7 +168,7 @@ u32 Music_AsyncParseBanks(void)
+@@ -167,7 +180,7 @@ u32 Music_AsyncParseBanks(void)
  		}
  
  		// If you're in a Boss Race
@@ -3032,7 +3078,7 @@ index 4f73c9af5f0e30c80077c5c4f56280a7b01da7ad..b3387f8d875d3d0b920169152204b673
  		{
  			if (gGT->bossID >= 6)
  			{
-@@ -395,7 +408,7 @@ u32 Music_AsyncParseBanks(void)
+@@ -402,7 +415,7 @@ u32 Music_AsyncParseBanks(void)
  
  		// If you're in a Boss Race
  		// 0x80000000
@@ -3042,11 +3088,13 @@ index 4f73c9af5f0e30c80077c5c4f56280a7b01da7ad..b3387f8d875d3d0b920169152204b673
  			if (gGT->bossID >= 6)
  			{
 diff --git a/game/INSTANCE.c b/game/INSTANCE.c
-index eeb80d648e722e99175b7ad622b17eb29ec2a40c..530b9c7be519ea768f3fcb85c96908ad7527c472 100644
+index 15e06d94dc5ef970464ff9bb0df87094b99b7d1c..8e4cc5a3da9fd4ecda2e3dbf86b6fd70eeb6ecfa 100644
 --- a/game/INSTANCE.c
 +++ b/game/INSTANCE.c
-@@ -1,4 +1,8 @@
- #include <common.h>
+@@ -3,6 +3,10 @@
+ 
+ CTR_STATIC_ASSERT((int)ANIM_LOOP == (int)NATIVE_TRACK_ANIM_LOOP);
+ CTR_STATIC_ASSERT((int)DRAW_HUGE == (int)NATIVE_TRACK_DRAW_HUGE);
 +#include <game/adventure-rules/ArchipelagoTraps.h>
 +#include <game/adventure-rules/ArchipelagoHelpers.h>
 +#include <game/adventure-rules/ArchipelagoSanity.h>
@@ -3054,7 +3102,7 @@ index eeb80d648e722e99175b7ad622b17eb29ec2a40c..530b9c7be519ea768f3fcb85c96908ad
  
  void INSTANCE_Birth(struct Instance *inst, struct Model *model, const char *name, struct Thread *th, u32 flags)
  {
-@@ -288,6 +292,13 @@ void INSTANCE_LevInitAll(struct InstDef *definitions, s32 count)
+@@ -293,6 +297,13 @@ void INSTANCE_LevInitAll(struct InstDef *definitions, s32 count)
  			inst->idpp[j].pushBuffer = &gGT->pushBuffer[j];
  		}
  
@@ -3068,7 +3116,7 @@ index eeb80d648e722e99175b7ad622b17eb29ec2a40c..530b9c7be519ea768f3fcb85c96908ad
  		// The podium suppresses LEV callbacks; models without one stay static.
  		if ((GAME_TRACKER->gameMode2 & NO_LEV_INSTANCE) == 0)
  		{
-@@ -359,6 +370,9 @@ void INSTANCE_LevInitAll(struct InstDef *definitions, s32 count)
+@@ -364,6 +375,9 @@ void INSTANCE_LevInitAll(struct InstDef *definitions, s32 count)
  			}
  		}
  	}
@@ -3275,32 +3323,26 @@ index 2f54d16c0b12bbb5a3995037dfa24cd54f55ceee..6a8ad1a020ee8b7f61056950013a5e9a
 +	}
 +}
 +#endif
-diff --git a/game/LOAD/LOAD_Hub.c b/game/LOAD/LOAD_Hub.c
-index 85fcacf6cfa271d124caf7cf8dfbdbda821b478e..d6425e44b65c9cf2d5d9b1aad46b8d5036843f2f 100644
---- a/game/LOAD/LOAD_Hub.c
-+++ b/game/LOAD/LOAD_Hub.c
-@@ -120,6 +120,16 @@ void LOAD_Hub_Main(struct BigHeader *bigfilePtr)
- 		return;
- 	}
+diff --git a/game/LOAD/LOAD_HubRoute.c b/game/LOAD/LOAD_HubRoute.c
+index a40e22640f32a17d8cf6b9ade93ae7231f7e77b2..d1e2a31b1d14161e428e1bdcfca4d1044b62e228 100644
+--- a/game/LOAD/LOAD_HubRoute.c
++++ b/game/LOAD/LOAD_HubRoute.c
+@@ -25,6 +25,10 @@ static void LOAD_Hub_Preload(struct GameTracker *gGT, struct BigHeader *bigfile,
  
+ void LOAD_Hub_Main(struct BigHeader *bigfile)
+ {
 +#if defined(CTR_EXPANDED_AP)
-+	// A corridor trigger can arrive on the same tick as Start. Leave it
-+	// pending until ElimBG restores the pages shared with the next hub.
-+	// A live pause can switch to a captured background while still open.
-+	if (sdata->pause_state != 0 && LOAD_IsOpen_AdvHub())
-+	{
-+		return;
-+	}
++	// Keep the trigger pending until the pause background releases the shared pages.
++	if (sdata->pause_state != 0 && LOAD_IsOpen_AdvHub()) { return; }
 +#endif
-+
- 	gGT = sdata->gGT;
- 
- 	for (int i = 0; i < gGT->numPlyrCurrGame; i++)
+ 	if (sdata->Loading.stage != LOAD_IDLE)
+ 	{
+ 		return;
 diff --git a/game/LOAD/LOAD_Level.c b/game/LOAD/LOAD_Level.c
-index 0da89fca07ff1e9f06c60354fb5fbec51e2b0908..85668ba4b74e5b237f78aeaac4851235294b9a53 100644
+index fc67a9e027741bd15da5a142481a78349f1085e7..f78672bef97be58f8db5423fbac2970bc02d225f 100644
 --- a/game/LOAD/LOAD_Level.c
 +++ b/game/LOAD/LOAD_Level.c
-@@ -63,7 +63,12 @@ void LOAD_LevelFile(int levelID)
+@@ -64,7 +64,12 @@ void LOAD_LevelFile(int levelID)
  	// following level-ID loads.
  	CTR_PSX_MEMORY_BARRIER();
  
@@ -3315,10 +3357,10 @@ index 0da89fca07ff1e9f06c60354fb5fbec51e2b0908..85668ba4b74e5b237f78aeaac4851235
  
  	// disable all rendering except checkeredFlag
 diff --git a/game/LOAD/LOAD_Queue.c b/game/LOAD/LOAD_Queue.c
-index c44668b40dfe4b8929ab75ce37c058411d4d23c5..0be321f811efb205258a4060fcac7a097b489cae 100644
+index 6a33c078a0f1b5b7cb315ec0d7735e5387e6375c..e2a40cf77a337da6bcae1b91f6085c8d3a43e7ff 100644
 --- a/game/LOAD/LOAD_Queue.c
 +++ b/game/LOAD/LOAD_Queue.c
-@@ -1,4 +1,10 @@
+@@ -1,8 +1,15 @@
  #include <common.h>
 +#if defined(CTR_EXPANDED_AP)
 +#include <game/adventure-rules/AdventureSession.h>
@@ -3329,7 +3371,54 @@ index c44668b40dfe4b8929ab75ce37c058411d4d23c5..0be321f811efb205258a4060fcac7a09
  #include <platform/custom-tracks/native_track_file.h>
  #include <platform/custom-tracks/native_track_library.h>
  #include <platform/custom-tracks/native_track_validate.h>
-@@ -31,6 +37,13 @@ static int LOAD_NativeTrackFile(struct LoadQueueSlot *slot)
+ #include <platform/custom-tracks/native_track_motion.h>
++#include <platform/native_bytes.h>
+ #include "../RenderLevel/TrackSky.h"
+ #include <stdio.h>
+ 
+@@ -52,6 +59,41 @@ static bool LOAD_TrackSkyValid(const struct Level *level, size_t length)
+ 	return true;
+ }
+ 
++/* Some custom tracks overlap the spawn table with icon names. Only entries in
++   the validated relocation map will become pointers when the LEV is loaded. */
++static void LOAD_ClearUnmappedTrackCameras(u8 *payload, size_t length)
++{
++	const size_t spawn = NativeBytes_ReadLE32(payload + offsetof(struct Level, ptrSpawnType1));
++	if (!spawn || (spawn & 3) || spawn > length - sizeof(struct SpawnType1)) { return; }
++	int count = (int)NativeBytes_ReadLE32(payload + spawn);
++	if (count <= ST1_CAMERA_EOR) { return; }
++
++	const u8 *map = payload + length;
++	const u32 bytes = NativeBytes_ReadLE32(map);
++	const size_t slots = spawn + sizeof(struct SpawnType1);
++	bool spawnMapped = false, eorMapped = false, pathMapped = false;
++	const size_t eor = slots + ST1_CAMERA_EOR * sizeof(void *);
++	const size_t path = slots + ST1_CAMERA_PATH * sizeof(void *);
++	for (size_t i = 0; i < bytes; i += sizeof(u32))
++	{
++		const size_t offset = NativeBytes_ReadLE32(map + sizeof(u32) + i) & ~3u;
++		if (offset == offsetof(struct Level, ptrSpawnType1)) { spawnMapped = true; }
++		if (offset == eor) { eorMapped = true; }
++		if (offset == path) { pathMapped = true; }
++	}
++	if (!spawnMapped) { return; }
++	// Trim missing trailing entries instead of overwriting adjacent icon names.
++	// Keep later slots (such as ghosts) at their original indices.
++	const int available = (int)((length - slots) / sizeof(void *));
++	if (count > available) { count = available; }
++	if (count == ST1_CAMERA_PATH + 1 && !pathMapped) { count--; }
++	if (count == ST1_CAMERA_EOR + 1 && !eorMapped) { count--; }
++	NativeBytes_WriteLE32(payload + spawn, (u32)count);
++	if (count <= ST1_CAMERA_EOR) { return; }
++	if (!eorMapped && eor <= length - sizeof(void *)) { NativeBytes_WriteLE32(payload + eor, 0); }
++	if (!pathMapped && count > ST1_CAMERA_PATH && path <= length - sizeof(void *)) { NativeBytes_WriteLE32(payload + path, 0); }
++}
++
+ /* Some courses reuse the fly-in slot for one visibility quad per checkpoint.
+    The remaining camera samples are blank. Keep these sectors independent. */
+ static void LOAD_ResolveTrackCamera(struct Level *level, size_t length)
+@@ -126,6 +168,13 @@ static int LOAD_NativeTrackFile(struct LoadQueueSlot *slot)
  	void *buffer = MEMPACK_AllocMem((int)bytes, NULL);
  	int ok = buffer != NULL && NativeTrackFile_Read(file, buffer, bytes);
  	NativeTrackFile_Close(file);
@@ -3343,7 +3432,15 @@ index c44668b40dfe4b8929ab75ce37c058411d4d23c5..0be321f811efb205258a4060fcac7a09
  	if (!ok)
  	{
  		MEMPACK_PopState();
-@@ -163,10 +176,26 @@ void LOAD_NextQueuedFile()
+@@ -149,6 +198,7 @@ static int LOAD_NativeTrackFile(struct LoadQueueSlot *slot)
+ 	else
+ 	{
+ 		size_t length = *(u32 *)buffer;
++		LOAD_ClearUnmappedTrackCameras((u8 *)buffer + sizeof(u32), length);
+ 		LOAD_DramFileCallback(slot);
+ 		struct Level *level = slot->ptrDestination;
+ 		LOAD_ResolveTrackCamera(level, length);
+@@ -262,10 +312,26 @@ void LOAD_NextQueuedFile()
  			{
  				fprintf(stderr, "Could not load custom track %d (%s)\n", curr->subfileIndex,
  				        curr->type_UNUSED == LT_NATIVE_TRACK_VRM ? "VRM" : "LEV");
@@ -3420,10 +3517,10 @@ index ce5529532d3e830df820a67a153f5c5aa9ec2e22..9db8a3ab2f8ebd6b49d67b1c7bd1cc21
  // and retain custom resources only for their humans (including hub partners).
  static inline void LOAD_RosterFinalize(int humanCount, int admittedRacers)
 diff --git a/game/LOAD/LOAD_TenStages.c b/game/LOAD/LOAD_TenStages.c
-index f7e2dbcd7e1404222587dc87b1ff427543597bcc..5df07afbe768f71f00811b1dd0348b7336c56ece 100644
+index 47f0a42b31a4ca9c78bf323f00e2f4c18fab7e5a..e932e5d28822cb8809ac9b44bb09f3bd3189ad75 100644
 --- a/game/LOAD/LOAD_TenStages.c
 +++ b/game/LOAD/LOAD_TenStages.c
-@@ -676,6 +676,11 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
+@@ -677,6 +677,11 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
  				LOAD_PrepareBorrowedModels(bigfile);
  				LOAD_StoreHubModels(gGT, lev);
  			}
@@ -3476,13 +3573,13 @@ index 641cf9b2a27935eaf7ad828fc5e9a7fdc5db699b..72ec3446b588ac40c48b5f9a8c0dba11
  	return;
  }
 diff --git a/game/MAIN/MainFrame.c b/game/MAIN/MainFrame.c
-index 21a3c02a08a4ccee1b39e7f43732cbe5c020280c..14d26bf81da6190ed67d4cf5ea52970d069b7855 100644
+index a321cfdb2d55e42500c8c0f2fb5878628ea0bb13..3c91da9a9a9df054c800231575f12b6d4d31f0ce 100644
 --- a/game/MAIN/MainFrame.c
 +++ b/game/MAIN/MainFrame.c
-@@ -1,6 +1,15 @@
- #include <common.h>
- #include <water_visibility.h>
+@@ -4,6 +4,15 @@
  #include "ScenePackets.h"
+ #include "TrackMotion.h"
+ #include "../RenderLevel/TrackSky.h"
 +#include <game/adventure-rules/ArchipelagoCrates.h>
 +#include <game/adventure-rules/ArchipelagoReports.h>
 +#include <game/adventure-rules/ArchipelagoFill.h>
@@ -3495,7 +3592,7 @@ index 21a3c02a08a4ccee1b39e7f43732cbe5c020280c..14d26bf81da6190ed67d4cf5ea52970d
  
  static void MainFrame_RegisterGpuLinkRanges(struct GameTracker *gGT)
  {
-@@ -37,6 +46,10 @@ static b32 s_selectOpenedSaveMenu = 0;
+@@ -40,6 +49,10 @@ static b32 s_selectOpenedSaveMenu = 0;
  // The reward ID stays set until a boss cutscene following the podium has finished.
  static b32 MainFrame_IsSaveMenuBlocked(const struct GameTracker *gGT)
  {
@@ -3506,7 +3603,7 @@ index 21a3c02a08a4ccee1b39e7f43732cbe5c020280c..14d26bf81da6190ed67d4cf5ea52970d
  	const struct Driver *driver = gGT->drivers[0];
  
  	return (gGT->gameMode2 & VEH_FREEZE_PODIUM) != 0 || gGT->podiumRewardID != NOFUNC || sdata->AkuHint_RequestedHint != -1 ||
-@@ -244,6 +257,7 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
+@@ -247,6 +260,7 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
  		{
  			if ((gGT->gameMode1 & DEBUG_MENU) == 0 && !Chaos_IsTimeStopped())
  			{
@@ -3514,10 +3611,10 @@ index 21a3c02a08a4ccee1b39e7f43732cbe5c020280c..14d26bf81da6190ed67d4cf5ea52970d
  				if (gGT->frozenTimeRemaining < 1)
  				{
  					if ((gGT->gameMode1 & END_OF_RACE) == 0)
-@@ -387,6 +401,10 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
- 
+@@ -391,6 +405,10 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
  		if (!Chaos_IsTimeStopped())
  		{
+ 			TrackMotion_Tick(gGT);
 +			// Physics has applied this frame's hits to the faces the player saw.
 +			AP_RelicRuntimeTick(gGT);
 +			AP_TrackFillTick(gGT);
@@ -3525,7 +3622,7 @@ index 21a3c02a08a4ccee1b39e7f43732cbe5c020280c..14d26bf81da6190ed67d4cf5ea52970d
  			BOTS_UpdateGlobals();
  		}
  		GhostTape_WriteMoves(0);
-@@ -441,6 +459,9 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
+@@ -445,6 +463,9 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
  			{
  				if ((!MM_ConfigMenu_IsActive() && (sdata->ptrActiveMenu != &D232.menuHintMenu) // in 232
  				     && (sdata->ptrActiveMenu != &sdata->chaosMenu.menu)
@@ -3535,7 +3632,7 @@ index 21a3c02a08a4ccee1b39e7f43732cbe5c020280c..14d26bf81da6190ed67d4cf5ea52970d
  				     ) &&
  				    ((sdata->AnyPlayerTap & BTN_START) != 0))
  				{
-@@ -508,7 +529,13 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
+@@ -512,7 +533,13 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
  									gGT->gameMode1 |= PAUSE_1;
  									gGT->gameModeEnd = (gGT->gameMode1 & GAME_MODE_END_RETAINED_MODE_MASK) | PAUSE_1;
  									MainFrame_TogglePauseAudio(1);
@@ -3600,13 +3697,13 @@ index 135d04112d6d6730021f8a7eda535322286f1ead..b23227d58ebac32d5285339b97fef188
  	if (sdata->boolDraw3D_AdvMask)
  	{
 diff --git a/game/MAIN/MainFrame_RenderFrame.c b/game/MAIN/MainFrame_RenderFrame.c
-index c0125f099e25ff5fd49f4004bcccaf6e8886bf6e..bc100ba3907df0f7f927f00cc7b6ceb6c922645f 100644
+index 3412a69ff1a88a1ae6aac419dd4a8c2f4661d452..0049c563e4e1c595bcfdd6c309fcf3c5a5cdc4a7 100644
 --- a/game/MAIN/MainFrame_RenderFrame.c
 +++ b/game/MAIN/MainFrame_RenderFrame.c
 @@ -4,6 +4,9 @@
  #include <platform/native_bench.h>
  #include "../UI/UI_FinalLap.h"
- #include "../UI/UI_CupStandings.h"
+ #include "../UI/rank/UI_CupStandings.h"
 +#if defined(CTR_EXPANDED_AP)
 +#include "../UI/UI_ArchipelagoFeed.h"
 +#endif
@@ -3624,7 +3721,7 @@ index c0125f099e25ff5fd49f4004bcccaf6e8886bf6e..bc100ba3907df0f7f927f00cc7b6ceb6
  	screenElements.scope = 0;
  
  	if ((gGT->gameMode1 & MAIN_MENU) != 0)
-@@ -457,6 +464,9 @@ void RenderAllHUD(struct GameTracker *gGT)
+@@ -460,6 +467,9 @@ void RenderAllHUD(struct GameTracker *gGT)
  	// if not drawing intro-race title bars
  	else
  	{
@@ -3634,7 +3731,7 @@ index c0125f099e25ff5fd49f4004bcccaf6e8886bf6e..bc100ba3907df0f7f927f00cc7b6ceb6
  		// if no hud
  		if ((hudFlags & HUD_FLAG_RACE_HUD) == 0)
  		{
-@@ -476,6 +486,9 @@ void RenderAllHUD(struct GameTracker *gGT)
+@@ -479,6 +489,9 @@ void RenderAllHUD(struct GameTracker *gGT)
  		else
  		{
  			UI_Chaos_DrawActivation(gGT);
@@ -3781,7 +3878,7 @@ index c4d1d59e1bf356f528b7b9cc02e7021407203b33..335e11581eee05237b5290de3459bfac
  
  void MainFreeze_IfPressStart(void)
 diff --git a/game/MAIN/MainGameEnd.c b/game/MAIN/MainGameEnd.c
-index f01b8b473837ab63fa7e33afde7071cad07df963..437addd9c7bc161388a71a33c96043cae7124bc5 100644
+index 3cdd9f52f32c0672fcee4831341d7929d26c92df..de42f5f0a0b16e2ea2e3494531d30e749e1ac2be 100644
 --- a/game/MAIN/MainGameEnd.c
 +++ b/game/MAIN/MainGameEnd.c
 @@ -1,5 +1,9 @@
@@ -3936,7 +4033,7 @@ index f01b8b473837ab63fa7e33afde7071cad07df963..437addd9c7bc161388a71a33c96043ca
  		}
  	}
 diff --git a/game/MAIN/MainInit.c b/game/MAIN/MainInit.c
-index 6c6e0b2350e323779b530ba831f483772ac45fc2..f5297ef19754e86856e6bbf572317e2ab7e20c16 100644
+index f4f3960a4271bc48131dc033bbcad3e37920afe8..e243fb8d83245ae5e5b2b64960c0a58f07f12f2b 100644
 --- a/game/MAIN/MainInit.c
 +++ b/game/MAIN/MainInit.c
 @@ -1,6 +1,11 @@
@@ -3949,9 +4046,9 @@ index 6c6e0b2350e323779b530ba831f483772ac45fc2..f5297ef19754e86856e6bbf572317e2a
 +#include <game/adventure-rules/ArchipelagoBoxes.h>
 +#endif
  #include <platform/custom-tracks/native_track_library.h>
+ #include <platform/custom-tracks/native_track_motion.h>
  #include <platform/graphics/native_draw_distance.h>
- 
-@@ -462,6 +467,14 @@ void MainInit_FinalizeInit(struct GameTracker *gGT)
+@@ -463,6 +468,14 @@ void MainInit_FinalizeInit(struct GameTracker *gGT)
  	{
  		gGT->numLaps = 1;
  	}
@@ -3966,8 +4063,8 @@ index 6c6e0b2350e323779b530ba831f483772ac45fc2..f5297ef19754e86856e6bbf572317e2a
  
  	lev1 = gGT->level1;
  
-@@ -547,11 +560,19 @@ void MainInit_FinalizeInit(struct GameTracker *gGT)
- 
+@@ -549,11 +562,19 @@ void MainInit_FinalizeInit(struct GameTracker *gGT)
+ 	if (gGT->levelID >= NATIVE_TRACK_CUSTOM_ID_BASE && lev1->motionTag == NATIVE_TRACK_MOTION_TAG) { lev1->motionTick = 0; }
  	// copy InstDef to InstancePool
  	INSTANCE_LevInitAll(lev1->ptrInstDefs, lev1->numInstances);
 +#if defined(CTR_EXPANDED_AP)
@@ -3987,12 +4084,12 @@ index 6c6e0b2350e323779b530ba831f483772ac45fc2..f5297ef19754e86856e6bbf572317e2a
  		if (g_config.skipStartCountdown)
  		{
 diff --git a/game/MAIN/MainMain.c b/game/MAIN/MainMain.c
-index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e380ec657d 100644
+index fffb97e0dd4420126aa502656c5df890bed5612a..8cd0fdd95f6652e8a0f1b289b05f84e07c52c9a7 100644
 --- a/game/MAIN/MainMain.c
 +++ b/game/MAIN/MainMain.c
-@@ -1,6 +1,20 @@
- #include <common.h>
+@@ -2,6 +2,20 @@
  #include <platform.h>
+ #include <platform/music/music_assignments.h>
  #include <platform/custom-tracks/native_track_library.h>
 +#include <game/adventure-rules/ArchipelagoReports.h>
 +#if defined(CTR_EXPANDED_AP)
@@ -4011,7 +4108,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  
  #if defined(CTR_INTERNAL)
  #include <platform/native_bench.h>
-@@ -72,12 +86,24 @@ u32 CTR_Main(void)
+@@ -73,12 +87,24 @@ u32 CTR_Main(void)
  	struct GamepadSystem *gGS;
  	gGS = sdata->gGamepads;
  
@@ -4037,7 +4134,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  
  		switch (sdata->mainGameState)
  		{
-@@ -97,8 +123,24 @@ u32 CTR_Main(void)
+@@ -98,8 +124,24 @@ u32 CTR_Main(void)
  			// Disable End-Of-Race menu
  			gGT->gameMode1 &= ~END_OF_RACE;
  
@@ -4062,7 +4159,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  				if (RaceFlag_IsFullyOffScreen())
  				{
  					RaceFlag_SetFullyOnScreen();
-@@ -118,6 +160,10 @@ u32 CTR_Main(void)
+@@ -119,6 +161,10 @@ u32 CTR_Main(void)
  			GAMEPROG_CustomBeginLevel(gGT->levelID);
  			GAMEPROG_GetPtrHighScoreTrack();
  			MainInit_FinalizeInit(gGT);
@@ -4073,7 +4170,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  			GAMEPAD_GetNumConnected(gGS);
  
  			sdata->boolSoundPaused = 0;
-@@ -198,6 +243,10 @@ u32 CTR_Main(void)
+@@ -200,6 +246,10 @@ u32 CTR_Main(void)
  				{
  					if (RaceFlag_IsFullyOnScreen())
  					{
@@ -4084,7 +4181,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  						// reinitialize world,
  						// does not reinitialize pools
  						sdata->mainGameState = 2;
-@@ -241,6 +290,9 @@ u32 CTR_Main(void)
+@@ -243,6 +293,9 @@ u32 CTR_Main(void)
  						gGT->gameMode2 = (gameMode2 | AddBitsConfig8) & ~RemBitsConfig8;
  
  						MainRaceTrack_StartLoad(sdata->Loading.Lev_ID_To_Load);
@@ -4094,7 +4191,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  					}
  
  					else if (RaceFlag_IsFullyOffScreen())
-@@ -256,6 +308,9 @@ u32 CTR_Main(void)
+@@ -258,6 +311,9 @@ u32 CTR_Main(void)
  				else
  				{
  					LOAD_AdvanceStages(gGT, sdata->ptrBigfile1, loadStartMS);
@@ -4104,7 +4201,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  
  					// If just finished loading stage 9
  					if (sdata->Loading.stage == LOAD_FINISHED)
-@@ -309,6 +364,24 @@ u32 CTR_Main(void)
+@@ -311,6 +367,24 @@ u32 CTR_Main(void)
  			// frame counter, not represented in common.h currently
  			sdata->frameCounter++;
  
@@ -4129,7 +4226,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  			// Process all gamepad input
  #if defined(CTR_INTERNAL)
  			{
-@@ -316,6 +389,9 @@ u32 CTR_Main(void)
+@@ -318,6 +392,9 @@ u32 CTR_Main(void)
  
  				if (NativeReplayScheduler_BeginFrame(&replayFrameInfo) != 0)
  				{
@@ -4139,7 +4236,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  					return 0;
  				}
  				NativeSaveState_BeginFrame();
-@@ -329,6 +405,9 @@ u32 CTR_Main(void)
+@@ -331,6 +408,9 @@ u32 CTR_Main(void)
  			}
  #endif
  			GAMEPAD_ProcessAnyoneVars(gGS);
@@ -4149,7 +4246,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  #if defined(CTR_INTERNAL)
  			NativeTickTrace_Begin(gGS);
  #endif
-@@ -402,12 +481,20 @@ u32 CTR_Main(void)
+@@ -404,12 +484,20 @@ u32 CTR_Main(void)
  			}
  
  			const bool runGameLogic = (gGT->gameMode1 & LOADING) == 0;
@@ -4170,7 +4267,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  #if defined(CTR_INTERNAL)
  				NativePerf_EndScope(NATIVE_PERF_BUCKET_GAME_LOGIC);
  #endif
-@@ -429,6 +516,9 @@ u32 CTR_Main(void)
+@@ -431,6 +519,9 @@ u32 CTR_Main(void)
  				NativeTickTrace_End(&replayFrameInfo, gGT, runGameLogic);
  				if (NativeReplayScheduler_EndFrame(&replayFrameInfo) != 0)
  				{
@@ -4180,7 +4277,7 @@ index 4a76008a8b46aa37e7314fba5c2689f074a81119..2493308592121870201a91a2b51fe9e3
  					return 0;
  				}
  			}
-@@ -441,6 +531,9 @@ u32 CTR_Main(void)
+@@ -443,6 +534,9 @@ u32 CTR_Main(void)
  			break;
  
  		}
@@ -4230,7 +4327,7 @@ index 127b3f8855e678332833a09c4a9039b17c6f106d..fcea70a38afbfe549ec3c617ad1f3824
  	int numDriver = (gameMode & MAIN_MENU) != 0 ? 4 : poolScale >> 9;
  	int numParticle = poolScale >> 5;
  	const struct MainInitPoolSpec layout[MAIN_INIT_POOL_COUNT] = {
-@@ -92,6 +104,12 @@ static int MainInit_GetRenderListSize(const struct MainInitPoolSpec *specs, int
+@@ -92,6 +106,12 @@ static int MainInit_GetRenderListSize(const struct MainInitPoolSpec *specs, int
  
  void MainInit_JitPoolsReset(struct GameTracker *gGT)
  {
@@ -4243,7 +4340,7 @@ index 127b3f8855e678332833a09c4a9039b17c6f106d..fcea70a38afbfe549ec3c617ad1f3824
  	JitPool_Clear(&gGT->JitPools.thread);
  	JitPool_Clear(&gGT->JitPools.instance);
  	JitPool_Clear(&gGT->JitPools.smallStack);
-@@ -104,6 +122,9 @@ void MainInit_JitPoolsReset(struct GameTracker *gGT)
+@@ -104,6 +124,9 @@ void MainInit_JitPoolsReset(struct GameTracker *gGT)
  
  void MainInit_JitPoolsNew(struct GameTracker *gGT)
  {
@@ -4290,7 +4387,7 @@ index e0225858a9aa7c868eb6a15ef103835a330cb831..742684943e932dfaa88d40df70048998
  		return;
  	}
 diff --git a/game/MAIN/SceneRedraw.c b/game/MAIN/SceneRedraw.c
-index 8f2be0c8371208bb9009f632b3c833f379cf547b..f1fa613299c4b2886688b24fab216d7172e273af 100644
+index 0d66ab4dfaff6e5c559a1d5a73b203670f9cddfb..ee30a770ef0b0a8805a4a420269cc98cf5c8d9c3 100644
 --- a/game/MAIN/SceneRedraw.c
 +++ b/game/MAIN/SceneRedraw.c
 @@ -6,15 +6,9 @@
@@ -4495,7 +4592,7 @@ index 2856a3bc8b40765914b2fc69ee6ee39da0dd3256..c9f9985cd463b68286c630d7eacbed38
 +	}
  }
 diff --git a/game/PlayLevel.c b/game/PlayLevel.c
-index 08bc22fdd1930c54b7ebaf2f9d4ef8ea90eb8bec..2d961f8397d8e4b2be15c4719f5900ea1957a066 100644
+index f290e6ed4559ed5cf436db098a45af9ab499a1ca..0fe30d213a5735fc666d9599fb8a5674cedb7649 100644
 --- a/game/PlayLevel.c
 +++ b/game/PlayLevel.c
 @@ -2,6 +2,9 @@
@@ -4508,7 +4605,7 @@ index 08bc22fdd1930c54b7ebaf2f9d4ef8ea90eb8bec..2d961f8397d8e4b2be15c4719f5900ea
  
  enum PlayLevelConstants
  {
-@@ -136,6 +139,9 @@ void PlayLevel_CrossFinishLine(struct Driver *driver, bool leadingHuman, bool co
+@@ -131,6 +134,9 @@ void PlayLevel_CrossFinishLine(struct Driver *driver, bool leadingHuman, bool co
  		}
  		driver->lapTime = tracker->elapsedEventTime;
  		driver->lapIndex++;
@@ -4620,7 +4717,7 @@ index 117f46fa4b1b6faae07df33476cf99cea70e78e8..9d6c21a355c0de12f82b164d0c6befb1
  	{
  		RefreshCard_Unknown4();
 diff --git a/game/RenderBucket/RenderBucket_QueueExecute.c b/game/RenderBucket/RenderBucket_QueueExecute.c
-index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa8f21e190 100644
+index e44802be7f8bba1d7e6c75bb575b3ff5696a7eee..a374f7f15ad68e3aead1c3cee954f3afad02aaea 100644
 --- a/game/RenderBucket/RenderBucket_QueueExecute.c
 +++ b/game/RenderBucket/RenderBucket_QueueExecute.c
 @@ -3,6 +3,7 @@
@@ -4631,9 +4728,9 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  #include <render_bucket_scratch.h>
  #include "RenderBucket_ModelProjection.h"
  #include "RenderPoseCache.h"
-@@ -10,6 +11,10 @@
- #include "RenderFaceOrder.h"
+@@ -11,6 +12,10 @@
  #include "../ProjectionEye.h"
+ #include "../UI/rank/UI_RankColor.h"
  #include <widescreen.h>
 +#if defined(CTR_EXPANDED_AP)
 +#include "../230/APTitleRing.h"
@@ -4642,7 +4739,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  
  
  struct RenderBucketEntry
-@@ -373,7 +378,10 @@ struct RenderBucketDrawContext
+@@ -374,7 +379,10 @@ struct RenderBucketDrawContext
  	struct RenderBucketPackedVertex tempPacked[4];
  	struct RenderBucketSplitVertex tempSplit[4];
  	struct RenderBucketProjectedRegs specialMirrorRegs;
@@ -4653,7 +4750,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  	int bitIndex;
  	int nextBitIndex;
  	int x_alu;
-@@ -2433,6 +2441,21 @@ static struct RenderBucketUncompressResult RenderBucket_UncompressAnimationFrame
+@@ -2436,6 +2444,21 @@ static struct RenderBucketUncompressResult RenderBucket_UncompressAnimationFrame
  	return RenderBucket_TransformSplitDecodedVertex(ctx, command, stackIndex, RenderBucket_UncompressAnimationFrame_NextFrame(ctx, command, stackIndex));
  }
  
@@ -4675,7 +4772,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  static struct RenderBucketUncompressResult RenderBucket_DispatchUncompressAnimationFrame(struct RenderBucketDrawContext *ctx, u32 command, u16 stackIndex)
  {
  	struct RenderBucketUncompressResult result;
-@@ -2454,13 +2477,7 @@ static struct RenderBucketUncompressResult RenderBucket_DispatchUncompressAnimat
+@@ -2457,13 +2480,7 @@ static struct RenderBucketUncompressResult RenderBucket_DispatchUncompressAnimat
  		break;
  	}
  
@@ -4690,7 +4787,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  	return result;
  }
  
-@@ -2611,6 +2628,7 @@ static int RenderBucket_CheckProjectedPrim(struct RenderBucketDrawContext *ctx,
+@@ -2614,6 +2631,7 @@ static int RenderBucket_CheckProjectedPrim(struct RenderBucketDrawContext *ctx,
  
  		gte_nclip();
  		gte_stopz(&opZ);
@@ -4698,7 +4795,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  		if (opZ == 0)
  		{
  			return 0;
-@@ -2719,7 +2737,15 @@ static struct TextureLayout *RenderBucket_GetCommandTexture(struct RenderBucketD
+@@ -2722,7 +2740,15 @@ static struct TextureLayout *RenderBucket_GetCommandTexture(struct RenderBucketD
  	// NOTE(aalhendi): Retail only uses texture index zero as the explicit G3
  	// path, but a null texture-table entry also reaches DrawInstPrim_Normal as
  	// `a2 == 0` and emits G3. Do not reject that case here.
@@ -4715,7 +4812,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  }
  
  static int RenderBucket_OTEntryPassesDpctGate(const u32 *otEntry)
-@@ -2776,7 +2802,8 @@ static u8 RenderBucket_SaturateU8(int value)
+@@ -2788,7 +2814,8 @@ static u8 RenderBucket_SaturateU8(int value)
  
  static int RenderBucket_NativeFacing(struct RenderBucketDrawContext *ctx, u32 command, const NativeProjectionVertex points[3])
  {
@@ -4725,7 +4822,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  	return sign ^ (s16)ctx->idpp->instFlags ^ (int)(command << 2);
  }
  
-@@ -2787,7 +2814,8 @@ static int RenderBucket_Facing(struct RenderBucketDrawContext *ctx, u32 command)
+@@ -2799,7 +2826,8 @@ static int RenderBucket_Facing(struct RenderBucketDrawContext *ctx, u32 command)
  		return RenderBucket_NativeFacing(ctx, command, ctx->screen);
  	}
  	gte_nclip();
@@ -4735,7 +4832,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  }
  
  struct RenderBucketSpecialFace
-@@ -2816,7 +2844,7 @@ static int RenderBucket_EmitSpecial(struct RenderBucketDrawContext *ctx, u32 *ot
+@@ -2828,7 +2856,7 @@ static int RenderBucket_EmitSpecial(struct RenderBucketDrawContext *ctx, u32 *ot
  	}
  	for (int i = 0; i < 3; i++)
  	{
@@ -4744,7 +4841,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  		const struct RenderBucketSplitVertex *v = face.split[i];
  		if (!v)
  		{
-@@ -2882,6 +2910,10 @@ static bool RenderBucket_EmitModel(struct RenderBucketDrawContext *ctx, struct T
+@@ -2894,6 +2922,10 @@ static bool RenderBucket_EmitModel(struct RenderBucketDrawContext *ctx, struct T
  		{
  			triangle->color[i] = RenderFace_Fade(triangle->color[i], ctx->fadeTarget, ctx->idpp->alphaScale);
  		}
@@ -4755,7 +4852,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  		if (ctx->transform)
  		{
  			const struct RenderBucketPackedVertex v = ctx->tempPacked[i + 1];
-@@ -2938,9 +2970,9 @@ static int RenderBucket_DrawInstPrim_NormalAtOTEntry(struct RenderBucketDrawCont
+@@ -2950,9 +2982,9 @@ static int RenderBucket_DrawInstPrim_NormalAtOTEntry(struct RenderBucketDrawCont
  	{
  		POLY_G3 *p = ctx->primMem->cursor;
  
@@ -4768,7 +4865,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  		CTR_GteStoreSXY3(&p->x0, &p->x1, &p->x2);
  		RenderBucket_LinkFace(ctx, otEntry, p, 0x06000000, depth);
  		ctx->primMem->cursor = (char *)p + 0x1c;
-@@ -3557,9 +3589,9 @@ static int RenderBucket_DrawSplitPrimitiveNormalAtOTEntry(struct RenderBucketDra
+@@ -3569,9 +3601,9 @@ static int RenderBucket_DrawSplitPrimitiveNormalAtOTEntry(struct RenderBucketDra
  	{
  		POLY_G3 *p = ctx->primMem->cursor;
  
@@ -4781,7 +4878,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  		p->x0 = (s16)v0->sxy;
  		p->y0 = (s16)(v0->sxy >> 16);
  		p->x1 = (s16)v1->sxy;
-@@ -4554,8 +4586,10 @@ static bool RenderBucket_ModelFace(struct RenderBucketDrawContext *ctx, u32 comm
+@@ -4566,8 +4598,10 @@ static bool RenderBucket_ModelFace(struct RenderBucketDrawContext *ctx, u32 comm
  		const double area = ctx->projectScreen
  		    ? RenderFace_ScreenArea(p)
  		    : RenderFace_Area(ctx->eye, vertices[0], vertices[1], vertices[2]);
@@ -4793,7 +4890,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  		{
  			return false;
  		}
-@@ -4615,6 +4649,11 @@ void RenderBucket_DrawFunc_Normal(struct RenderBucketDrawContext *ctx)
+@@ -4627,6 +4661,11 @@ void RenderBucket_DrawFunc_Normal(struct RenderBucketDrawContext *ctx)
  			decoded.packed = pose->vertices[ctx->vertexIndex];
  			*RenderBucket_PackedVertexScratch(stackIndex) = decoded.packed;
  			decoded.color = RenderBucket_GetCommandColor(ctx, command);
@@ -4805,7 +4902,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  		}
  		else
  		{
-@@ -5576,6 +5615,7 @@ static int RenderBucket_PrepareDrawContext(struct RenderBucketDrawContext *ctx,
+@@ -5588,6 +5627,7 @@ static int RenderBucket_PrepareDrawContext(struct RenderBucketDrawContext *ctx,
  	ctx->inst = inst;
  	ctx->idpp = idpp;
  	ctx->pb = pb;
@@ -4813,7 +4910,7 @@ index be6fde96694bb7ba73c133a4e785bd20442229fd..8c81d269381a1cb5e195704b29258dfa
  	ctx->primMem = primMem;
  	ctx->mh = mh;
  	ctx->mf = mf;
-@@ -5632,6 +5672,9 @@ static void RenderBucket_Execute(struct GameTracker *game, struct RenderBucketEn
+@@ -5644,6 +5684,9 @@ static void RenderBucket_Execute(struct GameTracker *game, struct RenderBucketEn
  			}
  		}
  		const u64 dispatch = NativePerf_DetailStart();
@@ -4844,10 +4941,10 @@ index 44bfdc506fcff14a8644ba76a65dbd25315e9c5b..5e81082669887b123cdb490a865abbd7
  }
  
 diff --git a/game/RenderLevel/LevelRenderer.c b/game/RenderLevel/LevelRenderer.c
-index fd1ce09f95ca4d90e5a65fb1be777e37be956146..0d810441e14572b9e8ff2a63c6e35793453ea4d4 100644
+index aa33fcaaeead1670a8782efa2f8b91b26fe7b53b..006f613fa5bad31f45314ee3da78004ac547d894 100644
 --- a/game/RenderLevel/LevelRenderer.c
 +++ b/game/RenderLevel/LevelRenderer.c
-@@ -288,6 +288,7 @@ static bool RenderLevel_StartSectors(struct GameTracker *game, struct Level *lev
+@@ -384,6 +384,7 @@ static bool RenderLevel_StartSectors(struct GameTracker *game, struct Level *lev
  	float rows[3][4], lens[3];
  	RenderLevel_Projection(camera, rows, lens);
  	LevelSurface_Begin(&sectorJob.view, rows, lens);
@@ -4855,7 +4952,7 @@ index fd1ce09f95ca4d90e5a65fb1be777e37be956146..0d810441e14572b9e8ff2a63c6e35793
  	struct MainRenderLevelGeometryScratch lod;
  	RenderLevelLod_Init1P(&lod, game->levelID, game->gameMode1, camera->distanceToScreen_PREV,
  	                      g_config.increaseDrawDistance);
-@@ -331,6 +332,7 @@ static void RenderLevel_DrawMesh(const struct LevelView *view)
+@@ -432,6 +433,7 @@ static void RenderLevel_DrawMesh(const struct LevelView *view)
  	if (view->players == 1)
  	{
  		LevelSurface_Begin(&residentMesh.surfaceView, nativeLevelFaces.viewRows[0], nativeLevelFaces.lens[0]);
@@ -4864,7 +4961,7 @@ index fd1ce09f95ca4d90e5a65fb1be777e37be956146..0d810441e14572b9e8ff2a63c6e35793
  		                                          DrawLevelOvr1P_RenderScratch()->depthScale))
  		{
 diff --git a/game/RenderLevel/LevelSurface.h b/game/RenderLevel/LevelSurface.h
-index 3937f870b1c34f1e42503bc5c3008aab7e63b0e0..0facf9711336d522601d60d1481ca2c3505dac87 100644
+index d64629f2e72d594c004077f2604b3182807f6405..60cf417e39a69ac3da076147c4c54d75af28a958 100644
 --- a/game/RenderLevel/LevelSurface.h
 +++ b/game/RenderLevel/LevelSurface.h
 @@ -198,6 +198,13 @@ static inline void LevelSurface_Begin(struct LevelSurfaceView *view, const float
@@ -4882,12 +4979,12 @@ index 3937f870b1c34f1e42503bc5c3008aab7e63b0e0..0facf9711336d522601d60d1481ca2c3
  {
  	for (int i = 0; i < 4; i++)
 diff --git a/game/SelectProfile.c b/game/SelectProfile.c
-index 1bde02744c3bdc8831cb19b0d3f3c5fa3edbca36..a47655c8a8efc6898497d6f439cfa10993268a69 100644
+index d9bf0c4b30f58fdf4c391f6716170003c10b11fd..605757f79f96e2b1e79364327e2c1f031e64759c 100644
 --- a/game/SelectProfile.c
 +++ b/game/SelectProfile.c
-@@ -6,6 +6,10 @@
- #include <game/custom-characters/character_records.h>
- #include <character_icon.h>
+@@ -8,6 +8,10 @@
+ #include <level_info.h>
+ #include "CustomGhost.h"
  #include <text/content_text.h>
 +#if defined(CTR_EXPANDED_AP)
 +#include <platform/archipelago_card.h>
@@ -4896,7 +4993,7 @@ index 1bde02744c3bdc8831cb19b0d3f3c5fa3edbca36..a47655c8a8efc6898497d6f439cfa109
  
  // Defined with the profile load and save helpers further down.
  static void SelectProfile_ApplyAdvMultiplayerCharacter(void);
-@@ -198,13 +202,12 @@ static int SelectProfile_DrawRightBorderLabel(const char *label, const RECT *pro
+@@ -200,13 +204,12 @@ static int SelectProfile_DrawRightBorderLabel(const char *label, const RECT *pro
  
  // Draws what a custom adventure is called on a profile's bottom border, scrolled when it is too
  // long: its name, or else how it was made. Returns the opening it needs there.
@@ -4912,7 +5009,7 @@ index 1bde02744c3bdc8831cb19b0d3f3c5fa3edbca36..a47655c8a8efc6898497d6f439cfa109
  	const int fullWidth = DecalFont_GetLineWidth(label, FONT_SMALL);
  	// Saving pauses the game, which stops its timer but not the frame counter.
  	ContentText_Scroll(label, maxWidth, FONT_SMALL, (u32)sdata->frameCounter);
-@@ -212,6 +215,12 @@ static int SelectProfile_DrawOriginLabel(const struct AdventureOrigin *origin, c
+@@ -214,6 +217,12 @@ static int SelectProfile_DrawOriginLabel(const struct AdventureOrigin *origin, c
  	return (fullWidth > maxWidth ? maxWidth : fullWidth) + GAP_PADDING;
  }
  
@@ -4925,7 +5022,7 @@ index 1bde02744c3bdc8831cb19b0d3f3c5fa3edbca36..a47655c8a8efc6898497d6f439cfa109
  void SelectProfile_DrawAdvProfile(struct AdvProgress *adv, int posX, int posY, s16 isHighlighted, s16 slotIndex, b32 isChaos, s16 menuFlag)
  {
  	struct GameTracker *gGT = sdata->gGT;
-@@ -243,6 +252,21 @@ void SelectProfile_DrawAdvProfile(struct AdvProgress *adv, int posX, int posY, s
+@@ -245,6 +254,21 @@ void SelectProfile_DrawAdvProfile(struct AdvProgress *adv, int posX, int posY, s
  		percentColor = WHITE;
  	}
  
@@ -4947,7 +5044,7 @@ index 1bde02744c3bdc8831cb19b0d3f3c5fa3edbca36..a47655c8a8efc6898497d6f439cfa109
  	if (adv->characterID < 0)
  	{
  		DecalFont_DrawLine(sdata->lngStrings[LNG_EMPTY], posX + 0x6c, posY + 0x17, FONT_BIG, JUSTIFY_CENTER | emptyColor);
-@@ -329,7 +353,14 @@ void SelectProfile_DrawAdvProfile(struct AdvProgress *adv, int posX, int posY, s
+@@ -331,7 +355,14 @@ void SelectProfile_DrawAdvProfile(struct AdvProgress *adv, int posX, int posY, s
  	{
  		DecalFont_DrawLine((char *)difficultyLabel, centerX, posY - TOP_LABEL_Y_OFFSET, FONT_SMALL, JUSTIFY_CENTER | numberColor);
  	}
@@ -5273,7 +5370,7 @@ index 6719485053c010afd0d3b724b0688758b4b49317..096661bff21f51dbb37e73fbaf437bc0
  {
  	if (!Chaos_IsRunning(gGT) || (gGT->hudFlags & HUD_FLAG_RACE_HUD) == 0 || gGT->numPlyrCurrGame < 1 ||
 diff --git a/game/UI/UI_Clock.c b/game/UI/UI_Clock.c
-index 8a7b9792929634c0bae4eda676058b4e5aa6f140..bbe31f87fd28d5616eeb45ed4c48c97106c5e3fe 100644
+index 1b9f0070598f1bbb6db868886f60fc43b6e316b5..7814a66f169a95ca08f9c2b492ad5e735d10212e 100644
 --- a/game/UI/UI_Clock.c
 +++ b/game/UI/UI_Clock.c
 @@ -1,5 +1,9 @@
@@ -5285,8 +5382,8 @@ index 8a7b9792929634c0bae4eda676058b4e5aa6f140..bbe31f87fd28d5616eeb45ed4c48c971
 +#endif
  #include <extended_lap_times.h>
  #include <widescreen.h>
- 
-@@ -120,7 +124,10 @@ void UI_DrawRaceClock(s16 labelPosX, s16 labelPosY, u32 flags, struct Driver *dr
+ #include "UI_Clock.h"
+@@ -150,7 +154,10 @@ void UI_DrawRaceClock(s16 labelPosX, s16 labelPosY, u32 flags, struct Driver *dr
  	// Race timer units elapsed.
  	timeElapsed = driver->timeElapsedInRace;
  
@@ -5298,7 +5395,7 @@ index 8a7b9792929634c0bae4eda676058b4e5aa6f140..bbe31f87fd28d5616eeb45ed4c48c971
  	{
  		// less than 99:59:99
  		if (timeElapsed / UI_RACE_CLOCK_TICKS_PER_TEN_MINUTES < UI_RACE_CLOCK_MAX_DISPLAY_DIGIT)
-@@ -212,12 +219,12 @@ void UI_DrawRaceClock(s16 labelPosX, s16 labelPosY, u32 flags, struct Driver *dr
+@@ -242,12 +249,12 @@ void UI_DrawRaceClock(s16 labelPosX, s16 labelPosY, u32 flags, struct Driver *dr
  	{
  		// Match the fixed-width field used by the lap rows.
  		totalTimeString = compactTotalTimeString;
@@ -5313,7 +5410,7 @@ index 8a7b9792929634c0bae4eda676058b4e5aa6f140..bbe31f87fd28d5616eeb45ed4c48c971
  	{
  		// String for amount of time in total race
  		totalTimeString = rdata.s_timeString_empty;
-@@ -419,9 +426,20 @@ void UI_DrawRaceClock(s16 labelPosX, s16 labelPosY, u32 flags, struct Driver *dr
+@@ -448,9 +455,20 @@ void UI_DrawRaceClock(s16 labelPosX, s16 labelPosY, u32 flags, struct Driver *dr
  		}
  		return;
  	}
@@ -5334,7 +5431,7 @@ index 8a7b9792929634c0bae4eda676058b4e5aa6f140..bbe31f87fd28d5616eeb45ed4c48c971
  		DecalFont_DrawLine(sdata->lngStrings[tier >= 0 ? labels[tier] : LNG_TRY_AGAIN],
  		                   textPosX, textPosY - UI_RACE_CLOCK_RELIC_RESULTS_Y_OFFSET,
  		                   FONT_BIG, JUSTIFY_RIGHT | (tier >= 0 ? colors[tier] : ORANGE));
-@@ -473,7 +491,8 @@ void UI_DrawLimitClock(s16 posX, s16 posY, s16 fontType, s16 justify)
+@@ -502,7 +520,8 @@ void UI_DrawLimitClock(s16 posX, s16 posY, s16 fontType, s16 justify)
  	// amount of time event should last, minus, time elapsed in the event.
  	// basically, time remaining in the event
  	int timeLimit = gGT->originalEventTime;
@@ -5344,84 +5441,6 @@ index 8a7b9792929634c0bae4eda676058b4e5aa6f140..bbe31f87fd28d5616eeb45ed4c48c971
  	{
  		timeLimit = GAMEPROG_AdventureTimeLimit(timeLimit);
  	}
-diff --git a/game/UI/UI_CupStandings.c b/game/UI/UI_CupStandings.c
-index cab40bbde1c4b5fbf64462ca30a3d4277bf648d5..c466059bef8fba80fb588ad50f91e4af16b706f0 100644
---- a/game/UI/UI_CupStandings.c
-+++ b/game/UI/UI_CupStandings.c
-@@ -1,5 +1,10 @@
- #include "UI_CupStandings.h"
- #include <game/adventure-rules/AdventureSession.h>
-+#include <game/adventure-rules/ArchipelagoDeathLink.h>
-+#if defined(CTR_EXPANDED_AP)
-+#include <game/adventure-rules/ArchipelagoSession.h>
-+#include "UI_ArchipelagoFeed.h"
-+#endif
- #include <character_icon.h>
- #include <level_info.h>
- #include <text/content_text.h>
-@@ -321,6 +326,18 @@ void UI_CupStandings_Draw(const struct CupStandingsFrame *frame)
- 	const char *title = !frame->totals
- 	                        ? LevelInfo_DisplayTitle(gGT->levelID, sdata->lngStrings, customTitle, sizeof(customTitle))
- 	                        : sdata->lngStrings[titleString];
-+#if defined(CTR_EXPANDED_AP)
-+	if (frame->totals && gGT->cup.trackIndex != trackCount - 1 && AdventureSession_HasPadHost())
-+	{
-+		const char *hostTitle = ArchipelagoSession_CupTitle(-1);
-+		if (hostTitle)
-+		{
-+			ContentText_Copy(cupTitle, sizeof(cupTitle), hostTitle);
-+			ContentText_Scroll(cupTitle, gGT->pushBuffer_UI.rect.w - 32, FONT_BIG, gGT->timer);
-+			title = cupTitle;
-+		}
-+	}
-+#endif
- 	if (customCup && frame->totals && gGT->cup.trackIndex != trackCount - 1)
- 	{
- 		ContentText_Copy(cupTitle, sizeof(cupTitle), sdata->customCupRace.name);
-@@ -538,7 +555,11 @@ void UI_CupStandings_Draw(const struct CupStandingsFrame *frame)
- 
- 	if (frame->prompt)
- 	{
--		DecalFont_DrawLine(sdata->lngStrings[LNG_PRESS_TO_CONTINUE], UI_CUP_STANDINGS_PRESS_X, UI_CUP_STANDINGS_PRESS_Y,
-+		int promptY = UI_CUP_STANDINGS_PRESS_Y;
-+#if defined(CTR_EXPANDED_AP)
-+		promptY -= UI_ArchipelagoResults_Inset(gGT);
-+#endif
-+		DecalFont_DrawLine(sdata->lngStrings[LNG_PRESS_TO_CONTINUE], UI_CUP_STANDINGS_PRESS_X, promptY,
- 		                   FONT_BIG, JUSTIFY_CENTER | ORANGE);
- 	}
- }
-@@ -576,6 +597,15 @@ void UI_CupStandings_Finish(const struct CupStandingsFrame *frame)
- 			gGT->cup.points[driver] += UI_CupPoints_ForPosition(points, gGT->numPlyrCurrGame, gGT->numBotsNextGame, i);
- 		}
- 		UI_CupStandings_UpdateCupRanks();
-+#if defined(CTR_EXPANDED_AP)
-+		if (AdventureSession_HasPadHost() && (gGT->gameMode1 & ADVENTURE_CUP))
-+		{
-+			const struct Driver *player = gGT->drivers[0];
-+			ArchipelagoSession_CupResult(gGT->levelID, gGT->cup.trackIndex, player->driverRank,
-+			                            data.cupPositionPerPlayer[0] == player->driverID,
-+			                            gGT->numLaps > 0 && player->lapIndex >= gGT->numLaps);
-+		}
-+#endif
- 	}
- 	else
- 	{
-@@ -586,6 +616,14 @@ void UI_CupStandings_Finish(const struct CupStandingsFrame *frame)
- 		gGT->cup.trackIndex++;
- 
- 		int cupTrack = gGT->cup.trackIndex;
-+#if defined(CTR_EXPANDED_AP)
-+		if (AdventureSession_HasPadHost() && (gGT->gameMode1 & ADVENTURE_CUP))
-+		{
-+			if (cupTrack >= trackCount && data.cupPositionPerPlayer[0] != gGT->drivers[0]->driverID) { AP_DeathLinkOnCupLost(); }
-+			MainRaceTrack_RequestLoad(ArchipelagoSession_CupNext(cupTrack));
-+			return;
-+		}
-+#endif
- 
- 		// If this is not the last race in the cup
- 		if (cupTrack < trackCount)
 diff --git a/game/UI/UI_EngineStats.c b/game/UI/UI_EngineStats.c
 index 34d7d9e811de5623f20a946be6a1b5e17706f157..36f0361dcf5f88bc72e979a32a8b8fc81aa50b5a 100644
 --- a/game/UI/UI_EngineStats.c
@@ -5652,36 +5671,8 @@ index b2942d997ca0d700bec2198acb39d04cb69c6469..df797b0e99d05546f87317e80c28867b
  			MainRaceTrack_RequestLoad(AdventureSession_CupHub());
  			break;
  		}
-diff --git a/game/UI/UI_Rank.c b/game/UI/UI_Rank.c
-index b7d1bf2d9db5bf96588665a785f8dd198824b5ac..62e92481525b1f1b23741f8abd56dd4ee358fe55 100644
---- a/game/UI/UI_Rank.c
-+++ b/game/UI/UI_Rank.c
-@@ -6,7 +6,6 @@ enum UIRankConstants
- {
- 	UI_RANK_DRIVER_COUNT = 8,
- 	UI_RANK_VISIBLE_ARCADE_COUNT = 4,
--	UI_RANK_VISIBLE_BOSS_COUNT = 2,
- 	UI_RANK_DRIVER_COUNT_PLUS_ONE = 9,
- 	UI_RANK_TEXT_X = 0x34,
- 	UI_RANK_TEXT_START_Y = 0x38,
-@@ -135,14 +134,8 @@ void UI_DrawRankedDrivers(void)
- 			}
- 		}
- 
--		// Default for Arcade: Show 4 racers
-+		// The live field already limits a solo boss race to two icons.
- 		int visibleRankCount = UI_RANK_VISIBLE_ARCADE_COUNT;
--
--		if (IS_BOSS_RACE(gGT->gameMode1))
--		{
--			// Show 2 racers
--			visibleRankCount = UI_RANK_VISIBLE_BOSS_COUNT;
--		}
- 		if (numRacers < visibleRankCount)
- 		{
- 			visibleRankCount = numRacers;
 diff --git a/game/UI/UI_RenderFrame.c b/game/UI/UI_RenderFrame.c
-index a4c8a67b192a2102c09e137c6f688b0eb2ed5df2..be84ae8486c1d9b4404d058e56b63b964a55af81 100644
+index 0494689f30e4393593e94feed64b6c341c66b775..71e8eed67518ff2a34514f04995315ab3cd2036a 100644
 --- a/game/UI/UI_RenderFrame.c
 +++ b/game/UI/UI_RenderFrame.c
 @@ -2,6 +2,11 @@
@@ -5695,8 +5686,8 @@ index a4c8a67b192a2102c09e137c6f688b0eb2ed5df2..be84ae8486c1d9b4404d058e56b63b96
 +#endif
  #include <custom-tracks/track_map_view.h>
  #include <widescreen.h>
- 
-@@ -425,7 +430,9 @@ void UI_RenderFrame_Racing()
+ #include "UI_Clock.h"
+@@ -420,7 +425,9 @@ void UI_RenderFrame_Racing()
  
  					// Make string with number of time crate
  					// print "-x" where x is the amount of seconds
@@ -5707,7 +5698,7 @@ index a4c8a67b192a2102c09e137c6f688b0eb2ed5df2..be84ae8486c1d9b4404d058e56b63b96
  
  					// 4b4 and 4b6 are WindowStartPos(x,y) from PushBuffer, inside Driver
  					UI_Lerp2D_HUD(CTR_VECTOR_DATA(&(wumpaModelPos)), playerStruct->PickupTimeboxHUD.startX, playerStruct->PickupTimeboxHUD.startY, 0x14, 8,
-@@ -436,7 +443,7 @@ void UI_RenderFrame_Racing()
+@@ -431,7 +438,7 @@ void UI_RenderFrame_Racing()
  
  					// Put string on the screen
  					// This happens for 10 frames
@@ -5716,7 +5707,7 @@ index a4c8a67b192a2102c09e137c6f688b0eb2ed5df2..be84ae8486c1d9b4404d058e56b63b96
  				}
  			}
  
-@@ -664,6 +671,16 @@ void UI_RenderFrame_Racing()
+@@ -646,6 +653,16 @@ void UI_RenderFrame_Racing()
  		playerStruct = gGT->drivers[0];
  
  		UI_DrawRaceClock(UI_RACE_CLOCK_HUD_X, UI_RACE_CLOCK_HUD_Y, UI_RACE_CLOCK_SHOW_CURRENT_TIME, playerStruct);
@@ -5733,6 +5724,112 @@ index a4c8a67b192a2102c09e137c6f688b0eb2ed5df2..be84ae8486c1d9b4404d058e56b63b96
  
  		turboThread = 0;
  		turboThreadObject = 0;
+diff --git a/game/UI/rank/UI_CupStandings.c b/game/UI/rank/UI_CupStandings.c
+index cab40bbde1c4b5fbf64462ca30a3d4277bf648d5..e3d8131a27337768e4001fb74d8a1fa4cb293c17 100644
+--- a/game/UI/rank/UI_CupStandings.c
++++ b/game/UI/rank/UI_CupStandings.c
+@@ -1,5 +1,10 @@
+ #include "UI_CupStandings.h"
+ #include <game/adventure-rules/AdventureSession.h>
++#include <game/adventure-rules/ArchipelagoDeathLink.h>
++#if defined(CTR_EXPANDED_AP)
++#include <game/adventure-rules/ArchipelagoSession.h>
++#include "../UI_ArchipelagoFeed.h"
++#endif
+ #include <character_icon.h>
+ #include <level_info.h>
+ #include <text/content_text.h>
+@@ -321,6 +326,18 @@ void UI_CupStandings_Draw(const struct CupStandingsFrame *frame)
+ 	const char *title = !frame->totals
+ 	                        ? LevelInfo_DisplayTitle(gGT->levelID, sdata->lngStrings, customTitle, sizeof(customTitle))
+ 	                        : sdata->lngStrings[titleString];
++#if defined(CTR_EXPANDED_AP)
++	if (frame->totals && gGT->cup.trackIndex != trackCount - 1 && AdventureSession_HasPadHost())
++	{
++		const char *hostTitle = ArchipelagoSession_CupTitle(-1);
++		if (hostTitle)
++		{
++			ContentText_Copy(cupTitle, sizeof(cupTitle), hostTitle);
++			ContentText_Scroll(cupTitle, gGT->pushBuffer_UI.rect.w - 32, FONT_BIG, gGT->timer);
++			title = cupTitle;
++		}
++	}
++#endif
+ 	if (customCup && frame->totals && gGT->cup.trackIndex != trackCount - 1)
+ 	{
+ 		ContentText_Copy(cupTitle, sizeof(cupTitle), sdata->customCupRace.name);
+@@ -538,7 +555,11 @@ void UI_CupStandings_Draw(const struct CupStandingsFrame *frame)
+ 
+ 	if (frame->prompt)
+ 	{
+-		DecalFont_DrawLine(sdata->lngStrings[LNG_PRESS_TO_CONTINUE], UI_CUP_STANDINGS_PRESS_X, UI_CUP_STANDINGS_PRESS_Y,
++		int promptY = UI_CUP_STANDINGS_PRESS_Y;
++#if defined(CTR_EXPANDED_AP)
++		promptY -= UI_ArchipelagoResults_Inset(gGT);
++#endif
++		DecalFont_DrawLine(sdata->lngStrings[LNG_PRESS_TO_CONTINUE], UI_CUP_STANDINGS_PRESS_X, promptY,
+ 		                   FONT_BIG, JUSTIFY_CENTER | ORANGE);
+ 	}
+ }
+@@ -576,6 +597,15 @@ void UI_CupStandings_Finish(const struct CupStandingsFrame *frame)
+ 			gGT->cup.points[driver] += UI_CupPoints_ForPosition(points, gGT->numPlyrCurrGame, gGT->numBotsNextGame, i);
+ 		}
+ 		UI_CupStandings_UpdateCupRanks();
++#if defined(CTR_EXPANDED_AP)
++		if (AdventureSession_HasPadHost() && (gGT->gameMode1 & ADVENTURE_CUP))
++		{
++			const struct Driver *player = gGT->drivers[0];
++			ArchipelagoSession_CupResult(gGT->levelID, gGT->cup.trackIndex, player->driverRank,
++			                            data.cupPositionPerPlayer[0] == player->driverID,
++			                            gGT->numLaps > 0 && player->lapIndex >= gGT->numLaps);
++		}
++#endif
+ 	}
+ 	else
+ 	{
+@@ -586,6 +616,14 @@ void UI_CupStandings_Finish(const struct CupStandingsFrame *frame)
+ 		gGT->cup.trackIndex++;
+ 
+ 		int cupTrack = gGT->cup.trackIndex;
++#if defined(CTR_EXPANDED_AP)
++		if (AdventureSession_HasPadHost() && (gGT->gameMode1 & ADVENTURE_CUP))
++		{
++			if (cupTrack >= trackCount && data.cupPositionPerPlayer[0] != gGT->drivers[0]->driverID) { AP_DeathLinkOnCupLost(); }
++			MainRaceTrack_RequestLoad(ArchipelagoSession_CupNext(cupTrack));
++			return;
++		}
++#endif
+ 
+ 		// If this is not the last race in the cup
+ 		if (cupTrack < trackCount)
+diff --git a/game/UI/rank/UI_Rank.c b/game/UI/rank/UI_Rank.c
+index 564b9174c40e0c7675bb0864d5a18edad0bf5668..3d1b162efee201917d380feb7b1216ae36de73b5 100644
+--- a/game/UI/rank/UI_Rank.c
++++ b/game/UI/rank/UI_Rank.c
+@@ -6,7 +6,6 @@ enum UIRankConstants
+ {
+ 	UI_RANK_DRIVER_COUNT = 8,
+ 	UI_RANK_VISIBLE_ARCADE_COUNT = 4,
+-	UI_RANK_VISIBLE_BOSS_COUNT = 2,
+ 	UI_RANK_DRIVER_COUNT_PLUS_ONE = 9,
+ 	UI_RANK_TEXT_X = 0x34,
+ 	UI_RANK_TEXT_START_Y = 0x38,
+@@ -159,14 +158,8 @@ void UI_DrawRankedDrivers(void)
+ 			}
+ 		}
+ 
+-		// Default for Arcade: Show 4 racers
++		// The live field already limits a solo boss race to two icons.
+ 		int visibleRankCount = UI_RANK_VISIBLE_ARCADE_COUNT;
+-
+-		if (IS_BOSS_RACE(gGT->gameMode1))
+-		{
+-			// Show 2 racers
+-			visibleRankCount = UI_RANK_VISIBLE_BOSS_COUNT;
+-		}
+ 		if (numRacers < visibleRankCount)
+ 		{
+ 			visibleRankCount = numRacers;
 diff --git a/game/Vehicle/VehBirth.c b/game/Vehicle/VehBirth.c
 index 5eed0c0183af979ec8f5636167d72bc1d94d42e6..ae2065f5b79c38eec2599d2b110a48170139449e 100644
 --- a/game/Vehicle/VehBirth.c
@@ -5919,7 +6016,7 @@ index a76c3fe73db2f879d842f573655a2cf4943e9911..9c2bd030cd526167acb54fbb41ff0285
  
  	CTR_PSX_OBSERVE_VALUE(reserves);
 diff --git a/game/Vehicle/VehLap.c b/game/Vehicle/VehLap.c
-index 7e969dc888a48805959d9bd3786ab601a8c71bf0..21c118802ef0b2e79d5c3238a3e57fb0eff56fe1 100644
+index b66f47fb1db13018a1c9ebfe37267a6d4d5b3e28..0b1a306972e1a55a525d02ab6713e4461117d81b 100644
 --- a/game/Vehicle/VehLap.c
 +++ b/game/Vehicle/VehLap.c
 @@ -1,4 +1,5 @@
@@ -5928,15 +6025,15 @@ index 7e969dc888a48805959d9bd3786ab601a8c71bf0..21c118802ef0b2e79d5c3238a3e57fb0
  
  enum
  {
-@@ -52,6 +53,7 @@ void VehLap_UpdateProgress(struct Driver *driver)
- 	level = GAME_TRACKER->level1;
- 	if (((u32)(level->cnt_restart_points - 1) >= VEH_LAP_INVALID_CHECKPOINT) || (checkpointIndex < 0))
+@@ -63,6 +64,7 @@ void VehLap_UpdateProgress(struct Driver *driver)
+ 	}
+ 	if (checkpointIndex >= nodeCount)
  	{
 +		APBossMines_Progress(driver, 0, 0, -1, NULL);
  		return;
  	}
  
-@@ -115,6 +117,7 @@ void VehLap_UpdateProgress(struct Driver *driver)
+@@ -134,6 +136,7 @@ void VehLap_UpdateProgress(struct Driver *driver)
  	trackLength = (s32)gameTracker->level1->ptr_restart_points[0].distToFinish << VEH_LAP_TRACK_DISTANCE_SCALE_SHIFT;
  	// NOTE(aalhendi): Retail uses signed div/mfhi for this remainder.
  	driver->distanceToFinish_curr = progress % trackLength;
@@ -6941,7 +7038,7 @@ index 1daacda031b75be5fa501db6d5398550fa295249..7711ed3827696c79a83ddd20f96ceb3e
  // shows nothing there, so it has none to return.
  int AdventureSession_ShownBossRequirements(int hubLevel, struct AdventureUnlockProgress results[ADV_RULES_MAX_CLAUSES]);
 diff --git a/game/game_unity.h b/game/game_unity.h
-index 006b1320893ea1434a4e074c28d9da2d8a0c97dc..4fac4bd28c3bfebd44bcb6486f23a09c07173eec 100644
+index 463a4a3170a7f58712c39e104c811e0051513451..3e49c0c37b258fce42d3bb38c38444c069478f7f 100644
 --- a/game/game_unity.h
 +++ b/game/game_unity.h
 @@ -114,6 +114,7 @@
@@ -6950,5 +7047,5 @@ index 006b1320893ea1434a4e074c28d9da2d8a0c97dc..4fac4bd28c3bfebd44bcb6486f23a09c
  #include "LOAD/LOAD_BorrowedModels.c"
 +#include "LOAD/LOAD_NumberedCrates.c"
  #include "LOAD/LOAD_Hub.c"
+ #include "LOAD/LOAD_HubRoute.c"
  #include "LOAD/LOAD_Overlays.c"
- #include "LOAD/LOAD_ArenaIcons.c"

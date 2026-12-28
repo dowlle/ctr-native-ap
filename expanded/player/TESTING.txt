@@ -1,12 +1,12 @@
-CTR Archipelago 0.4.0-alpha4
-ALPHA 4 | TESTING ONLY
+CTR Archipelago 0.4.0-alpha5
+ALPHA 5 | TESTING ONLY
 
 Keep your current installation and saves separate. Report any issue that
 blocks progress with the seed, mode, OS and steps to reproduce it.
 
 A short first session
 
-1. Start a fresh Quick room through Steam. Check the two startup cards.
+1. Check that the game shows alpha5. Start a fresh Quick room.
    Open the AP credits with R2. Can you read both pages on your display?
 2. Win a Trophy Race. Check the reward text along the bottom of the
    results screen, especially on a 16:10 display.
@@ -14,6 +14,20 @@ A short first session
    that the race and rewards stayed recorded without a duplicate.
 
 Pick another test
+
+Local settings after a room
+Before joining, note your local autosave and race settings. Change a
+display option while connected, then leave and restart. Check that the
+display change stuck and your local rules are back.
+
+Custom tracks
+Finish a race on a custom track without a finish camera. Check the map
+and the results screen. If you have a track without AI paths, try a
+Time Trial rematch and keep driving after the recorded ghost finishes.
+
+Music and menus
+Visit Music and Archipelago under Manage. Check that changing one song
+assignment survives a restart and that the AP menu still opens.
 
 Gem Stone Valley
 Drive in from N. Sanity Beach, then try Travel. Check that the doors and

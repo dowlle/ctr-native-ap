@@ -917,7 +917,7 @@ static void MM_AP_Update(struct RectMenu *menu)
 	{
 		int y = FullScreenMenu_RowY(i, rows);
 		bool selected = i == s_apMenuState.row;
-		if (selected) { FullScreenMenu_DrawRowHighlight(GAME_TRACKER, ot, y); }
+		if (selected) { FullScreenMenu_DrawRowHighlight(GAME_TRACKER, ot, y, 1); }
 		FullScreenMenu_DrawRowLabelEnabled(labels[i], MM_AP_RowOpen(i), y, ot);
 		if (i == AP_JOIN || i == AP_PLAY_SOLO) { continue; }
 		const char *edit = NULL;

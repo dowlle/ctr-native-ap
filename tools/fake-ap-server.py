@@ -4,6 +4,7 @@
 import argparse
 import asyncio
 import json
+from pathlib import Path
 import time
 
 import websockets
@@ -15,6 +16,8 @@ def packet(cmd):
 
 async def serve_once(port, item_count, packet_count):
     delivered = asyncio.Event()
+    fixture = Path(__file__).parent / "fixtures/content-plan/final-two-races.json"
+    slot = json.loads(fixture.read_text(encoding="utf-8"))
 
     async def handler(ws):
         await ws.send(packet({
@@ -39,9 +42,9 @@ async def serve_once(port, item_count, packet_count):
             "slot": 1,
             "players": [{"team": 0, "slot": 1, "alias": "Harness", "name": "Harness"}],
             "slot_info": {"1": {"name": "Harness", "game": "Crash Team Racing", "type": 0, "group_members": []}},
-            "slot_data": {},
+            "slot_data": slot,
             "checked_locations": [],
-            "missing_locations": [],
+            "missing_locations": [check["location"] for check in slot["content_plan"]["checks"]],
         }))
         per_packet = item_count // packet_count
         index = 0

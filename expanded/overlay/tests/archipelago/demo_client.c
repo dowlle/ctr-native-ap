@@ -31,7 +31,7 @@ static void LOAD_UploadTexels(int x, int y, int width, int height, const uint16_
 #include <game/LOAD/LOAD_BorrowedModels.c>
 #include <game/232/AH_GarageDoor.h>
 #include <game/MAIN/MainRaceTrack.c>
-#include <game/UI/UI_CupStandings.c>
+#include <game/UI/rank/UI_CupStandings.c>
 #include <race_field.h>
 
 void AP_LogLine(const char *msg) { fputs(msg, stderr); }
