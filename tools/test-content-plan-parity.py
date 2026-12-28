@@ -1212,9 +1212,18 @@ for seed in range(30):
         continue
     cases.append((f"boxes-generated-{seed}", world.fill_slot_data(), True))
 cases.append(("boxes-fixture", json.loads((root / "tools/fixtures/content-plan/item-boxes.json").read_text()), True))
-box_base = cases[-1][1]
+box_base = copy.deepcopy(cases[-1][1])
 def bcheck(p, name):
     return next(c for c in p["checks"] if c["display_name"] == name)
+# The archived room above keeps its original boost terms for native playback.
+# Start mutation tests from a plan the current generator accepts. Only box 9
+# of these eight N. Gin Labs boxes still requires the second boost rank.
+for ordinal in (4, 5, 6, 7, 8, 14, 15):
+    check = bcheck(box_base["content_plan"], f"N. Gin Labs: Item Box {ordinal}")
+    assert check["boost"] == 2
+    del check["boost"]
+cp.validate(box_base["content_plan"])
+cp.check_box_envelope(box_base["content_plan"], box_base["ctr_options"])
 def bpackage(p, key):
     return next(d for d in p["packages"] if d["content_id"] == key)
 def bdrop_record(p):
@@ -1266,7 +1275,7 @@ for name, change, trusted in [
         ("box rank above the chain", lambda p: bcheck(p, "N. Gin Labs: Item Box 4").__setitem__("boost", 3), False),
         ("stats dropped", lambda p: bcheck(p, "Oxide Station: Item Box 6").pop("stats"), True),
         ("stats added", lambda p: bcheck(p, "Oxide Station: Item Box 1").__setitem__("stats", True), True),
-        ("box rank lowered", lambda p: bcheck(p, "N. Gin Labs: Item Box 4").__setitem__("boost", 1), True),
+        ("box rank lowered", lambda p: bcheck(p, "N. Gin Labs: Item Box 9").__setitem__("boost", 1), True),
         ("custom box rank dropped", lambda p: bcheck(p, "Acid Lake: Item Box 1").pop("boost"), True),
         ]:
     alter("boxes-" + name, change, box_base)

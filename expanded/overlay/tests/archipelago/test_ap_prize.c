@@ -4,6 +4,7 @@
 #include <game/adventure-rules/AdventureProgress.c>
 #include <game/adventure-rules/ArchipelagoSession.c>
 #include <game/UI/UI_Instance.c>
+#include <game/UI/UI_Reward.c>
 #include <game/UI/UI_AdventureCounters.c>
 
 struct sData sdata_static;

@@ -1,8 +1,8 @@
 diff --git a/include/functions.h b/include/functions.h
-index 835cb11b7df1566f41e25d00b11dcc016fea0b9e..b7aa6a27ea6a75ae28ebdeb787977c20046341e3 100644
+index a7610a7288ec8cb3cea0bf0bd9862a5092994104..d53310a138a176265a53705dae756de1317b6e99 100644
 --- a/include/functions.h
 +++ b/include/functions.h
-@@ -734,6 +734,9 @@ int UI_ConvertY_2(int posY, int scale);
+@@ -733,6 +733,9 @@ int UI_ConvertY_2(int posY, int scale);
  
  u32 UI_AdventurePrizeColor(int reward);
  char *UI_ChallengeAwardText(void);
@@ -12,7 +12,7 @@ index 835cb11b7df1566f41e25d00b11dcc016fea0b9e..b7aa6a27ea6a75ae28ebdeb787977c20
  void UI_INSTANCE_InitAll(void);
  int UI_RelicHudShift(void);
  int UI_WumpaHudShift(int driverID);
-@@ -1422,6 +1425,9 @@ void DecalFont_DrawLineOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags
+@@ -1423,6 +1426,9 @@ void DecalFont_DrawLineOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags
  void DecalFont_DrawLineScaledOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags, s32 scale, u32 *ot);
  enum EngineStatsFormat { ENGINE_STATS_SMALL, ENGINE_STATS_LARGE };
  void UI_EngineStats_Draw(int x, int y, int engine, enum EngineStatsFormat format, bool retailClassNames);
@@ -91,10 +91,10 @@ index 84eaf2e450adc4d6f81baed41c68159e532359c6..e7c127c46bc0ccc5748d3a3b0eb20620
  
  enum AHSaveObjFlags
 diff --git a/include/platform/config/native_config.h b/include/platform/config/native_config.h
-index d131229bb61ed860e792d2a9ce87c66a7e441a54..5e11c4e2ad396fd7455e76f66e1d844579f12d3f 100644
+index 41ec80e3c49846a24dbf33abcd28f2a5644d5c95..c8deea43028ae9328ee699521cc3c711c8368925 100644
 --- a/include/platform/config/native_config.h
 +++ b/include/platform/config/native_config.h
-@@ -22,6 +22,7 @@ typedef struct {
+@@ -35,6 +35,7 @@ typedef struct {
      int voiceLanguage;
      int retailTextPriority;
      bool skipIntro;             // false = off (default), true = skip all intros
@@ -102,7 +102,7 @@ index d131229bb61ed860e792d2a9ce87c66a7e441a54..5e11c4e2ad396fd7455e76f66e1d8445
      bool rememberCamera;
      int loadingScreen;          // LOADING_SCREEN_VANILLA, NO_TEXT, or FADE
      int menuAnimationSpeed;     // MENU_ANIMATION_SPEED_VANILLA (default), FAST, EXTRA_FAST, or INSTANT
-@@ -43,6 +44,7 @@ typedef struct {
+@@ -59,6 +60,7 @@ typedef struct {
      int turnMultiplier;         // percent, 10%..400%, 100 = 1.0x (default)
      int jumpMultiplier;         // percent, 10%..300%, 100 = 1.0x (default)
      int reserveMultiplier;      // percent, 0%..400%,  100 = 1.0x (default)
@@ -110,10 +110,10 @@ index d131229bb61ed860e792d2a9ce87c66a7e441a54..5e11c4e2ad396fd7455e76f66e1d8445
      bool unlockAllCharacters;   // false = off (normal unlock logic), true = all characters already unlocked
      bool unlockNitrosOxide;     // false = off, true = Nitros Oxide is selectable
      bool unlockCupDifficulties; // false = normal cup progression, true = all available cup difficulties unlocked
-@@ -192,6 +194,12 @@ static inline void NativeConfig_BeginRenderFrame(void)
- }
- 
+@@ -216,6 +218,12 @@ static inline void NativeConfig_BeginRenderFrame(void)
  void NativeConfig_Save(void);
+ bool NativeConfig_CanSave(void);
+ void NativeConfig_FinishStartup(void);
 +#if defined(CTR_EXPANDED_AP)
 +// Borrow neutral race rules only while the AP card is open.
 +void NativeConfig_EnterAP(void);
@@ -135,18 +135,18 @@ index 6b066b8c60eb99c3f4da6e3bb73ad2f8ff01a1e2..0bb58b264714855b41c8f9cb0324e0dd
 +const struct NativeCredits *NativeCredits_LoadText(void);
  void NativeCredits_Release(void);
 diff --git a/include/text/expanded_text_keys.h b/include/text/expanded_text_keys.h
-index 0ac71726833619d8ef19ba99d6df1a72449a39c6..19920abb75a1a886134d1842be3cb49346da7ad5 100644
+index 1a6662cb680b4f0b77df3546ed18a336fabf90ce..a01f0f102c9d6e3e0bb6a7864d5153d5b5e07b80 100644
 --- a/include/text/expanded_text_keys.h
 +++ b/include/text/expanded_text_keys.h
-@@ -608,6 +608,7 @@ EXPANDED_TEXT_KEY(LNG_EXPANDED_ADVENTURE_RULES_LINE)
+@@ -617,6 +617,7 @@ EXPANDED_TEXT_KEY(LNG_EXPANDED_ADVENTURE_RULES_LINE)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_CONFIGURATION_SAVED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_CONFIGURATION_NOT_SAVED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_DIALOG_FAILED)
 +EXPANDED_TEXT_KEY_MENU_ENTRY(LNG_EXPANDED_ARCHIPELAGO)
  
  EXPANDED_TEXT_KEY_MENU_ENTRY(LNG_EXPANDED_CONFIG_ROMS)
- EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ROM_ADD)
-@@ -626,6 +627,10 @@ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ROM_MOUNT_FAILED)
+ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_CONTENT_MUSIC)
+@@ -678,6 +679,10 @@ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ROM_MOUNT_FAILED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_AUTOSAVE_FAILED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_NEW_BATTLE_ARENA)
  

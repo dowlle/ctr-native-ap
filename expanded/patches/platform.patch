@@ -1,8 +1,8 @@
 diff --git a/platform/config/native_config.c b/platform/config/native_config.c
-index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476dd2f55f6f 100644
+index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881663dc494 100644
 --- a/platform/config/native_config.c
 +++ b/platform/config/native_config.c
-@@ -281,6 +281,16 @@ const ConfigEntry g_configEntries[] = {
+@@ -299,6 +299,16 @@ const ConfigEntry g_configEntries[] = {
          .type = CFG_BOOL,
          .valuePtr = &g_config.skipIntro
      },
@@ -19,8 +19,8 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
      {
          .section = CONFIG_SECTION_GENERAL,
          .key = "skip_podium_ceremonies",
-@@ -372,6 +382,17 @@ const ConfigEntry g_configEntries[] = {
-         .step = 1,
+@@ -410,6 +420,17 @@ const ConfigEntry g_configEntries[] = {
+         .min = 1, .max = RACE_FIELD_CONFIG_MAX_RACERS, .step = 1,
          .intSuffix = ""
      },
 +    {
@@ -36,8 +36,8 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
 +    },
      {
          .section = CONFIG_SECTION_RACE,
-         .key = "bot_selection_mode",
-@@ -752,6 +773,57 @@ const ConfigEntry g_configEntries[] = {
+         .key = "crate_respawn",
+@@ -800,6 +821,57 @@ const ConfigEntry g_configEntries[] = {
  
  const int g_numConfigEntries = sizeof(g_configEntries) / sizeof(g_configEntries[0]);
  
@@ -65,14 +65,14 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
 +           !strcmp(e->section, CONFIG_SECTION_DEVELOPER_HACKS);
 +}
 +
-+static void NativeConfig_CopyRules(const NativeConfig *source)
++static void NativeConfig_CopyRules(NativeConfig *destination, const NativeConfig *source)
 +{
 +    for (int i = 0; i < g_numConfigEntries; ++i)
 +    {
 +        const ConfigEntry *e = &g_configEntries[i];
 +        if (!NativeConfig_APRule(e)) { continue; }
 +        const size_t offset = (const char *)e->valuePtr - (const char *)&g_config;
-+        memcpy(e->valuePtr, (const char *)source + offset, e->type == CFG_BOOL ? sizeof(bool) : sizeof(int));
++        memcpy((char *)destination + offset, (const char *)source + offset, e->type == CFG_BOOL ? sizeof(bool) : sizeof(int));
 +    }
 +}
 +
@@ -80,14 +80,14 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
 +{
 +    if (s_usingAPRules) { return; }
 +    s_localConfig = g_config;
-+    NativeConfig_CopyRules(&s_defaults);
++    NativeConfig_CopyRules(&g_config, &s_defaults);
 +    s_usingAPRules = true;
 +}
 +
 +void NativeConfig_LeaveAP(void)
 +{
 +    if (!s_usingAPRules) { return; }
-+    NativeConfig_CopyRules(&s_localConfig);
++    NativeConfig_CopyRules(&g_config, &s_localConfig);
 +    s_usingAPRules = false;
 +}
 +#endif
@@ -95,7 +95,7 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
  // Developer hacks are an umbrella switch: while developerHacksEnabled is off,
  // every other option in the section is restored to its default so a hidden
  // option can never silently alter gameplay.
-@@ -843,6 +915,9 @@ static void *NativeConfig_ConfigDestination(const ConfigEntry *entry, void *cont
+@@ -915,6 +987,9 @@ static void *NativeConfig_ConfigDestination(const ConfigEntry *entry, void *cont
  
  ConfigLoadResult NativeConfig_ReadPresetDefaults(const char *path)
  {
@@ -105,7 +105,7 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
      NativeConfig candidate = g_config;
      ConfigLoadResult result = NativeConfig_ReadFile(path, &candidate, NativeConfig_ConfigDestination,
                                                       g_configEntries, g_numConfigEntries, CONFIG_PARSE_STRICT,
-@@ -888,6 +963,9 @@ static bool NativeConfig_AnyRead(const char *section, const bool *entryRead)
+@@ -969,6 +1044,9 @@ void NativeConfig_FinishStartup(void)
  
  ConfigLoadResult NativeConfig_Load(void)
  {
@@ -115,7 +115,7 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
      printf("[Config] Base:       %s\n", NativeAssets_GetBaseDir());
      char path[512];
      NativePath_Join(path, sizeof(path), NativeStr8_FromCString(NativeAssets_GetBaseDir()), NATIVE_STR8_LIT("config.ini"));
-@@ -944,7 +1022,14 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
+@@ -1033,7 +1111,14 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
              lastSection = e->section;
          }
  
@@ -131,8 +131,37 @@ index 64ef163fbc0ddbbd5456f1f1f309a6e11459a883..bde45863703469a313b6edd71cd7476d
          {
              return false;
          }
+@@ -1045,6 +1130,11 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
+ // Preserve unknown options and newer enum values when running an older build.
+ static bool NativeConfig_SaveFuture(const char *path)
+ {
++    // Both the diff and its next baseline must reflect local rules, not temporary room defaults.
++    NativeConfig current = g_config;
++#if defined(CTR_EXPANDED_AP)
++    if (s_usingAPRules) { NativeConfig_CopyRules(&current, &s_localConfig); }
++#endif
+     enum { COUNT = sizeof(g_configEntries) / sizeof(g_configEntries[0]) };
+     struct NativeIniUpdate updates[COUNT];
+     char numbers[COUNT][CONFIG_NUMBER_BYTES];
+@@ -1054,12 +1144,13 @@ static bool NativeConfig_SaveFuture(const char *path)
+         const ConfigEntry *e = &g_configEntries[i];
+         if (e->type == CFG_ACTION || e->type == CFG_SUBSECTION) { continue; }
+         const void *old = NativeConfig_ConfigDestination(e, &s_futureBaseline);
+-        if (!memcmp(old, e->valuePtr, e->type == CFG_BOOL ? sizeof(bool) : sizeof(int))) { continue; }
+-        const char *value = NativeConfig_FormatValue(e, e->valuePtr, NativeConfig_LanguageNameOverride, numbers[i]);
++        const void *now = NativeConfig_ConfigDestination(e, &current);
++        if (!memcmp(old, now, e->type == CFG_BOOL ? sizeof(bool) : sizeof(int))) { continue; }
++        const char *value = NativeConfig_FormatValue(e, now, NativeConfig_LanguageNameOverride, numbers[i]);
+         updates[count++] = (struct NativeIniUpdate){e->section, e->key, value};
+     }
+     if (count && !NativeIni_Update(path, updates, count)) { return false; }
+-    s_futureBaseline = g_config;
++    s_futureBaseline = current;
+     return true;
+ }
+ 
 diff --git a/platform/config/native_config_defaults.inc b/platform/config/native_config_defaults.inc
-index 74afbb5b928c1e53cc1d1336e272107784ba5cf4..95b5a355812c5f419b2c759b5a7cca4c72caa8df 100644
+index be0af31842378023ca1ea80d1c60c22b1e5c2213..01a2669f8552b804f98183781603c3fb29a1b0f2 100644
 --- a/platform/config/native_config_defaults.inc
 +++ b/platform/config/native_config_defaults.inc
 @@ -3,6 +3,7 @@
@@ -143,7 +172,7 @@ index 74afbb5b928c1e53cc1d1336e272107784ba5cf4..95b5a355812c5f419b2c759b5a7cca4c
  .rememberCamera = false,
  .loadingScreen = LOADING_SCREEN_VANILLA,
  .menuAnimationSpeed = MENU_ANIMATION_SPEED_VANILLA,
-@@ -24,6 +25,7 @@
+@@ -27,6 +28,7 @@
  .turnMultiplier = 100,
  .jumpMultiplier = 100,
  .reserveMultiplier = 100,
@@ -151,8 +180,69 @@ index 74afbb5b928c1e53cc1d1336e272107784ba5cf4..95b5a355812c5f419b2c759b5a7cca4c
  .missileSpeedMultiplier = 100,
  .bombSpeedMultiplier = 100,
  .warpballSpeedMultiplier = 100,
+diff --git a/platform/music/catalog_internal.h b/platform/music/catalog_internal.h
+index 43dccaaced19b5e84cf7fac0e6e16c46bad3d5c0..fe9a41e1771b66ca63bb52c04523be59e6e70763 100644
+--- a/platform/music/catalog_internal.h
++++ b/platform/music/catalog_internal.h
+@@ -30,6 +30,7 @@ bool MusicFile_Accepts(const char *extension, Sint64 size);
+ struct MusicHashRecord { uint64_t stamp, id, mp3Frames; uint32_t crc, version; };
+ struct MusicHashCache
+ {
++	SDL_Time scanTime;
+ 	struct MusicHashRecord *old, *records;
+ 	size_t count, capacity, previous;
+ 	char *path;
+diff --git a/platform/music/music_files.c b/platform/music/music_files.c
+index 5a97ef8fc0ce091fb1fcf17718321da9b2176ee5..d0233b75a08b6c69a766660d81cee9a3c9e6304a 100644
+--- a/platform/music/music_files.c
++++ b/platform/music/music_files.c
+@@ -1,4 +1,6 @@
+ #include "catalog_internal.h"
++#include <SDL3/SDL_time.h>
++#include <SDL3/SDL_timer.h>
+ #include <platform/native_external_file.h>
+ #include <platform/music/xa/native_track_xa.h>
+ #include "sca/sca_catalog.h"
+@@ -89,6 +91,7 @@ static bool WriteHashes(FILE *file, const void *context)
+ 
+ void MusicHashCache_Open(struct MusicHashCache *cache, const char *directory)
+ {
++	if (!SDL_GetCurrentTime(&cache->scanTime)) { cache->scanTime = 0; }
+ 	if (SDL_asprintf(&cache->path, "%s/.expanded-music-cache", directory) < 0) { return; }
+ 	size_t bytes = 0;
+ 	cache->old = SDL_LoadFile(cache->path, &bytes);
+@@ -111,10 +114,13 @@ void MusicHashCache_Close(struct MusicHashCache *cache, bool publish)
+ 	SDL_free(cache->path);
+ }
+ 
+-static uint64_t Stamp(uint64_t hash, const char *path)
++static uint64_t Stamp(uint64_t hash, const char *path, SDL_Time now, bool *stable)
+ {
+ 	SDL_PathInfo info;
+ 	if (!hash || !SDL_GetPathInfo(path, &info) || !info.modify_time) { return 0; }
++	// A second write in the same filesystem timestamp tick can keep the size
++	// and both times. Persist the identity but recheck it once the tick has passed.
++	if (now <= 2 * SDL_NS_PER_SECOND || info.modify_time >= now - 2 * SDL_NS_PER_SECOND) { *stable = false; }
+ 	const uint64_t fields[] = {info.size, info.modify_time, info.create_time};
+ 	hash = MusicHash(hash, (const unsigned char *)path, strlen(path));
+ 	return MusicHash(hash, (const unsigned char *)fields, sizeof(fields));
+@@ -148,9 +154,11 @@ bool MusicCatalog_File(struct MusicCatalog *catalog, const char *path, const str
+ 	struct MusicHashRecord record = {.version = 2};
+ 	if (cache && format != MUSIC_CSEQ)
+ 	{
+-		record.stamp = Stamp(MUSIC_HASH_START, path);
+-		if (source->companion) { record.stamp = Stamp(record.stamp, source->companion); }
+-		if (record.stamp && cache->previous)
++		bool stable = true;
++		record.stamp = Stamp(MUSIC_HASH_START, path, cache->scanTime, &stable);
++		if (source->companion) { record.stamp = Stamp(record.stamp, source->companion, cache->scanTime, &stable); }
++		if (!stable) { record.version = 0; }
++		if (stable && record.stamp && cache->previous)
+ 		{
+ 			const struct MusicHashRecord *hit = SDL_bsearch(&record, cache->old, cache->previous, sizeof(record), CompareStamp);
+ 			if (hit && hit->version == record.version && hit->crc == HashChecksum(hit))
 diff --git a/platform/native_checkpoint.c b/platform/native_checkpoint.c
-index 98d4184996843a5bd12802a01c37fef7802c56a8..dc1604bf2c56b54e0dd69ad8eba9bf2ef31b9f26 100644
+index 1ad561eabf7bc08b9468d85633fc57be7ec04b8d..e9a86b592c72d81319efd2d7f25bfd931b77e2e3 100644
 --- a/platform/native_checkpoint.c
 +++ b/platform/native_checkpoint.c
 @@ -1,4 +1,7 @@
@@ -161,11 +251,11 @@ index 98d4184996843a5bd12802a01c37fef7802c56a8..dc1604bf2c56b54e0dd69ad8eba9bf2e
 +#include <platform/archipelago_laps.h>
 +#endif
  #include <platform/native_audio.h>
+ #include <game/HOWL/MusicCheckpoint.h>
  
- #include <common.h>
-@@ -2296,6 +2299,9 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
- 
+@@ -2305,6 +2308,9 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
  	RenderHistory_Reset();
+ 	UI_ResetRankMotion();
  	// Stop writes to the outgoing arena before replacing it and the driver selections.
 +#if defined(CTR_AP_LAP_UPLOAD)
 +	APLaps_LeaveTrack();
@@ -203,7 +293,7 @@ index 19cfacb8f4bbd6eb91ed53264b091989c28c9045..a7ad29501d64024d70b39174e9521a84
  	return &s_credits;
  }
 diff --git a/platform/native_gpu.c b/platform/native_gpu.c
-index c91c37cbaa61dfe818ec63e09823bd7697f42041..7ef881377a6adb3f6a929b7d755854dda6f9c96d 100644
+index fc9cbfa78a93175a7ff0443496d1ec80370350cc..f2101aabb828a1a525991ae55c91f05635d46b02 100644
 --- a/platform/native_gpu.c
 +++ b/platform/native_gpu.c
 @@ -12,6 +12,7 @@
@@ -247,7 +337,7 @@ index c91c37cbaa61dfe818ec63e09823bd7697f42041..7ef881377a6adb3f6a929b7d755854dd
  	const int pageY = (tpage & 0x10) ? 0x100 : 0;
  	const int pageW = 0x100;
 diff --git a/platform/native_input.c b/platform/native_input.c
-index 45cb54a10ddeda3f1a92d9681c4ca6581524a4d6..2066cf1695b3226c884cb5dcd898267458c3c015 100644
+index 38215bc046011fd2cf3eb7ac9786df6c81e22b44..6517d4844222ebdbf0dc70fef55776e009009695 100644
 --- a/platform/native_input.c
 +++ b/platform/native_input.c
 @@ -1,4 +1,7 @@
@@ -258,7 +348,7 @@ index 45cb54a10ddeda3f1a92d9681c4ca6581524a4d6..2066cf1695b3226c884cb5dcd8982674
  
  #include <macros.h>
  
-@@ -411,6 +414,11 @@ internal u16 NativeInput_ReadKeyboard(int device)
+@@ -418,6 +421,11 @@ internal u16 NativeInput_ReadKeyboard(int device)
  // up to the caller.
  internal s32 NativeInput_KeyboardSuppressed(void)
  {
@@ -271,15 +361,19 @@ index 45cb54a10ddeda3f1a92d9681c4ca6581524a4d6..2066cf1695b3226c884cb5dcd8982674
  	{
  		return 0;
 diff --git a/platform/native_log.c b/platform/native_log.c
+index 8c44cb5f7187bce04267b6df6f7e438404e52320..86745715e7c78951a8c546107d8da3cfdc1ba48d 100644
 --- a/platform/native_log.c
 +++ b/platform/native_log.c
-@@ -76,4 +76,5 @@
+@@ -75,6 +75,7 @@ const char *Platform_LogGetPath(void)
+ 
  void Platform_LogInit(const char *appName)
  {
 +	const char *mode = "wb";
  	if (s_logPath[0] == '\0')
  	{
-@@ -85,7 +86,21 @@ void Platform_LogInit(const char *appName)
+ 		int written = snprintf(s_logPath, sizeof(s_logPath), "%s.log", appName);
+@@ -85,9 +86,23 @@ void Platform_LogInit(const char *appName)
+ 			s_logPath[0] = '\0';
  			return;
  		}
 +#if defined(CTR_EXPANDED_AP)
@@ -302,11 +396,12 @@ diff --git a/platform/native_log.c b/platform/native_log.c
 +	s_logStream = fopen(s_logPath, mode);
  
  	if (s_logStream == NULL)
+ 	{
 diff --git a/platform/native_platform.c b/platform/native_platform.c
-index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b5484fcd8 100644
+index 4819e6189c8e4a0edd89863d333e796cdecc08e3..6670bb51aa0b70f3721b9415ea47d1446f01156d 100644
 --- a/platform/native_platform.c
 +++ b/platform/native_platform.c
-@@ -10,6 +10,12 @@
+@@ -14,6 +14,12 @@
  #include "platform/native_input.h"
  #include "platform/config/native_config.h"
  #include "platform/native_log.h"
@@ -319,7 +414,7 @@ index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b
  #include "platform/native_perf.h"
  #include "platform/native_tick_trace.h"
  #include "platform/native_renderer.h"
-@@ -163,7 +169,9 @@ global_variable int s_platformInitialized = 0;
+@@ -209,7 +215,9 @@ global_variable int s_platformInitialized = 0;
  
  internal void Platform_GetWindowName(const char *appName, char *buffer, size_t bufferSize)
  {
@@ -330,38 +425,17 @@ index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b
  	snprintf(buffer, bufferSize, "%s | Internal", appName);
  #else
  	snprintf(buffer, bufferSize, "%s", appName);
-@@ -194,17 +202,7 @@ internal void Platform_UpdateCursorVisibility(void)
- 	}
- }
+@@ -357,6 +365,9 @@ void Platform_Init(const char *title, int width, int height)
+ 	char windowName[128];
  
--internal void Platform_HandleFullscreenToggle(void)
--{
--	bool fullscreen = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
--
--	g_config.fullscreen = !fullscreen;
--	SDL_SetWindowFullscreen(g_window, g_config.fullscreen);
--	SDL_GetWindowSize(g_window, &g_windowWidth, &g_windowHeight);
--	Platform_UpdateCursorVisibility();
--	NativeRenderer_ResetDevice();
--	NativeConfig_Save();
--}
-+#include "graphics/native_fullscreen.c"
- 
- internal void Platform_UpdateHostAltKeyState(const s32 key, const s8 down)
- {
-@@ -323,2 +321,5 @@ void Platform_Init(const char *title, int width, int height)
  	Platform_LogInit(title);
 +#if defined(CTR_EXPANDED_AP)
 +	Platform_Log("[AP TRACE] build=%s id=%s\n", NativeBuildInfo_GetVersion(), NativeBuildInfo_GetBuildId());
 +#endif
  	Platform_GetWindowName(title, windowName, sizeof(windowName));
-@@ -348,11 +349,28 @@ void Platform_Init(const char *title, int width, int height)
- 		return;
- 	}
  
-+	Platform_InitFullscreen();
- 	atexit(Platform_Shutdown);
- 	Platform_UpdateCursorVisibility();
+ 	Platform_Log(NATIVE_LOG_PREFIX "Initialising platform\n");
+@@ -391,6 +402,22 @@ void Platform_Init(const char *title, int width, int height)
  	Platform_InputInit();
  }
  
@@ -384,7 +458,7 @@ index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b
  void Platform_Shutdown(void)
  {
  	if (s_platformInitialized == 0)
-@@ -361,6 +372,11 @@ void Platform_Shutdown(void)
+@@ -399,6 +426,11 @@ void Platform_Shutdown(void)
  	}
  
  	s_platformInitialized = 0;
@@ -395,25 +469,7 @@ index 8e74b261d71ff91bf70a999092c1546be08f9522..bb7bfbd27ceab348f80446d31cbee70b
 +#endif
  	// A preview helper must not outlive the game, or hold the review folder open.
  	NativeTrackPreview_CancelCapture();
- #if defined(CTR_INTERNAL)
-@@ -391,16 +407,7 @@ void Platform_BeginFrame(void)
- 	// Keep the renderer's live filtering flag synchronized with the persisted option.
- 	g_cfg_bilinearFiltering = g_config.textureFiltering ? 1 : 0;
- 
--	// Sync g_config.fullscreen with actual window state.
--	bool isFullscreen = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
--	if (g_config.fullscreen != isFullscreen)
--	{
--		SDL_SetWindowFullscreen(g_window, g_config.fullscreen);
--		SDL_GetWindowSize(g_window, &g_windowWidth, &g_windowHeight);
--		Platform_UpdateCursorVisibility();
--		NativeRenderer_ResetDevice();
--		s_refreshDirty = true;
--	}
-+	Platform_SyncFullscreen();
- 	const enum NativePresentationMode mode = NativePresentation_Mode();
- 	if (mode != s_visualMode)
- 	{
+ 	NativeSTR_Shutdown();
 diff --git a/platform/native_renderer.c b/platform/native_renderer.c
 index 497d280d7687939d6a4b7280d293f64287058487..4624641f1881048977ffd8173969de5acca5ff9d 100644
 --- a/platform/native_renderer.c

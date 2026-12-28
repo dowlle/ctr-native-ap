@@ -1,5 +1,5 @@
-CTR Archipelago 0.4.0-alpha4
-ALPHA 4 | TESTING ONLY | Windows, Linux and Steam Deck
+CTR Archipelago 0.4.0-alpha5
+ALPHA 5 | TESTING ONLY | Windows, Linux and Steam Deck
 
 Expect bugs. Progression may break and saves may be incompatible with
 later builds. Use a fresh folder, a new room and a new save slot.
@@ -9,7 +9,7 @@ Start here
 
 1. Extract the entire archive into a new writable folder. Keep your usual
    installation, saves and rooms separate. Windows users can use a short
-   path such as C:\Games\CTRAlpha4. On Linux, extract with tar to preserve
+   path such as C:\Games\CTRAlpha5. On Linux, extract with tar to preserve
    executable permissions.
 2. Put your own NTSC-U retail Crash Team Racing raw BIN in assets/ROMS/.
    It must be a single-track PSX image in MODE2/2352 format. You can put
@@ -25,7 +25,7 @@ Start here
 
 For a hosted game
 
-Use the paired alpha4 ctr.apworld when generating and hosting a new room.
+Use the paired alpha5 ctr.apworld when generating and hosting a new room.
 The optional Crash.Team.Racing.yaml template targets Archipelago 0.6.8.
 Use a separate AP installation or profile for testing. Avoid loading two
 copies of the CTR world. Ask the host for the server, port, slot name and
