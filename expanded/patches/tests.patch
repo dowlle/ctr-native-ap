@@ -777,3 +777,51 @@ index e09181fc6d464af905fb7a607e58e1c504a0d7f5..fa598e32ce89fec75fb5be956e918e05
 +	TestOrderedRoster();
  	return CtrTest_Summary();
  }
+diff --git a/tests/test_level_memory_budget.c b/tests/test_level_memory_budget.c
+index 496a5f2963a4a270fb0252712c7d33c3dcc5b1b9..438bd72562d23299975be837630ff3915da336e5 100644
+--- a/tests/test_level_memory_budget.c
++++ b/tests/test_level_memory_budget.c
+@@ -62,6 +62,12 @@ const struct NativeTrackMetadata *NativeTrackRegistry_Get(const struct NativeTra
+ }
+ 
+ #include "game/MAIN/MainDB.c"
++static bool s_hosted;
++bool AdventureSession_HasPadHost(void)
++{
++	return s_hosted;
++}
++
+ bool AdventureSession_IsCustom(void)
+ {
+ 	return false;
+@@ -217,6 +223,22 @@ static void TestPoolLayoutsRemainUnchanged(void)
+ 	}
+ }
+ 
++static void TestHostedValleyCapacity(void)
++{
++	static struct GameTracker tracker;
++	sdata->gGT = &tracker;
++	tracker.gameMode1 = ADVENTURE_ARENA | ADVENTURE_MODE;
++	tracker.levelID = GEM_STONE_VALLEY;
++	tracker.numPlyrCurrGame = 1;
++	s_hosted = true;
++	MainInit_JitPoolsNew(&tracker);
++	CTR_TEST_CHECK(tracker.JitPools.instance.maxItems == 64 + MAIN_INIT_CUSTOM_ADVENTURE_INSTANCES,
++	               "hosted Valley reserves space for requirements and prizes alongside its door");
++	s_hosted = false;
++	MainInit_JitPoolsNew(&tracker);
++	CTR_TEST_CHECK(tracker.JitPools.instance.maxItems == 64, "ordinary Valley retains its original capacity");
++}
++
+ int main(void)
+ {
+ 	TestEveryLevelFitsTheMempack();
+@@ -225,6 +247,7 @@ int main(void)
+ 	TestEveryArenaIsScaledFromRetail();
+ 	TestTheScaleDoesNotOverflow();
+ 	TestPoolLayoutsRemainUnchanged();
++	TestHostedValleyCapacity();
+ 
+ 	return CtrTest_Summary();
+ }
