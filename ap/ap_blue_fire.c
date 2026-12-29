@@ -52,9 +52,8 @@ void AP_BlueFireTick(struct GameTracker *gGT)
 	if (resident && gGT->numPlyrCurrGame == 1)
 	{
 		driver = gGT->drivers[0];
-		wantBlue = driver != 0 && driver->reserves > 0 &&
-		           AP_CapabilityAppliedBoostTier() == AP_CAP_BOOST_BLUEFIRE &&
-		           (int)driver->fireSpeedCap > (int)driver->const_SacredFireSpeed;
+		wantBlue = driver != 0 && AP_BlueFireActive(AP_CapabilityAppliedBoostTier(),
+		           driver->reserves, driver->fireSpeedCap, driver->const_SacredFireSpeed);
 	}
 
 	action = AP_BlueFirePaletteActionFor(g_apBlueFirePaletteState, resident, wantBlue);

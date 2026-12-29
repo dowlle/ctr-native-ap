@@ -17,6 +17,11 @@ static void expect(const char *name, int got, int want)
 
 int main(void)
 {
+	expect("USF alone stays red", AP_BlueFireActive(AP_BR_USF, 1, 101, 100), 0);
+	expect("first Blue Fire stage", AP_BlueFireActive(AP_BR_FIRE, 1, 101, 100), 1);
+	expect("every-pad upgrade stays blue", AP_BlueFireActive(AP_BR_FIRE_PADS, 1, 101, 100), 1);
+	expect("empty reserves", AP_BlueFireActive(AP_BR_FIRE_PADS, 0, 101, 100), 0);
+	expect("ordinary fire cap", AP_BlueFireActive(AP_BR_FIRE_PADS, 1, 100, 100), 0);
 	expect("unknown menu is quiet",
 	       AP_BlueFirePaletteActionFor(AP_BLUE_FIRE_PALETTE_UNKNOWN, 0, 0),
 	       AP_BLUE_FIRE_ACTION_NONE);
@@ -39,6 +44,6 @@ int main(void)
 	       AP_BlueFirePaletteActionFor(AP_BLUE_FIRE_PALETTE_UNKNOWN, 1, 1),
 	       AP_BLUE_FIRE_ACTION_BLUE);
 
-	printf("%s: 7 checks\n", failures ? "FAIL" : "PASS");
+	printf("%s: 12 checks\n", failures ? "FAIL" : "PASS");
 	return failures != 0;
 }
