@@ -1,6 +1,14 @@
 #ifndef AP_BLUE_FIRE_LOGIC_H
 #define AP_BLUE_FIRE_LOGIC_H
 
+#include "ap_boost_tree.h"
+
+static inline int AP_BlueFireActive(int tier, int reserves, int cap, int sacred)
+{
+	return (tier == AP_BR_FIRE || tier == AP_BR_FIRE_PADS) &&
+	       reserves > 0 && cap > sacred;
+}
+
 enum AP_BlueFirePaletteState
 {
 	AP_BLUE_FIRE_PALETTE_UNKNOWN = 0,
