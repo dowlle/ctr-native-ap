@@ -1,5 +1,5 @@
-CTR Archipelago 0.4.0-alpha5
-ALPHA 5 | TESTING ONLY | Windows, Linux and Steam Deck
+CTR Archipelago 0.4.0-alpha6
+ALPHA 6 | TESTING ONLY | Windows, Linux and Steam Deck
 
 Expect bugs. Progression may break and saves may be incompatible with
 later builds. Use a fresh folder, a new room and a new save slot.
@@ -9,7 +9,7 @@ Start here
 
 1. Extract the entire archive into a new writable folder. Keep your usual
    installation, saves and rooms separate. Windows users can use a short
-   path such as C:\Games\CTRAlpha5. On Linux, extract with tar to preserve
+   path such as C:\Games\CTRAlpha6. On Linux, extract with tar to preserve
    executable permissions.
 2. Put your own NTSC-U retail Crash Team Racing raw BIN in assets/ROMS/.
    It must be a single-track PSX image in MODE2/2352 format. You can put
@@ -25,7 +25,7 @@ Start here
 
 For a hosted game
 
-Use the paired alpha5 ctr.apworld when generating and hosting a new room.
+Use the paired alpha6 ctr.apworld when generating and hosting a new room.
 The optional Crash.Team.Racing.yaml template targets Archipelago 0.6.8.
 Use a separate AP installation or profile for testing. Avoid loading two
 copies of the CTR world. Ask the host for the server, port, slot name and
@@ -35,14 +35,23 @@ What's included
 
 Cortex Vortex by Lockheart is the only bundled custom course. Leave both
 track folders in place. AP uses one pad for Trophy, CTR and Relic races.
-The separate Relic files can appear in the track manager. There are no
-custom characters or extra music files. Credits and license notices are
+The separate Relic files can appear in the track manager. Both versions
+use the music by arbee in the main Cortex Vortex folder.
+
+Anzu created Oxide's podium win animation. Keep both files in assets/podium
+together. Credits and license notices are
 in THIRD_PARTY_NOTICES.md, LICENSES-AP and solo-runtime/LICENSES.
 
 The Examples folder contains two optional player YAMLs. In Play Solo choose
 Import a YAML and select one. If the file picker is unavailable, copy the
 file to solo/yamls beside the executable and reopen Play Solo. For hosted
 games change the name to your slot name before giving the file to the host.
+
+Importing a 0.3.0 Trophy Hunt YAML? Choose the bundled Trophy Hunt preset
+to keep Platinum time checks. For a customized YAML, add this line under
+Crash Team Racing, aligned with the other options.
+
+  relic_time_checks: {sapphire: true, gold: true, platinum: true}
 
 Requirements and rollback
 

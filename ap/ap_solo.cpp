@@ -940,6 +940,12 @@ void TickJob()
 // ---------------------------------------------------------------------------
 // Session lifecycle
 
+#ifdef _WIN32
+const bool kWindowsClient = true;
+#else
+const bool kWindowsClient = false;
+#endif
+
 void SessionFail(const std::string &message)
 {
 	g_session.error = message;
@@ -1006,7 +1012,7 @@ void TickSession()
 				SessionFail("The solo runtime opened a different room or player.");
 				return;
 			}
-			if (!AP_SoloPortAllowed(ev.port))
+			if (!AP_SoloReadyPortAllowed(ev.port, ev.portSource, kWindowsClient))
 			{
 				SessionFail("The solo runtime chose a port outside its range.");
 				return;
@@ -1119,7 +1125,8 @@ void TickSession()
 	}
 	if (s.state == AP_SOLO_SESSION_STARTING && now - s.phaseStart > kReadyLimitMs)
 	{
-		SessionFail(AP_SoloErrorText("runtime", ""));
+		// Still running and it reported no error, so this is no sign of damage.
+		SessionFail(AP_SoloErrorText("slow", ""));
 		return;
 	}
 	if (s.state == AP_SOLO_SESSION_CONNECTING || s.state == AP_SOLO_SESSION_LIVE)
@@ -3707,6 +3714,10 @@ extern "C" int AP_Solo_SessionStartPlayer(const char *roomId, const char *player
 }
 
 extern "C" int AP_Solo_SessionState(void) { return g_session.state; }
+extern "C" int AP_Solo_LivePort(void)
+{
+	return g_session.state == AP_SOLO_SESSION_LIVE ? g_session.port : 0;
+}
 extern "C" const char *AP_Solo_SessionError(void) { return g_session.error.c_str(); }
 extern "C" const char *AP_Solo_SessionRoom(void) { return g_session.roomId.c_str(); }
 

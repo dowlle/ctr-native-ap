@@ -50,6 +50,10 @@ int main()
 	CHECK(AP_SoloErrorText("internal", "ctr.apworld is missing: x") ==
 	      "Solo runtime is damaged. Reinstall or update the client.");
 
+	// A server that is only slow is not damaged, and is not a generation that took too long.
+	CHECK(AP_SoloErrorText("slow", "") == "The solo server took too long to start. Try again.");
+	CHECK(AP_SoloErrorText("start", "") == "Solo runtime is damaged. Reinstall or update the client.");
+
 	if (g_fail)
 		return 1;
 	std::printf("ok\n");

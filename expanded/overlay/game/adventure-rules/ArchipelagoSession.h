@@ -47,6 +47,11 @@ const char *ArchipelagoSession_ChallengeError(void);
 int ArchipelagoSession_RaceLaps(int level, int leg, int seats);
 // The room's time for a Relic tier (0 Sapphire) of the hosted race, or -1.
 int ArchipelagoSession_RelicTarget(int level, int tier);
+// All three of them. False outside a hosted Relic Race or without its times.
+bool ArchipelagoSession_RelicTimes(int level, int times[3]);
+// The tier the race HUD shows at this race time, or -1 like the times. Call it
+// on every frame of the race: the target steps down as its time passes.
+int ArchipelagoSession_RelicGoal(int level, int elapsed);
 struct Driver;
 // Complete One Lap, right after this kart's lap count went up. Any kart may be passed.
 void ArchipelagoSession_LapCompleted(const struct Driver *driver);
@@ -87,11 +92,18 @@ void ArchipelagoSession_HubStatus(char *status, int size, char *bank, int bankSi
 int ArchipelagoSession_FeedEnabled(void);
 void ArchipelagoSession_SetFeedEnabled(int enabled);
 void ArchipelagoSession_Notice(const char *text);
+// Announce a check that just left for another player. The feed rows stay compact.
+void ArchipelagoSession_CheckSent(long long code);
 // Read rows in order from zero while the HUD is visible. NULL ends the list.
 const char *ArchipelagoSession_FeedLine(int row, int *color);
 // Zero means the row is already docked. Reading the timer never ages it.
 int ArchipelagoSession_FeedNoticeMS(int row);
 // What the race on screen sent: the item and who receives it. Returns the number of lines.
-enum { AP_RESULT_CHECKS = 16 };
+// Room for every new check of one race: 50 item boxes, both uses of 11 weapons,
+// 15 rivals, 3 letters, and two full awards for the finish and its rungs.
+enum { AP_RESULT_CHECKS = 50 + 2 * 11 + 15 + 3 + 2 * 20 };
 int ArchipelagoSession_SentCount(void);
-int ArchipelagoSession_SentLine(int index, char *line, int size);
+// Two long names share `glyphs`, so the upgrade and the recipient stay readable.
+// Allow at least this many glyphs plus the terminator. Smaller buffers get no row.
+enum { AP_RESULT_MIN_GLYPHS = 30 };
+int ArchipelagoSession_SentLine(int index, char *line, int size, int glyphs);

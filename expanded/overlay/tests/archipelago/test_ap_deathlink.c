@@ -67,6 +67,18 @@ int ap_xroute_rungs(ap_xroute_session *session, const ap_xroute_io *io, const ap
 	rungs++;
 	return AP_XROUTE_E_STALE;
 }
+static struct { int calls, rank, leader, forced; } cupResult;
+int ap_xcup_leg_result(ap_xcup *cup, const ap_xroute_io *io, int level, int leg, int rank, int leader, int forced, ap_xroute_award *award)
+{
+	(void)cup; (void)io; (void)level; (void)leg; (void)award;
+	cupResult.calls++;
+	cupResult.rank = rank;
+	cupResult.leader = leader;
+	cupResult.forced = forced;
+	return AP_XCUP_E_NONE; // what a result pays is covered by tools/test-expanded-cup.cpp
+}
+void ap_net_boss_won_record(unsigned bit) { (void)bit; abort(); }
+int ap_net_location_exists(long long code) { (void)code; abort(); }
 // The session's route table names these. No test here asks the route.
 int ap_net_boss_won_known(void) { abort(); }
 long long ap_net_wumpa_lifetime(void) { abort(); }
@@ -359,6 +371,52 @@ static void TestStakes(void)
 	CTR_TEST_CHECK(sent == 2 && !strcmp(cause, "lost the gem cup"), cause);
 }
 
+static void StartCupRace(int leg)
+{
+	StartRace();
+	game.gameMode1 |= ADVENTURE_CUP;
+	s_ap.cup.armed = s_ap.cup.started = 1;
+	s_ap.cup.route = (ap_xroute){.attempt = 1, .kind = AP_XROUTE_CUP_LEG, .physical = TRACK, .leg = leg, .host_level = TRACK, .garage = -1};
+	rungs = 0;
+	memset(&cupResult, 0, sizeof(cupResult));
+}
+
+static void TestCupLoss(void)
+{
+	CTR_TEST_SECTION("a received race loss costs one cup race, not the cup, and is never sent back");
+	Begin(CTR_DL_RACE_LOSS, -1);
+	StartCupRace(1);
+	Receive("BOB", "BOB lost the race");
+	Frames(1);
+	const int rank = drivers[0].driverRank;
+	CTR_TEST_CHECK(ends == 1 && forcedAtEnd && rank == 7, "the cup race ends in last place");
+	ArchipelagoSession_CupResult(TRACK, 1, rank, 0, 0);
+	CTR_TEST_CHECK(cupResult.calls == 1 && cupResult.rank == 7 && cupResult.forced && !rungs, "it counts as a forced last place and pays no finish");
+	// The AI drives the kart on, and can complete the lap count behind the results.
+	ArchipelagoSession_CupResult(TRACK, 1, rank, 0, 1);
+	CTR_TEST_CHECK(cupResult.rank == 7 && !rungs, "nor does a line crossed after it");
+
+	StartCupRace(2);
+	CTR_TEST_CHECK(!AP_RaceAttemptIsForcedLoss(), "the next cup race starts clean");
+	ArchipelagoSession_CupResult(TRACK, 2, 7, 0, 1);
+	CTR_TEST_CHECK(!cupResult.forced && rungs == 1, "and an ordinary last place pays its finish");
+
+	StartCupRace(3);
+	Receive("BOB", "BOB lost the race");
+	Frames(1);
+	ArchipelagoSession_CupResult(TRACK, 3, 7, 1, 0);
+	CTR_TEST_CHECK(cupResult.leader && cupResult.forced, "points still win the cup after a forced last race");
+	Frames(RECEIVED_WAIT + 1);
+	AP_DeathLinkOnCupLost();
+	CTR_TEST_CHECK_EQ(sent, 0, "a cup lost with the forced race is not sent, however long the standings stay open");
+
+	StartCupRace(3);
+	ArchipelagoSession_CupResult(TRACK, 3, 7, 1, 0);
+	CTR_TEST_CHECK(!cupResult.leader, "a race left unfinished in any other way does not win the cup");
+	AP_DeathLinkOnCupLost();
+	CTR_TEST_CHECK(sent == 1 && !strcmp(cause, "lost the gem cup"), "the next cup lost in the ordinary way is sent");
+}
+
 static void TestWins(void)
 {
 	long set[AP_WS_WINSET_MAX];
@@ -390,6 +448,7 @@ int main(void)
 	TestRaceLoss();
 	TestLargeGridLoss();
 	TestStakes();
+	TestCupLoss();
 	TestWins();
 	return CtrTest_Summary();
 }

@@ -86,6 +86,19 @@ static bool APSeedFileMatches(const char *path, uint32_t bytes, const char hash[
 	return NativeSha256_HexEquals(hash, actual);
 }
 
+// The other file set of a split track shares its title, and is not a wrong edition.
+static bool APSeedIsOtherHalf(const struct APSeedRequirement *seed, const struct NativeTrackMetadata *track)
+{
+	for (int i = 0; i < s_pendingCount; ++i)
+	{
+		const struct APSeedRequirement *r = &s_pending[i];
+		if (r->room == seed->room && r->course == seed->course && r->relic != seed->relic &&
+		    APSeedFileMatches(track->levPath, r->levBytes, r->lev) &&
+		    APSeedFileMatches(track->vrmPath, r->vrmBytes, r->vrm)) { return true; }
+	}
+	return false;
+}
+
 enum APSeedMatch APSeedRequirements_Check(const struct APSeedRequirement *seed, bool enable, char source[128])
 {
 	// Offline source hints come from the compiled catalogue, never a room URL.
@@ -105,7 +118,8 @@ enum APSeedMatch APSeedRequirements_Check(const struct APSeedRequirement *seed, 
 	{
 		const struct NativeTrackMetadata *track = NativeTrackRegistry_Get(registry, NATIVE_TRACK_CUSTOM_ID_BASE + (int)i);
 		if (!track) { continue; }
-		if (result == AP_SEED_MISSING && track->title && !strcmp(track->title, seed->title)) { result = AP_SEED_EDITION; }
+		if (result == AP_SEED_MISSING && track->title && !strcmp(track->title, seed->title) &&
+		    !APSeedIsOtherHalf(seed, track)) { result = AP_SEED_EDITION; }
 		if (!APSeedFileMatches(track->levPath, seed->levBytes, seed->lev) ||
 		    !APSeedFileMatches(track->vrmPath, seed->vrmBytes, seed->vrm)) { continue; }
 		// A live room can supply all required time crates. Only legacy snapshots lack a usage declaration.

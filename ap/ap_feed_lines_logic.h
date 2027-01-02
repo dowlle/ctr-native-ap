@@ -36,8 +36,9 @@
 #define AP_FEED_LIFETIME_FRAMES    240 // per-line visible dwell (~4s), tunable
 #define AP_FEED_MAX_VISIBLE        5   // lines on screen at once
 #define AP_FEED_NORMAL_LIMIT       24  // original pending limit for ordinary notices
-// One letter notice per physical pad plus four door notices may be held.
-#define AP_FEED_QUEUE_MAX          (AP_FEED_NORMAL_LIMIT + 31)
+// May be held: one letter notice per physical pad, four door notices, five
+// garage notices and the one for the Final Challenge.
+#define AP_FEED_QUEUE_MAX          (AP_FEED_NORMAL_LIMIT + 37)
 #define AP_FEED_STAGGER_FRAMES     12  // min frames between promotions (cascade)
 #define AP_FEED_TEXT_CAP           96
 
@@ -58,6 +59,7 @@ typedef struct
 	int  playCue;    // received-item cue, consumed only when promoted in a race
 	unsigned char unimportant;   // filler receipt/send or shop stock
 	unsigned char reconnectHeld; // released pad or letter notice awaiting its first draw
+	unsigned char keepUnseen;    // tells what a receipt opened, so it stays with that receipt
 	unsigned char suffixOffset;  // held notice text to preserve in the race HUD
 	int  trapSlot;   // scheduler slot of the trap this line belongs to, or AP_FEED_NO_TRAP
 	int  trapStage;  // AP_FEED_TRAP_* while trapSlot is set
@@ -67,6 +69,7 @@ typedef struct
 	unsigned receiptID;
 	long long receiptItem;
 	int receiptPlayer;
+	long long sentLocation; // check behind a sent line, 0 for every other line
 	char baseText[AP_FEED_TEXT_CAP];
 } AP_FeedLine;
 
@@ -130,7 +133,79 @@ static inline int AP_FeedLinesFilterImportant(AP_FeedLines *f)
 	return moved;
 }
 
-// Ordinary bursts drop the oldest ordinary line. Reserve room for the held
+// A sent check is announced once. Its line goes when the results show it.
+static inline int AP_FeedLinesFindSent(const AP_FeedLines *f, long long location)
+{
+	for (int i = 0; i < f->qcount; ++i)
+		if (f->queue[(f->qhead + i) % AP_FEED_QUEUE_MAX].sentLocation == location) return 1;
+	for (int i = 0; i < f->vcount; ++i)
+		if (f->vis[i].sentLocation == location) return 1;
+	return 0;
+}
+
+// Results can retire a row already drawn during the race. A check earned at
+// the finish still needs its first feed row when normal gameplay resumes.
+static inline void AP_FeedLinesRetireVisibleSent(AP_FeedLines *f, long long location)
+{
+	int kept = 0;
+	if (location <= 0) return;
+	for (int i = 0; i < f->vcount; ++i)
+		if (f->vis[i].sentLocation != location)
+			f->vis[kept++] = f->vis[i];
+	f->vcount = kept;
+}
+
+// A same-room reconnect replays the inventory without announcing it again. Keep
+// the sends, receipts, openings and held notices nobody saw yet. Trap lines, and receipts
+// in trapColor, go: their copies do not outlive the scheduler. The receipt
+// number runs on, so a kept line never merges with a new one.
+static inline void AP_FeedLinesKeepUnseen(AP_FeedLines *f, int trapColor)
+{
+	int kept = 0;
+	for (int i = 0; i < f->qcount; ++i)
+	{
+		const AP_FeedLine *q = &f->queue[(f->qhead + i) % AP_FEED_QUEUE_MAX];
+		if (q->sentLocation > 0 || q->reconnectHeld || q->keepUnseen || (q->receiptID && q->color != trapColor))
+			f->queue[(f->qhead + kept++) % AP_FEED_QUEUE_MAX] = *q;
+	}
+	f->qcount = kept;
+	f->vcount = 0;
+	f->stagger = 0;
+	f->receiptWindow = 0;
+}
+
+// Sends wait for every other notice. Bring the first of those to the front and
+// return 1, or return 0 when only sends are queued.
+static inline int AP_FeedLinesPreferUrgent(AP_FeedLines *f)
+{
+	int first = 0;
+	while (first < f->qcount && f->queue[(f->qhead + first) % AP_FEED_QUEUE_MAX].sentLocation > 0) ++first;
+	if (first >= f->qcount) return 0;
+	if (first > 0)
+	{
+		const AP_FeedLine urgent = f->queue[(f->qhead + first) % AP_FEED_QUEUE_MAX];
+		for (int i = first; i > 0; --i)
+			f->queue[(f->qhead + i) % AP_FEED_QUEUE_MAX] = f->queue[(f->qhead + i - 1) % AP_FEED_QUEUE_MAX];
+		f->queue[f->qhead] = urgent;
+	}
+	return 1;
+}
+
+// On a full screen the oldest send makes room for the notice at the front. Call
+// once a frame before the promotion: the stagger still spaces the rows, so every
+// send keeps the time the rows after it took to appear.
+static inline void AP_FeedLinesYieldSent(AP_FeedLines *f)
+{
+	int sent = 0;
+	if (f->vcount < AP_FEED_MAX_VISIBLE) return;
+	while (sent < f->vcount && f->vis[sent].sentLocation <= 0) ++sent;
+	if (sent == f->vcount) return;
+	if (f->stagger > 0) { --f->stagger; return; }
+	for (--f->vcount; sent < f->vcount; ++sent) f->vis[sent] = f->vis[sent + 1];
+}
+
+// Ordinary bursts drop the oldest ordinary line, but first the newest send: the
+// session still has its check and queues it again. Reserve room for the held
 // notices until their first draw, including through a same-room reconnect.
 static inline AP_FeedLine *AP_FeedLinesEnqueueNotice(AP_FeedLines *f, const char *text,
                                                       int color, int playCue, int held)
@@ -139,18 +214,20 @@ static inline AP_FeedLine *AP_FeedLinesEnqueueNotice(AP_FeedLines *f, const char
 	int slot;
 	if (!held && f->qcount >= AP_FEED_NORMAL_LIMIT)
 	{
-		int oldest = -1, ordinary = 0;
+		int oldest = -1, newestSent = -1, ordinary = 0;
 		for (int i = 0; i < f->qcount; ++i)
 		{
 			if (f->queue[(f->qhead + i) % AP_FEED_QUEUE_MAX].reconnectHeld)
 				continue;
 			if (oldest < 0)
 				oldest = i;
+			if (f->queue[(f->qhead + i) % AP_FEED_QUEUE_MAX].sentLocation > 0)
+				newestSent = i;
 			++ordinary;
 		}
 		if (ordinary == AP_FEED_NORMAL_LIMIT)
 		{
-			for (int i = oldest; i > 0; --i)
+			for (int i = newestSent >= 0 ? newestSent : oldest; i > 0; --i)
 				f->queue[(f->qhead + i) % AP_FEED_QUEUE_MAX] =
 					f->queue[(f->qhead + i - 1) % AP_FEED_QUEUE_MAX];
 			f->qhead = (f->qhead + 1) % AP_FEED_QUEUE_MAX;

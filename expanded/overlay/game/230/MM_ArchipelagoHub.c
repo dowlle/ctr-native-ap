@@ -11,6 +11,7 @@
 #include "menu-helpers/MM_FullScreenMenu.c"
 
 #include <platform/archipelago_card.h>
+#include <platform/archipelago_solo.h>
 #include "APHubPrompts.h"
 #include "APRacerPortraits.h"
 #include "APHubMap.h"
@@ -208,7 +209,7 @@ static void HubPage_Choose(struct RectMenu *menu)
 		case HUB_OPEN_SETUP: HubPage_Open(HUB_SETUP, 0); break;
 		case HUB_OPEN_SHOP:
 			if (ArchipelagoShop_Count(ArchipelagoShop_CurrentHub()) <= 0) { s_hubUI.message = "NO SHOP AVAILABLE"; break; }
-			if (!HubPage_ShopAllowed()) { s_hubUI.message = "VISIT THE HUB SAVE POINT TO SHOP"; break; }
+			if (!HubPage_ShopAllowed()) { s_hubUI.message = "SHOP AT THE HUB SAVE POINT"; break; }
 			s_hubUI.pauseShop = true;
 			ArchipelagoShop_Opened();
 			HubPage_Open(HUB_SHOP, 0);
@@ -319,6 +320,11 @@ static void HubPage_Row(const void *context, int i, int y, bool selected, u32 *o
 	{
 		static const char *const options[] = {"RESUME", "TRACKER", "TRAVEL", "SELECT RACER", "KART SETUP", "WUMPA SHOP", "SAVE", "OPTIONS", "QUIT"};
 		label = options[i];
+		if (i == HUB_RESUME)
+		{
+			const int port = ArchipelagoSolo_Port();
+			if (port) { snprintf(value, sizeof(value), "PORT %d", port); }
+		}
 		if (i == HUB_OPEN_RACER) { snprintf(value, sizeof(value), "%s", ArchipelagoKart_RacerName(ArchipelagoKart_Racer())); }
 		if (i == HUB_OPEN_SHOP)
 		{
@@ -328,7 +334,7 @@ static void HubPage_Row(const void *context, int i, int y, bool selected, u32 *o
 			enabled = ArchipelagoShop_Count(ArchipelagoShop_CurrentHub()) > 0;
 			if (ArchipelagoShop_Status() == ARCHIPELAGO_SHOP_ABSENT) { strcpy(value, "OFF"); }
 			else if (ArchipelagoShop_Status() == ARCHIPELAGO_SHOP_REFUSED) { strcpy(value, "UNAVAILABLE"); }
-			else if (!HubPage_ShopAllowed()) { strcpy(value, "AT SAVE POINT"); }
+			else if (!HubPage_ShopAllowed()) { strcpy(value, "SAVE POINT"); }
 			else if (ArchipelagoShop_Wallet(&balance, &lifetime)) { snprintf(value, sizeof(value), "%lld WUMPA", balance); }
 			else { strcpy(value, "SYNCING"); }
 		}
@@ -472,8 +478,14 @@ static void HubPage_Row(const void *context, int i, int y, bool selected, u32 *o
 		else { snprintf(value, sizeof(value), "%d WUMPA", offer.price); }
 		break;
 	}
-	ContentText_Trim(value, s_hubUI.page == HUB_LETTERS ? 190 : 156, FONT_SMALL);
-	int width = 412 - DecalFont_GetLineWidth(value, FONT_SMALL);
+	// Kart tiers such as "SUPER PAD FIRE" are long, and a track has a state for
+	// each of its three letters. Gates can ask for "10 PURPLE TOKENS", and a room
+	// can have over 1000 checks. A cut value never scrolls into view.
+	const bool wide = s_hubUI.page == HUB_LETTERS || s_hubUI.page == HUB_TRAVEL || s_hubUI.page == HUB_GOALS ||
+	                  s_hubUI.page == HUB_WUMPA || s_hubUI.page == HUB_REMAINING;
+	const int room = wide ? 264 : s_hubUI.page == HUB_ITEMS || s_hubUI.page == HUB_SETUP || s_hubUI.page == HUB_RELICS ? 190 : 156;
+	ContentText_Trim(value, room, FONT_SMALL);
+	int width = FULLSCREEN_MENU_VALUE_X - FULLSCREEN_MENU_LABEL_X - 12 - DecalFont_GetLineWidth(value, FONT_SMALL);
 	if (selected)
 	{
 		ContentText_Copy(text, sizeof(text), label ? label : "");
@@ -538,7 +550,7 @@ static void HubPage_Tracker(const char *title, int count, u32 *ot)
 	char label[200], value[96], detail[384];
 	if (APHub_Row(hub, s_hubUI.pads[cursor], 0, &row))
 	{
-		snprintf(detail, sizeof(detail), "%s   %s   %s", APHub_Entrance(row.physical),
+		snprintf(detail, sizeof(detail), "%s   %s   %s", APHub_Where(row.physical),
 		         *row.reason ? row.reason : row.activity, row.rewards);
 		ContentText_Copy(label, sizeof(label), detail);
 		ContentText_Scroll(label, 426, FONT_SMALL, sdata->frameCounter - s_hubUI.since);
@@ -654,6 +666,14 @@ static void HubPage_ScrollDetail(char *line, const char *controls)
 	                   FONT_SMALL, sdata->frameCounter - s_hubUI.since);
 }
 
+// Route and tab controls can consume the whole prompt. Such a detail gets its
+// own scrolling line above them, as for the shop balance.
+static void HubPage_ScrollLine(char *line)
+{
+	for (char *c = line; *c; ++c) { if (*c == '~') { *c = '?'; } }
+	ContentText_Scroll(line, AP_HUB_PROMPT_WIDTH, FONT_SMALL, sdata->frameCounter - s_hubUI.since);
+}
+
 static int HubPage_Tab(void)
 {
 	if (s_hubUI.page == HUB_TRACKER)
@@ -680,6 +700,10 @@ static int HubPage_Routes(void)
 
 static int HubPage_Route(int route, char *line, int size)
 {
+	if (s_hubUI.page == HUB_CHECKS)
+	{
+		return APHub_CheckRoute(s_hubUI.hub, s_hubUI.physical, HubPage_Local(s_hubUI.cursor), route, line, size);
+	}
 	if (s_hubUI.page == HUB_HITS)
 	{
 		return APHub_HitRoute(s_hubUI.hub, s_hubUI.physical, HubPage_Local(s_hubUI.cursor), route, line, size);
@@ -692,7 +716,7 @@ static void HubPage_TabHeader(u32 *ot)
 {
 	const int tab = HubPage_Tab();
 	const bool live = APHub_Live();
-	char line[160], status[96] = "AP ONLINE", bank[48];
+	char line[160], status[96] = "", bank[48];
 	if (!live)
 	{
 		ArchipelagoSession_HubStatus(status, sizeof(status), bank, sizeof(bank));
@@ -705,9 +729,30 @@ static void HubPage_TabHeader(u32 *ot)
 	                   tab == 4 ? "L1 GLACIER   R1 LETTERS" :
 	                   tab < 5 ? "5 HUBS   LETTERS   RELICS   MORE" :
 	                   s_hubUI.page == HUB_REMAINING ? "L1 GOALS   R1 BEACH" : "";
-	snprintf(line, sizeof(line), "%d/%d   %s   %s", tab + 1, HUB_TAB_COUNT, status, hint);
-	ContentText_Trim(line, 426, FONT_SMALL);
+	// Keep the tab and online indicator fixed while a long key scrolls.
+	// A reconnect message can take the whole line, so scroll it with the key.
+	char detail[144];
+	snprintf(line, sizeof(line), "%d/%d   %s", tab + 1, HUB_TAB_COUNT, live ? "AP ONLINE   " : "");
+	snprintf(detail, sizeof(detail), "%s%s%s", status, *status && *hint ? "   " : "", hint);
+	ContentText_Scroll(detail, 426 - DecalFont_GetLineWidth(line, FONT_SMALL), FONT_SMALL, sdata->frameCounter - s_hubUI.opened);
+	strncat(line, detail, sizeof(line) - strlen(line) - 1);
 	DecalFont_DrawLineOT(line, 256, 4, FONT_SMALL, JUSTIFY_CENTER | (live ? WHITE : ORANGE), ot);
+}
+
+// A check that more than one race can pay. The line at the bottom already has
+// the reason and the report button, so the ways to it go above the title.
+static void HubPage_CheckRoutes(u32 *ot)
+{
+	char route[160], line[200];
+	const int routes = HubPage_Route(s_hubUI.route, route, sizeof(route));
+	if (routes < 2) { return; }
+	const char *controls = "LEFT/RIGHT ROUTE ";
+	snprintf(line, sizeof(line), "%d/%d  %s", s_hubUI.route % routes + 1, routes, route);
+	const int width = DecalFont_GetLineWidth((char *)controls, FONT_SMALL);
+	ContentText_Scroll(line, 426 - width, FONT_SMALL, sdata->frameCounter - s_hubUI.since);
+	const int left = 256 - (width + DecalFont_GetLineWidth(line, FONT_SMALL)) / 2;
+	DecalFont_DrawLineOT((char *)controls, left, 4, FONT_SMALL, ORANGE, ot);
+	DecalFont_DrawLineOT(line, left + width, 4, FONT_SMALL, WHITE, ot);
 }
 
 static void HubPage_SetupDetail(int i, char *line, int size)
@@ -731,6 +776,30 @@ static void HubPage_SetupDetail(int i, char *line, int size)
 	else { snprintf(line, size, "APPLIES %s", when); }
 }
 
+// The page name with the whole racer beside it. A long pair is drawn smaller to
+// stay in its frame. Only a room's own long name then still has to scroll.
+static void HubPage_SetupTitle(int count, u32 *ot)
+{
+	enum { TITLE_WIDTH = 424 };
+	const int smallest = FP(0.75);
+	static const char prefix[] = "KART SETUP   ";
+	char name[96], line[sizeof(prefix) + sizeof(name)];
+	const char *racer = ArchipelagoKart_RacerName(ArchipelagoKart_Racer());
+	ContentText_Copy(name, sizeof(name), racer ? racer : "");
+	const int before = DecalFont_GetLineWidth((char *)prefix, FONT_BIG);
+	const int width = before + DecalFont_GetLineWidth(name, FONT_BIG);
+	int scale = width > TITLE_WIDTH ? TITLE_WIDTH * FP(1) / width : FP(1);
+	if (scale < smallest)
+	{
+		scale = smallest;
+		ContentText_Scroll(name, TITLE_WIDTH * FP(1) / smallest - before, FONT_BIG, sdata->frameCounter - s_hubUI.opened);
+	}
+	snprintf(line, sizeof(line), "%s%s", prefix, name);
+	const int y = FullScreenMenu_TitleY(FullScreenMenu_ScrollRows(&s_hubUI.scroll, count)) +
+	              data.font_charPixHeight[FONT_BIG] * (FP(1) - scale) / FP(2);
+	DecalFont_DrawLineScaledOT(line, FULLSCREEN_MENU_TITLE_X, y, FONT_BIG, JUSTIFY_CENTER | ORANGE, scale, ot);
+}
+
 static void HubPage_Draw(int count)
 {
 	static const char *const titles[] = {"ARCHIPELAGO", "TRACKER", "ACTIVITIES", "CHECKS", "TRAVEL", "SELECT RACER", "KART SETUP", "WUMPA SHOP",
@@ -739,6 +808,7 @@ static void HubPage_Draw(int count)
 	const char *heading = titles[s_hubUI.page];
 	const char *footer = NULL;
 	const char *controls = AP_HUB_PROMPT_SELECT;
+	bool ownLine = false;
 	char line[240] = "", title[180], teamTitle[64];
 	struct APHubRow row;
 	u32 *ot = GAME_TRACKER->backBuffer->otMem.uiOT;
@@ -774,7 +844,8 @@ static void HubPage_Draw(int count)
 			}
 			if (count && APHub_GuideRow(&s_hubUI.guide, s_hubUI.cursor, NULL, 0, NULL, 0, line, sizeof(line)))
 			{
-				HubPage_ScrollDetail(line, controls);
+				HubPage_ScrollLine(line);
+				ownLine = true;
 				footer = line;
 			}
 		}
@@ -787,13 +858,15 @@ static void HubPage_Draw(int count)
 			if (routes)
 			{
 				if (routes > 1) { controls = shared ? "LEFT/RIGHT ROUTE  ^ BACK" : "L/R ROUTE  L1/R1 TAB  ^ BACK"; }
-				HubPage_ScrollDetail(line, controls);
+				HubPage_ScrollLine(line);
+				ownLine = true;
 				footer = line;
 			}
 		}
 		if (s_hubUI.page == HUB_GOALS && s_hubUI.cursor >= 7)
 		{
 			footer = "CHECKS DO NOT COUNT AS WINS";
+			ownLine = true;
 		}
 	}
 	else if (s_hubUI.page == HUB_ACTIONS && HubPage_Activity(s_hubUI.cursor, &row))
@@ -801,7 +874,7 @@ static void HubPage_Draw(int count)
 		heading = row.title;
 		controls = *row.reason ? AP_HUB_PROMPT_CHECKS : row.complete ? AP_HUB_PROMPT_REPLAY : AP_HUB_PROMPT_START;
 		snprintf(line, sizeof(line), "%s%s%s", row.reason, *row.rewards && *row.reason ? "  " : "",
-		         *row.rewards ? row.rewards : *row.reason ? "" : APHub_Entrance(s_hubUI.physical));
+		         *row.rewards ? row.rewards : *row.reason ? "" : APHub_Where(s_hubUI.physical));
 		HubPage_ScrollDetail(line, controls);
 		footer = line;
 	}
@@ -823,15 +896,15 @@ static void HubPage_Draw(int count)
 		}
 		else { APHub_CheckReason(s_hubUI.hub, s_hubUI.physical, index, line, sizeof(line)); }
 		HubPage_ScrollDetail(line, controls);
-		footer = *line ? line : APHub_Entrance(s_hubUI.physical);
+		footer = *line ? line : APHub_Where(s_hubUI.physical);
 	}
 	else if (s_hubUI.page == HUB_SETUP)
 	{
 		heading = "KART SETUP   CURRENT";
 		if (s_hubUI.racePause)
 		{
-			snprintf(teamTitle, sizeof(teamTitle), "KART SETUP   %s", ArchipelagoKart_RacerName(ArchipelagoKart_Racer()));
-			heading = teamTitle;
+			HubPage_SetupTitle(count, ot);
+			heading = "";
 		}
 		if (s_hubUI.cursor < 3 && ArchipelagoKart_Rule() == AP_KART_FIXED) { controls = "FIXED BY ROOM   ^ BACK"; }
 		else
@@ -849,7 +922,7 @@ static void HubPage_Draw(int count)
 		enum ArchipelagoShopOutcome outcome = ArchipelagoShop_TakeOutcome(&code);
 		if (outcome == ARCHIPELAGO_SHOP_OUTCOME_BOUGHT) { s_hubUI.message = "PURCHASE COMPLETE"; }
 		if (outcome == ARCHIPELAGO_SHOP_OUTCOME_NOT_BOUGHT) { s_hubUI.message = "NO CHARGE"; }
-		if (ArchipelagoShop_Buying()) { footer = "WAITING FOR PURCHASE CONFIRMATION"; }
+		if (ArchipelagoShop_Buying()) { footer = "WAITING FOR CONFIRMATION"; }
 		else if (ArchipelagoShop_Status() == ARCHIPELAGO_SHOP_OFFLINE) { footer = "OFFLINE"; }
 		else if (!ArchipelagoShop_Wallet(&balance, &lifetime)) { footer = "WAITING FOR WALLET"; }
 		else
@@ -889,6 +962,7 @@ static void HubPage_Draw(int count)
 		}
 	}
 	if (s_hubUI.page == HUB_TRACKER || s_hubUI.page >= HUB_ITEMS) { HubPage_TabHeader(ot); }
+	if (s_hubUI.page == HUB_CHECKS && count > 0) { HubPage_CheckRoutes(ot); }
 	if (s_hubUI.page == HUB_CHECKS)
 	{
 		ContentText_Copy(title, sizeof(title), heading);
@@ -896,7 +970,9 @@ static void HubPage_Draw(int count)
 	}
 	else { ContentText_Fit(title, sizeof(title), heading, 424, FONT_BIG); }
 	if (s_hubUI.message) { footer = s_hubUI.message; controls = NULL; }
-	APHub_DrawPrompt(footer, controls, ot);
+	// The balance and the lifetime total do not fit beside the buttons, nor do these details.
+	if ((s_hubUI.page == HUB_SHOP || ownLine) && footer && controls) { FullScreenMenu_DrawPromptLines(controls, footer, ot); }
+	else { APHub_DrawPrompt(footer, controls, ot); }
 	const int style = s_frameDrawStyle;
 	if (s_hubUI.page == HUB_SHOP)
 	{
@@ -1038,7 +1114,7 @@ static void MM_APHub_Update(struct RectMenu *menu)
 		s_hubUI.message = sent ? "REPORT QUEUED FOR AP-PIE" : "REPORT UNAVAILABLE   NOTHING QUEUED";
 		goto redraw;
 	}
-	if ((s_hubUI.page == HUB_HITS || HubPage_Routes() >= 0) && (tap & (BTN_LEFT | BTN_RIGHT)))
+	if ((s_hubUI.page == HUB_HITS || s_hubUI.page == HUB_CHECKS || HubPage_Routes() >= 0) && (tap & (BTN_LEFT | BTN_RIGHT)))
 	{
 		char route[8];
 		const int routes = HubPage_Route(0, route, sizeof(route));

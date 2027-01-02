@@ -130,10 +130,13 @@ const char *ArchipelagoSession_PauseProgress(char *line, int capacity)
 			state[i] = (s_ap.letters & (1u << i)) ? "GOT" : HostLetterAvailable(pad, i) ? "READY" :
 			           pad->letter_locations[i] <= 0 && ap_content_plan_checks()->lettersanity == 2 ? "-" : "NEED ITEM";
 		}
-		snprintf(line, capacity, "%s%sC %s   T %s   R %s", boxes, boxes[0] ? "   " : "", state[0], state[1], state[2]);
+		snprintf(line, capacity, "%s%s%c %s   %c %s   %c %s", boxes, boxes[0] ? "   " : "",
+		         ap_content_letter_glyph(pad, 0), state[0], ap_content_letter_glyph(pad, 1), state[1], ap_content_letter_glyph(pad, 2), state[2]);
 	}
 	else
 	{
+		// A Relic Race has its three times to show, also without boxes.
+		if (!pad && ArchipelagoSession_Challenge() == AP_CHALLENGE_RELIC) { pad = ap_content_plan_pad(s_ap.attempt.physical); }
 		if (!pad) { return NULL; }
 		snprintf(line, capacity, "%s", boxes);
 	}

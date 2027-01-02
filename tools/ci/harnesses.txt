@@ -257,6 +257,8 @@ tools/test-solo-duplicate-builds-production.py
 tools/test-solo-toggle-wording-production.py
 tools/test-solo-logic.cpp
 tools/test-solo-runtime-message.cpp
+tools/test-solo-slow-start-production.py
+tools/test-solo-port-production.py
 tools/test-spu-memory.c
 tools/test-stat-ladder.c
 tools/test-editstat-rank.c
@@ -357,6 +359,10 @@ tools/test-wumpa-shop-ledger.cpp
 tools/test-wumpa-shop-production.py
 tools/test-wumpa-shop-menu.c
 tools/test-reconnect-catchup.cpp skip needs the fake AP server (tools/fake-ap-server.py) on a socket; run by hand, see its header
+tools/test-reconnect-packages.cpp
+tools/test-reconnect-slot.cpp
+tools/test-reconnect-frames.cpp skip built and run by test-reconnect-frames.py
+tools/test-reconnect-frames.py skip needs the websockets package and a socket; run by hand, see its docstring
 tools/test-proc-hitbox-distance.c
 tools/test-spawn-null-guards.py
 tools/test-spoiler-items-production.py
@@ -388,6 +394,8 @@ tools/test-lev-normalize.cpp
 tools/test-track-consent.cpp
 tools/test-track-registry.cpp
 tools/test-track-registry-download-production.py
+tools/test-track-jobs-exit.py
+tools/test-track-jobs.cpp skip compiled and run by test-track-jobs-exit.py with the real HTTPS transport
 tools/test-solo-seed-keys-production.py
 tools/test-feed-trap-lines.c
 tools/test-track-sources.c

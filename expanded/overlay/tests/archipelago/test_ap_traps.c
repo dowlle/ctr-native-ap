@@ -29,6 +29,11 @@ int ArchipelagoKart_Boost(int direction) { (void)direction; return boost; }
 int ArchipelagoKart_SlideTurbo(int direction) { (void)direction; return slides; }
 int ap_content_plan_allow_chaos(void) { return allowChaos; }
 bool Chaos_IsRunning(const struct GameTracker *g) { (void)g; return false; }
+bool Chaos_RulesApply(const struct GameTracker *g) { (void)g; return false; }
+bool Chaos_IsHubViewActive(const struct GameTracker *g) { (void)g; return false; }
+bool Chaos_IsOnGrid(const struct GameTracker *g) { (void)g; return false; }
+const struct ChaosPlayerRuntime *Chaos_HumanPoolForDriver(const struct Driver *d) { (void)d; return NULL; }
+bool AH_SaveObj_IsCameraActive(const struct Driver *d) { (void)d; return false; }
 int Chaos_PlayerPoolCount(void) { return 0; }
 bool Chaos_HasEffectForDriver(ChaosEffectId effect, const struct Driver *d) { (void)effect; (void)d; return false; }
 bool Chaos_IsActiveForDriver(ChaosEffectId effect, const struct Driver *d) { (void)effect; (void)d; return false; }

@@ -12,12 +12,13 @@
 #include <platform/native_credits.h>
 #include "MM_ArchipelagoSolo.c"
 
-enum APMenuPage { AP_WAIT_CARD, AP_SLOTS, AP_CREDITS, AP_SLOT_CONTENT, AP_THIS_SEED, AP_CLEAR, AP_SWITCH, AP_REPLACE, AP_SETUP, AP_SOLO, AP_SOLO_STARTING, AP_CONNECTING, AP_LOADING };
+enum APMenuPage { AP_WAIT_CARD, AP_SHARING, AP_SLOTS, AP_CREDITS, AP_SLOT_CONTENT, AP_THIS_SEED, AP_CLEAR, AP_SWITCH, AP_REPLACE, AP_SETUP, AP_SOLO, AP_SOLO_STARTING, AP_CONNECTING, AP_LOADING };
 enum APMenuRow { AP_SERVER, AP_PLAYER, AP_PASSWORD, AP_JOIN, AP_PLAY_SOLO, AP_ROWS };
 static struct APMenuState
 {
 	enum APMenuPage page;
 	int slot, row;
+	int shareRow;
 	struct APProfile profile;
 	char password[AP_CARD_PASSWORD];
 	bool editing, reveal, resumeOther;
@@ -29,7 +30,7 @@ static struct APMenuState
 	struct APSeedImport importJob;
 	enum APSeedMatch seedMatch;
 	enum APMenuPage seedReturn;
-	bool contentFromSeed;
+	bool contentFromSeed, seedReady;
 	char seedSource[128];
 	const char *notice;
 	char refusal[256];
@@ -38,6 +39,10 @@ static struct APMenuState
 	bool linked; // a room link waits for its slot
 	char linkAddress[AP_CARD_ADDRESS], linkPlayer[AP_CARD_PLAYER];
 } s_apMenuState;
+
+// The file sets a batch import fetches. Fixed until the import is closed.
+static struct APSeedRequirement s_apMissing[AP_SEED_IMPORT_MAX];
+static int s_apMissingCount;
 
 // Keep only the credential-free offer for an explicit retry after Back.
 static struct { char address[AP_CARD_ADDRESS], player[AP_CARD_PLAYER]; u32 frame; } s_apLastLink;
@@ -199,6 +204,46 @@ static void MM_AP_SeedStep(int direction)
 	RECTMENU_ClearInputAndTaps();
 }
 
+static bool MM_AP_SeedIsMissing(const struct APSeedRequirement *r)
+{
+	char source[128];
+	const enum APSeedMatch match = APSeedRequirements_Check(r, false, source);
+	return match == AP_SEED_MISSING || match == AP_SEED_EDITION;
+}
+
+// The file set on screen alone, or those this room still misses, up to one review.
+static void MM_AP_SeedGather(void)
+{
+	s_apMissingCount = 0;
+	const struct APSeedRequirement *current = &s_apMenuState.seed;
+	if (current->count <= 1)
+	{
+		s_apMissing[s_apMissingCount++] = *current;
+		return;
+	}
+	for (int i = 0; i < current->count && s_apMissingCount < AP_SEED_IMPORT_MAX; ++i)
+	{
+		struct APSeedRequirement *r = &s_apMissing[s_apMissingCount];
+		if (APSeedRequirements_Read(i, r) && r->room == current->room && APSeedCache_Valid(r) && MM_AP_SeedIsMissing(r)) { ++s_apMissingCount; }
+	}
+}
+
+// Show the next file set that still needs attention, or stay when none does.
+static void MM_AP_SeedResume(void)
+{
+	MM_AP_SeedInspect(false);
+	const struct APSeedRequirement first = s_apMenuState.seed;
+	for (int i = 1; i < first.count && s_apMenuState.seedMatch == AP_SEED_INSTALLED; ++i)
+	{
+		struct APSeedRequirement next;
+		if (!APSeedRequirements_Read((first.index + i) % first.count, &next) || next.room != first.room || !APSeedCache_Valid(&next)) { return; }
+		s_apMenuState.seed = next;
+		MM_AP_SeedInspect(false);
+	}
+	s_apMenuState.seedReady = s_apMenuState.seedMatch == AP_SEED_INSTALLED;
+	if (s_apMenuState.seedReady) { s_apMenuState.seed = first; MM_AP_SeedInspect(false); }
+}
+
 static void MM_AP_SeedOpen(int slot)
 {
 	if (!MM_AP_ContentAvailable() || (unsigned)slot >= MEMCARD_ADV_PROFILE_COUNT) { return; }
@@ -230,6 +275,7 @@ static void MM_AP_SeedPage(struct RectMenu *menu, u32 tapped, u32 *ot)
 {
 	if (!APCard_Active()) { MM_AP_Exit(); return; }
 	struct APSeedImport *job = &s_apMenuState.importJob;
+	const bool stop = job->stage == AP_IMPORT_FETCHING && FullScreenMenu_Back(tapped);
 	if (job->stage == AP_IMPORT_FETCHING) { tapped = 0; }
 	if (FullScreenMenu_Back(tapped) && (job->stage == AP_IMPORT_CHECKING || job->stage == AP_IMPORT_CONFIRM))
 	{
@@ -240,9 +286,13 @@ static void MM_AP_SeedPage(struct RectMenu *menu, u32 tapped, u32 *ot)
 	if (FullScreenMenu_Back(tapped) || !MM_AP_ContentAvailable())
 	{
 		APSeedImport_Close(job);
+		const bool ready = s_apMenuState.seedReady;
+		s_apMenuState.seedReady = false;
 		APSeedRequirements_Reset();
 		if (s_apMenuState.seedReturn == AP_SETUP)
 		{
+			// The refusal that led here named tracks that are installed now.
+			if (ready) { s_apMenuState.notice = "TRACKS READY. JOIN AGAIN."; }
 			s_apMenuState.page = AP_SETUP;
 			RECTMENU_ClearInputAndTaps();
 		}
@@ -279,11 +329,15 @@ static void MM_AP_SeedPage(struct RectMenu *menu, u32 tapped, u32 *ot)
 		const bool missing = s_apMenuState.seedMatch == AP_SEED_MISSING || s_apMenuState.seedMatch == AP_SEED_EDITION;
 		if (missing && (job->stage != AP_IMPORT_IDLE || (tapped & BTN_R1)))
 		{
-			APSeedImport_Update(job, r, (tapped & BTN_R1) != 0, (tapped & BTN_CROSS) != 0);
+			const bool lookup = (tapped & BTN_R1) != 0;
+			if (lookup && (job->stage == AP_IMPORT_IDLE || job->stage == AP_IMPORT_FAILED)) { MM_AP_SeedGather(); }
+			APSeedImport_Update(job, s_apMissing, s_apMissingCount, lookup, (tapped & BTN_CROSS) != 0, stop);
 			if (job->stage == AP_IMPORT_REVIEW)
 			{
+				static struct NativeContentImportFolder folders[AP_SEED_IMPORT_MAX];
+				const int count = APSeedImport_Folders(job, s_apMissing, folders);
 				MM_AP_OpenContent(menu, s_apMenuState.slot);
-				MM_ContentImport_ReviewSeedFolder(job->folder);
+				MM_ContentImport_ReviewSeedFolders(folders, count);
 				// Expanded's synchronous folder preparation now owns its copy.
 				APSeedImport_Close(job);
 				return;
@@ -306,19 +360,19 @@ static void MM_AP_SeedPage(struct RectMenu *menu, u32 tapped, u32 *ot)
 		MM_AP_SeedRow("LEV", lev, 3, ot);
 		MM_AP_SeedRow("VRM", vrm, 4, ot);
 		MM_AP_SeedRow("SOURCE", s_apMenuState.seedSource, 5, ot);
-		MM_AP_SeedRow("LIBRARY", job->message ? job->message : status[s_apMenuState.seedMatch], 6, ot);
+		MM_AP_SeedRow("LIBRARY", *job->message ? job->message : status[s_apMenuState.seedMatch], 6, ot);
 		const bool disabled = s_apMenuState.seedMatch == AP_SEED_DISABLED || s_apMenuState.seedMatch == AP_SEED_ENABLE_FAILED;
 		const char *prompt = disabled ? "* ENABLE   [ CONTENT   ^ BACK" : "* RECHECK   [ CONTENT   ^ BACK";
 		if (missing) { prompt = "R1 CHECK SAPHI   [ CONTENT   ^ BACK"; }
 		if (multiple)
 		{
-			prompt = missing ? "LEFT/RIGHT FILE  R1 SAPHI  [ CONTENT  ^ BACK" :
+			prompt = missing ? "LEFT/RIGHT FILE  R1 GET ALL MISSING  ^ BACK" :
 			         disabled ? "LEFT/RIGHT FILE  * ENABLE  [ CONTENT  ^ BACK" :
 			                    "LEFT/RIGHT FILE  * CHECK  [ CONTENT  ^ BACK";
 		}
 		if (job->stage == AP_IMPORT_CHECKING) { prompt = "^ CANCEL"; }
-		if (job->stage == AP_IMPORT_CONFIRM) { prompt = "* DOWNLOAD LEV AND VRM   ^ CANCEL"; }
-		if (job->stage == AP_IMPORT_FETCHING) { prompt = "PLEASE WAIT"; }
+		if (job->stage == AP_IMPORT_CONFIRM) { prompt = job->available > 1 ? "* DOWNLOAD ALL   ^ CANCEL" : "* DOWNLOAD LEV AND VRM   ^ CANCEL"; }
+		if (job->stage == AP_IMPORT_FETCHING) { prompt = job->stopping ? "PLEASE WAIT" : "^ STOP AFTER THIS TRACK"; }
 		ContentMenu_DrawNotice(prompt, ot);
 	}
 	FullScreenMenu_DrawFrame(7);
@@ -564,7 +618,9 @@ static void MM_AP_Advance(void)
 			s_apMenuState.seed = seed;
 			s_apMenuState.seedReturn = AP_SETUP;
 			s_apMenuState.page = AP_THIS_SEED;
-			MM_AP_SeedInspect(false);
+			MM_AP_SeedResume();
+			// Nothing was missing, so the refusal still stands.
+			s_apMenuState.seedReady = false;
 		}
 		return;
 	}
@@ -723,6 +779,7 @@ static void MM_AP_Credits(u32 tap, u32 *ot)
 	ContentMenu_DrawNotice("UP/DOWN SCROLL  L1/R1 PAGE  ^ BACK", ot);
 }
 
+#include "MM_APSharing.h"
 static void MM_AP_Update(struct RectMenu *menu)
 {
 	u32 *ot = GAME_TRACKER->backBuffer->otMem.uiOT;
@@ -736,9 +793,17 @@ static void MM_AP_Update(struct RectMenu *menu)
 		{
 			s_apMenuState.reveal = !APCard_StreamMode();
 			if (sdata->gGamepads->gamepad[0].buttonsHeldCurrFrame & BTN_L1) { s_apMenuState.reveal = false; }
-			MM_AP_ShowSlots();
+			if (!s_apMenuState.linked && ArchipelagoReports_ShouldOffer())
+			{
+				s_apMenuState.page = AP_SHARING;
+				RECTMENU_ClearInputAndTaps();
+			}
+			else { MM_AP_ShowSlots(); }
 		}
 		else { ContentMenu_DrawNotice("WAITING FOR MEMORY CARD", ot); }
+		return;
+	case AP_SHARING:
+		if (MM_APSharing_Update(&s_apMenuState.shareRow, tapped, ot)) { MM_AP_ShowSlots(); }
 		return;
 	case AP_THIS_SEED:
 		MM_AP_SeedPage(menu, tapped, ot);
@@ -754,7 +819,7 @@ static void MM_AP_Update(struct RectMenu *menu)
 		if (s_apMenuState.contentFromSeed && MM_AP_ContentAvailable())
 		{
 			s_apMenuState.page = AP_THIS_SEED;
-			MM_AP_SeedInspect(false);
+			MM_AP_SeedResume();
 			RECTMENU_ClearInputAndTaps();
 			return;
 		}

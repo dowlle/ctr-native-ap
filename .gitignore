@@ -4,6 +4,10 @@ assets/*
 assets/track_fill/**/*
 !assets/track_fill/*/
 !assets/track_fill/*/*.json
+!assets/podium/
+assets/podium/*
+!assets/podium/oxide_podium_win.ctr
+!assets/podium/oxide_podium_win.vrm
 !assets/tracks/
 assets/tracks/*
 !assets/tracks/cortex-vortex/

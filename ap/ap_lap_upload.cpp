@@ -21,6 +21,7 @@ struct Upload
 	std::vector<std::string> files;
 	std::string pickerDirectory;
 	bool picking = false;
+	bool hideName = false;
 	bool abandoned = false;
 	bool selected = false;
 	std::atomic<bool> sending{false};
@@ -79,20 +80,15 @@ bool ReadRecording(const std::string &path, std::vector<unsigned char> &recordin
 	return ok;
 }
 
-bool Confirm(const LapSet &set)
+bool Confirm(const LapSet &set, bool hideName)
 {
-	char message[512];
-	std::snprintf(message, sizeof message,
-		"Send %u AI laps under the driver name \"%s\" to AP-Pie? Use a nickname if you prefer.\n\n"
-		"Only approved lap sets are public. The driver name is public if included. "
-		"On request we leave your laps out of future sets. Published files stay in the history.",
-		static_cast<unsigned>(set.body[4]), set.driver.c_str());
+	const std::string message = set.Confirmation(hideName);
 	const SDL_MessageBoxButtonData buttons[] = {
 		{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
 		{0, 1, "Upload"},
 	};
 	const SDL_MessageBoxData dialog = {SDL_MESSAGEBOX_INFORMATION, SDL_GetKeyboardFocus(), "Upload AI Laps",
-		message, 2, buttons, nullptr};
+		message.c_str(), 2, buttons, nullptr};
 	int choice = 0;
 	return SDL_ShowMessageBox(&dialog, &choice) && choice == 1;
 }
@@ -113,12 +109,18 @@ const char *StatusFor(int status)
 
 void AP_LapUpload_Pick(void)
 {
+	AP_LapUpload_PickWithPrivacy(false);
+}
+
+void AP_LapUpload_PickWithPrivacy(bool hideName)
+{
 	Upload &state = State();
 	{
 		std::lock_guard<std::mutex> lock(state.mutex);
 		if (state.picking || state.selected || state.sending)
 			return;
 		state.picking = true;
+		state.hideName = hideName;
 		state.status = "Choose AI lap recording files.";
 	}
 	static const SDL_DialogFileFilter filters[] = {{"AI lap recordings", "navlap"}};
@@ -148,6 +150,7 @@ const char *AP_LapUpload_Status(void)
 bool AP_LapUpload_Frame(void)
 {
 	Upload &state = State();
+	bool hideName;
 	std::vector<std::string> files;
 	{
 		std::lock_guard<std::mutex> lock(state.mutex);
@@ -155,6 +158,7 @@ bool AP_LapUpload_Frame(void)
 			return false;
 		state.selected = false;
 		files.swap(state.files);
+		hideName = state.hideName;
 	}
 	if (files.size() > kMaxLaps)
 	{
@@ -179,7 +183,7 @@ bool AP_LapUpload_Frame(void)
 			state.status = "Choose at least one lap.";
 			return true;
 		}
-		if (!Confirm(set))
+		if (!Confirm(set, hideName))
 		{
 			state.status = "Upload canceled.";
 			return true;

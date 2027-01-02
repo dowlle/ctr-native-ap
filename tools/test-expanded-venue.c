@@ -13,15 +13,17 @@
 #include "platform/native_custom_content_verify.c"
 #undef CustomContentVerify_Files
 static struct CustomContentVerification s_report;
-static int s_files_ok;
+static int s_files_ok, s_reads;
 int CustomContentVerify_Files(const char *lev, const char *vrm, struct CustomContentVerification *out, char *error, size_t size)
 {
 	(void)lev; (void)vrm;
+	++s_reads;
 	if (!s_files_ok) { snprintf(error, size, "unreadable"); return 0; }
 	*out = s_report;
 	return 1;
 }
 #include "ap/ap_expanded_venue.c"
+#include <fcntl.h>
 
 static ctr_content_pad s_pads[3], s_garage;
 static ctr_content_package s_pkg[2];
@@ -131,6 +133,101 @@ static void relic(int separate)
 	s_pkg[0].relic_lev_bytes = 3; s_pkg[0].relic_vrm_bytes = 56;
 	strcpy(s_pkg[0].relic_lev_sha256, s_pkg[0].vrm_sha256);
 	strcpy(s_pkg[0].relic_vrm_sha256, s_pkg[0].lev_sha256);
+}
+
+static void put(const char *path, const char *text)
+{
+	FILE *file = fopen(path, "wb");
+	expect(file && fputs(text, file) >= 0, "the test writes its file");
+	if (file) fclose(file);
+}
+
+// A reconnect (#147) checks every track again. Untouched files are not read
+// twice, and any touch makes them count as new.
+static void reconnect(void)
+{
+	char dir[] = "/tmp/ctr-venue-XXXXXX", lev[64], vrm[64], next[64], why[192];
+	const struct timespec settle = {2, 100000000};
+	struct stat old;
+	ap_xvenue_pin pin;
+	if (!mkdtemp(dir)) { expect(0, "the test has a folder"); return; }
+	snprintf(lev, sizeof lev, "%s/lev", dir); snprintf(vrm, sizeof vrm, "%s/vrm", dir); snprintf(next, sizeof next, "%s/next", dir);
+	put(lev, "abc"); put(vrm, "defg");
+	room();
+	expect(ap_xvenue_pin_of(0, &pin), "the reconnect room has a track");
+#define READS(count, good, name) do { s_reads = 0; \
+	expect(ap_xvenue_check_files(&pin, lev, vrm, why, sizeof why) == (good) && s_reads == (count), name); } while (0)
+	READS(1, 1, "the first connection reads the files");
+	READS(1, 1, "files written a moment ago are read again");
+	nanosleep(&settle, NULL);
+	READS(1, 1, "settled files are read once more");
+	READS(0, 1, "and not on the next reconnect");
+	pin.lev_sha256[0] ^= 1;
+	READS(0, 0, "a room with another edition still refuses them");
+	pin.lev_sha256[0] ^= 1;
+	s_epoch++;
+	READS(0, 0, "a changed room is refused before the files matter");
+	s_epoch--;
+	READS(0, 1, "the unchanged room is accepted");
+	const int source = pin.source;
+	pin.source = AP_XVENUE_SOURCES;
+	READS(0, 0, "an unknown source is refused before consulting the file cache");
+	pin.source = -1;
+	READS(0, 0, "an unset source cannot use the file cache");
+	pin.source = source;
+	stat(lev, &old);
+	put(lev, "xyz");
+	const struct timespec times[2] = {old.st_atim, old.st_mtim};
+	expect(!utimensat(AT_FDCWD, lev, times, 0), "the test restores the time");
+	READS(1, 1, "new bytes with the old size and time are read");
+	nanosleep(&settle, NULL);
+	READS(1, 1, "settled again");
+	READS(0, 1, "and kept again");
+	put(next, "defg");
+	expect(!rename(next, vrm), "the test replaces the file");
+	s_files_ok = 0;
+	READS(1, 0, "a replaced file is read, and a bad one refused");
+	s_files_ok = 1;
+	remove(vrm);
+	READS(1, 1, "a missing file goes to the reader, which refuses it");
+	remove(lev);
+	rmdir(dir);
+#undef READS
+}
+
+// A6-47: one of the 18 race tracks for each room and track, the picks of 0.3.0.
+static void fallback_music(void)
+{
+	int seen[18] = {0}, distinct = 0, i;
+	room();
+	relic(1);
+	strcpy(s_pkg[0].id, "package/track-a/1.0.0");
+	s_cortex = 1;
+	expect(ap_xvenue_fallback_music(0, 0) == CustomMusic_FallbackPick(77, "custom/track-a/1.0.0"), "a pad, leg and garage agree with the 0.3.0 pick");
+	expect(ap_xvenue_fallback_music(1, 0) == ap_xvenue_fallback_music(0, 0) && ap_xvenue_fallback_music(0, 1) == ap_xvenue_fallback_music(0, 0),
+	       "so do the separate Relic Race and a final on a package");
+	s_epoch++;
+	expect(ap_xvenue_fallback_music(0, 0) == CustomMusic_FallbackPick(77, "track-a/1.0.0"), "a reconnect keeps the song");
+	for (i = 0; i < 200; ++i)
+	{
+		snprintf(s_pkg[0].id, sizeof s_pkg[0].id, "package/track-%d/1.0.0", i);
+		const int level = ap_xvenue_fallback_music(0, 0);
+		if (level < 0 || level >= 18) { expect(0, "only race tracks are picked"); break; }
+		distinct += !seen[level]++;
+	}
+	expect(distinct == 18, "every race track can be picked");
+	strcpy(s_pkg[0].id, "package/coco-park-2025/1.0.0");
+	expect(ap_xvenue_fallback_music(0, 0) == 14, "Coco Park 2025 plays Coco Park");
+	strcpy(s_pkg[0].id, "package/release-st-patrick-adventure-track-10/1.0.0");
+	expect(ap_xvenue_fallback_music(0, 0) == 14, "under its older names too");
+	expect(ap_xvenue_fallback_music(AP_XVENUE_CORTEX, 0) == CustomMusic_FallbackPick(77, "cortex_vortex") &&
+	       ap_xvenue_fallback_music(AP_XVENUE_CORTEX_RELIC, 0) == ap_xvenue_fallback_music(AP_XVENUE_CORTEX, 0), "Cortex Vortex by room, for both its pairs");
+	expect(ap_xvenue_fallback_music(AP_XVENUE_CORTEX, 1) == CustomMusic_FallbackPick(0, CTR_CFG_CORTEX_LEV_SHA256), "by its pin in the Final Challenge");
+	expect(ap_xvenue_fallback_music(-1, 0) == -1 && ap_xvenue_fallback_music(2, 0) == -1 && ap_xvenue_fallback_music(AP_XVENUE_SOURCES, 0) == -1, "no source, no pick");
+	s_active = 0;
+	expect(ap_xvenue_fallback_music(0, 0) == -1, "no room, no pick");
+	expect(ap_xvenue_offline_music("track:1") == CustomMusic_FallbackPick(0, "track:1") && ap_xvenue_offline_music("") == -1 &&
+	       ap_xvenue_offline_music(NULL) == -1, "offline by the installed track");
 }
 
 int main(void)
@@ -272,6 +369,8 @@ int main(void)
 	expect(!ap_xvenue_check_bytes(&pin, AP_XVENUE_VRM, lev, 3), "a LEV is not a VRM");
 	expect(!ap_xvenue_check_bytes(&pin, 2, lev, 3), "an unknown role");
 	expect(!ap_xvenue_check_bytes(NULL, AP_XVENUE_LEV, lev, 3), "no pin");
+	reconnect();
+	fallback_music();
 	printf("%d checks, %d failures\n", checks, failures);
 	return failures != 0;
 }

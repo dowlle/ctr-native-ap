@@ -128,6 +128,31 @@ static void test_journal()
 	CHECK(AP_SoloPortAllowed(38301) && AP_SoloPortAllowed(38320));
 	CHECK(!AP_SoloPortAllowed(38300) && !AP_SoloPortAllowed(38321) && !AP_SoloPortAllowed(38281));
 
+	// A port Windows chose counts only on Windows, only when the ready line
+	// says so, and only in the dynamic range. The fixed range needs no label.
+	for (bool windows : {false, true})
+	{
+		for (const char *source : {"", "fixed", "windows"})
+		{
+			CHECK(AP_SoloReadyPortAllowed(38301, source, windows) && AP_SoloReadyPortAllowed(38320, source, windows));
+			CHECK(!AP_SoloReadyPortAllowed(38300, source, windows) && !AP_SoloReadyPortAllowed(38321, source, windows));
+			CHECK(!AP_SoloReadyPortAllowed(49151, source, windows) && !AP_SoloReadyPortAllowed(65536, source, windows));
+			CHECK(!AP_SoloReadyPortAllowed(0, source, windows) && !AP_SoloReadyPortAllowed(-1, source, windows));
+			const bool dynamic = windows && std::string(source) == "windows";
+			CHECK(AP_SoloReadyPortAllowed(49152, source, windows) == dynamic);
+			CHECK(AP_SoloReadyPortAllowed(65535, source, windows) == dynamic);
+		}
+		for (const char *source : {"Windows", "windows ", " windows", "window", "linux"})
+			CHECK(!AP_SoloReadyPortAllowed(58636, source, windows));
+	}
+	{
+		const std::string head = R"({"event":"ready","port":58636,"seed_name":"s","slot":"P")";
+		CHECK(AP_SoloParseLine(head + R"(,"port_source":"windows"})").portSource == "windows");
+		CHECK(AP_SoloParseLine(head + "}").portSource.empty());
+		for (const char *bad : {"1", "true", "null", R"(["windows"])"})
+			CHECK(AP_SoloParseLine(head + R"(,"port_source":)" + bad + "}").portSource.empty());
+	}
+
 	// After a deleted .apsave the server lists the checks as missing again:
 	// every journalled check it still misses is resent, nothing else.
 	std::set<int64_t> checked = {1};

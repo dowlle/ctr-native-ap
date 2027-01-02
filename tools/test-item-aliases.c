@@ -110,6 +110,140 @@ static void test_percharacter_capability(void)
 	             AP_ITEM_BASE + AP_CAPABILITY_PC_ITEM_FIRST_INDEX + 15 * 4 + 2, "PENTA ACCEL+");
 }
 
+// ── Powerslide, Blue Fire and combined items, in the same roster order ───────
+static void test_split_upgrades(void)
+{
+	static const char *const racer[16] = {
+		"CRASH", "COCO", "POLAR", "PURA", "CORTEX", "N. TROPY",
+		"ROO", "PAPU", "JOE", "PINSTRIPE", "DINGODILE", "TINY",
+		"N. GIN", "FAKE CRASH", "OXIDE", "PENTA",
+	};
+	int slot;
+	expect_alias("shared slide", 35010233LL, "SLIDE+");
+	expect_alias("shared blue fire", 35010250LL, "BLUE FIRE+");
+	for (slot = 0; slot < 16; slot++)
+	{
+		char want[40];
+		snprintf(want, sizeof want, "%s SLIDE+", racer[slot]);
+		expect_alias("racer slide", 35010234LL + slot, want);
+		snprintf(want, sizeof want, "%s BLUE FIRE+", racer[slot]);
+		expect_alias("racer blue fire", 35010251LL + slot, want);
+		snprintf(want, sizeof want, "%s PROGRESSIVE", racer[slot]);
+		expect_alias("combined racer", 35010217LL + slot, want);
+	}
+	expect_alias("player report: Progressive Blue Fire (Ripper Roo)", 35010257LL, "ROO BLUE FIRE+");
+	expect_no_alias("Progressive Time Crates, one below the combined items", 35010216LL);
+	expect_no_alias("one past the Blue Fire items", 35010267LL);
+}
+
+static void expect_named(long long id, const char *name, const char *want)
+{
+	char out[128];
+	snprintf(out, sizeof out, "%s", name);
+	// In place, as the callers use it.
+	const int ok = AP_ItemDisplayAliasNamed(id, out, out, (int)sizeof out);
+	if (ok != (want != NULL) || strcmp(out, want ? want : name))
+	{
+		printf("FAIL %s: got \"%s\" (%d)\n", name, out, ok);
+		g_failures++;
+	}
+}
+
+// A custom racer's items carry the racer in the name alone.
+static void test_custom_racer_upgrades(void)
+{
+	const long long velo = 35150000LL + 16 * 70;
+	expect_named(velo + 1, "Progressive Emperor Velo XVII", "Emperor Velo XVII PROGRESSIVE");
+	expect_named(velo + 2, "Progressive Boost (Emperor Velo XVII)", "Emperor Velo XVII BOOST+");
+	expect_named(velo + 3, "Progressive Powerslide (Emperor Velo XVII)", "Emperor Velo XVII SLIDE+");
+	expect_named(velo + 4, "Progressive Blue Fire (Emperor Velo XVII)", "Emperor Velo XVII BLUE FIRE+");
+	expect_named(velo + 5, "Progressive Top Speed (N. Gin (Beta))", "N. Gin (Beta) SPEED+");
+	expect_named(velo + 6, "Progressive Acceleration (Velo)", "Velo ACCEL+");
+	expect_named(velo + 7, "Progressive Turning (Velo)", "Velo TURN+");
+	expect_named(velo, "Emperor Velo XVII", NULL);
+	expect_named(velo + 8, "Rival: Emperor Velo XVII", NULL);
+	expect_named(velo + 4, "Progressive Boost (Velo)", NULL);
+	expect_named(velo + 4, "Progressive Blue Fire (", NULL);
+	expect_named(velo + 4, "Progressive Blue Fire ()", NULL);
+	expect_named(35150000LL + 16 * 2564 + 4, "Progressive Blue Fire (Velo)", NULL);
+	expect_named(700000LL, "Progressive Blue Fire (Velo)", NULL);
+	expect_named(35010257LL, "Progressive Blue Fire (Ripper Roo)", "ROO BLUE FIRE+");
+}
+
+// Custom tracks have their letters' numbers in two families, so the name decides.
+static void test_custom_track_letters(void)
+{
+	expect_named(35021000LL, "Letter C (Custom Track 1)", "C: Custom Track 1");
+	expect_named(35021395LL, "Letter R (Custom Track 132)", "R: Custom Track 132");
+	expect_named(35200000LL, "Letter N (Toasty Terrace (Night))", "N: Toasty Terrace (Night)");
+	expect_named(35200000LL, "Letter 7 (X)", "7: X");
+	expect_named(35200000LL, "Letter C ()", NULL);
+	expect_named(35200000LL, "Letter C (Crash Cove", NULL);
+	expect_named(35200000LL, "Letter from Coco (1)", NULL);
+	expect_named(700000LL, "Letter C (Custom Track 1)", NULL);
+}
+
+static void expect_fit(const char *text, int room, const char *want)
+{
+	char out[64];
+	snprintf(out, sizeof out, "%s", text);
+	AP_ItemAliasFit(out, room);
+	if (strcmp(out, want)) { printf("FAIL fit \"%s\" in %d: got \"%s\"\n", text, room, out); g_failures++; }
+}
+
+// 14 glyphs is what a line keeps for an item beside a long sender name.
+static void test_fit(void)
+{
+	int a, b;
+	expect_fit("ROO BLUE FIRE+", 14, "ROO BLUE FIRE+");
+	expect_fit("CORTEX BLUE FIRE+", 14, "CORTEX FIRE+");
+	expect_fit("DINGODILE BLUE FIRE+", 14, "DINGODI. FIRE+");
+	expect_fit("DINGODILE SLIDE+", 14, "DINGOD. SLIDE+");
+	expect_fit("EMPEROR VELO XVII BOOST+", 14, "EMPERO. BOOST+");
+	expect_fit("BLUE FIRE+", 14, "BLUE FIRE+");
+	// What another CTR player is sent. Only the receiver's client knows the gain.
+	expect_fit("DINGODILE PROGRESSIVE", 21, "DINGODILE PROGRESSIVE");
+	expect_fit("DINGODILE PROGRESSIVE", 16, "DINGODILE PROG+");
+	expect_fit("DINGODILE PROGRESSIVE", 14, "DINGODI. PROG+");
+	expect_fit("C: CUSTOM TRACK 132", 19, "C: CUSTOM TRACK 132");
+	expect_fit("C: CUSTOM TRACK 132", 14, "C: TRACK 132");
+	expect_fit("C: SEWER SPEEDWAY", 14, "C: SEWER SPEEDWAY");
+	expect_fit("SOME OTHER GAME ITEM", 14, "SOME OTHER GAME ITEM");
+	expect_fit("POLAR GETS SUPER PAD FIRE", 25, "POLAR GETS SUPER PAD FIRE");
+	expect_fit("POLAR GETS SUPER PAD FIRE", 17, "POLAR SUPER FIRE");
+	expect_fit("SOME GAME GETS HARDER 2", 14, "SOME GAME GETS HARDER 2");
+	// Two racers, or two gains, never look the same after the cut.
+	{
+		static const char *const gains[] = {"UNLOCKED", "GETS BOOST", "GETS USF", "GETS BLUE FIRE", "GETS SUPER PAD FIRE",
+		                                    "GETS ALL PAD FIRE", "GETS SLIDE BOOST 2", "GETS SLIDE BOOST 5"};
+		static char cut[16 * 8][64];
+		for (a = 0; a < 16 * 8; a++)
+		{
+			snprintf(cut[a], sizeof cut[a], "%s %s", AP_ALIAS_RACER[a / 8], gains[a % 8]);
+			AP_ItemAliasFit(cut[a], 14);
+			CHECK("a cut gain fits", strlen(cut[a]) <= 14);
+			for (b = 0; b < a; b++) { CHECK("cut gains stay apart", strcmp(cut[a], cut[b])); }
+		}
+	}
+	// Two upgrades never look the same after the cut.
+	for (a = 0; a < 16 * 6; a++)
+	{
+		char left[64], right[64];
+		const long long ids[6] = {0, 1, 2, 3, 0, 0};
+		const long long idA = a % 6 < 4 ? AP_ITEM_BASE + 31 + a / 6 * 4 + ids[a % 6] : (a % 6 == 4 ? 35010234LL : 35010251LL) + a / 6;
+		AP_ItemDisplayAlias(idA, left, sizeof left);
+		AP_ItemAliasFit(left, 14);
+		CHECK("a cut upgrade fits", strlen(left) <= 14);
+		for (b = 0; b < a; b++)
+		{
+			const long long idB = b % 6 < 4 ? AP_ITEM_BASE + 31 + b / 6 * 4 + ids[b % 6] : (b % 6 == 4 ? 35010234LL : 35010251LL) + b / 6;
+			AP_ItemDisplayAlias(idB, right, sizeof right);
+			AP_ItemAliasFit(right, 14);
+			CHECK("cut upgrades stay apart", strcmp(left, right));
+		}
+	}
+}
+
 static void test_starting_wumpa(void)
 {
 	expect_alias("progressive starting wumpa",
@@ -176,7 +310,7 @@ static void test_letters(void)
 	expect_no_alias("idx 193 below the trial letters", AP_ITEM_BASE + 193);
 	expect_no_alias("idx 203 past the Cortex Vortex letters", AP_ITEM_BASE + 203);
 
-	// Custom-track letters keep their canonical name (no display title in the seed).
+	// The number alone does not name a custom track. Its item name does, see below.
 	expect_no_alias("custom letter first",  35021000LL);
 	expect_no_alias("custom letter last",   35021395LL);
 }
@@ -272,6 +406,10 @@ int main(void)
 {
 	test_shared_global_capability();
 	test_percharacter_capability();
+	test_split_upgrades();
+	test_custom_racer_upgrades();
+	test_custom_track_letters();
+	test_fit();
 	test_starting_wumpa();
 	test_letters();
 	test_unaliased_identities();

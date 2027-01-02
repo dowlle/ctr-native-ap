@@ -9,6 +9,7 @@ tools/test-xdelta-import.cpp :: 18
 tools/test-win-logic-seedcfg.cpp :: 15
 TLS and cache boundary regressions :: 14
 tools/test-net-admission.cpp :: 12
+tools/test-track-jobs-exit.py :: 30
 tools/test-tracker-pad-launch.py :: 12
 tools/test-verify-families.cpp :: 11
 tools/test-reserve-top-up-production.py :: 11

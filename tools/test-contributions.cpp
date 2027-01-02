@@ -6,6 +6,7 @@
 #undef main
 static int choice, response;
 static bool learn, sawDetails;
+static std::string alias = "Racer";
 static Bytes sent;
 extern "C" int AP_LogicEvidence(int location, APLogicEvidence *out) {
     if (location < 35011000) return 0;
@@ -38,7 +39,7 @@ extern "C" bool SDL_ShowMessageBox(const SDL_MessageBoxData *m, int *out) {
     for (int i=0; i<m->numbuttons; ++i) {
         const auto &b = m->buttons[i];
         assert(std::string(b.text).size() <= 10);
-        if (b.buttonID == 2) assert(body.find("public credit as Racer") != std::string::npos);
+        if (b.buttonID == 2) assert(body.find("public credit as " + alias) != std::string::npos);
         if (b.buttonID == *out) found = true;
     }
     assert(found || *out == -1);
@@ -89,6 +90,21 @@ int main(int argc, char **argv) {
     apShareAI = apShareRelics = true;
     AP_ContributionInit();
     assert(!apShareAI && !apShareRelics);
+    for (bool relic : {false, true}) {
+        choice = 0;
+        AP_ContributionReview(relic);
+        assert(!apShareAI && !apShareRelics);
+        choice = 1;
+        AP_ContributionReview(relic);
+        assert(apShareAI == !relic && apShareRelics == relic);
+        if (!relic) assert(ai.credit == "Anonymous");
+        AP_ContributionInit();
+        assert(apShareAI == !relic && apShareRelics == relic);
+        bool *selected = relic ? &apShareRelics : &apShareAI;
+        *selected = false;
+        AP_ContributionChange(selected, "");
+        assert(!apShareAI && !apShareRelics);
+    }
     for (auto option : {&apShareAI, &apShareRelics}) {
         learn = true;
         sawDetails = false;
@@ -110,6 +126,62 @@ int main(int argc, char **argv) {
     auto rec = Recording(0,3);
     for (int i=0;i<2;++i) AP_ContributeLap(rec.data(),rec.size());
     assert(ai.pending.size()==3);
+    // A name set after consent is reported, but the confirmed credit stays in
+    // use, also after a restart, until the player confirms again.
+    auto says = [](const char *name, APLapCredit credit, bool old) {
+        const std::string status = AP_ContributionLapStatus(name);
+        assert(AP_ContributionCredit(name) == credit);
+        assert((status == "Turn off and on to change.") == old);
+        assert(status.find("Racer") == std::string::npos && status.find("Lap Star") == std::string::npos);
+    };
+    says("Racer", AP_LAP_CREDIT_NAMED, false);
+    says("", AP_LAP_CREDIT_NAMED, false); // no room and no nickname: nothing to compare
+    says("Lap Star", AP_LAP_CREDIT_OLD, true);
+    ai = Channel(false);
+    AP_ContributionInit();
+    assert(apShareAI && ai.credit == "Racer" && ai.pending.size() == 3);
+    says("Lap Star", AP_LAP_CREDIT_OLD, true);
+    apShareAI = true;
+    AP_ContributionChange(&apShareAI, "Lap Star"); // no change asked for: no dialog, no new credit
+    assert(ai.credit == "Racer" && ai.pending.size() == 3);
+    const char *was = ai.status;
+    ai.status = failure;
+    assert(AP_ContributionLapStatus("Lap Star") == failure);
+    ai.status = was;
+    // Off clears laps under the old name. Declining leaves sharing off.
+    apShareAI = false;
+    AP_ContributionChange(&apShareAI, "Lap Star");
+    assert(ai.pending.empty() && !fs::exists(ai.file()));
+    says("Lap Star", AP_LAP_CREDIT_OFF, false);
+    alias = "Lap Star";
+    choice = 0;
+    apShareAI = true;
+    AP_ContributionChange(&apShareAI, "Lap Star");
+    assert(!apShareAI && !ai.enabled);
+    choice = 2;
+    apShareAI = true;
+    AP_ContributionChange(&apShareAI, "Lap Star");
+    assert(apShareAI && ai.credit == "Lap Star");
+    says("Lap Star", AP_LAP_CREDIT_NAMED, false);
+    AP_ContributeLap(rec.data(), rec.size());
+    const std::string renamed(ai.pending.front().begin(), ai.pending.front().end());
+    assert(renamed.find("Lap Star") != std::string::npos && renamed.find("Racer") == std::string::npos);
+    // Anonymous stays anonymous whatever name is set later.
+    apShareAI = false;
+    AP_ContributionChange(&apShareAI, "");
+    choice = 1;
+    apShareAI = true;
+    AP_ContributionChange(&apShareAI, "Lap Star");
+    says("Other", AP_LAP_CREDIT_ANONYMOUS, false);
+    says("", AP_LAP_CREDIT_ANONYMOUS, false);
+    apShareAI = false;
+    AP_ContributionChange(&apShareAI, "");
+    alias = "Racer";
+    choice = 2;
+    apShareAI = true;
+    AP_ContributionChange(&apShareAI, "Racer");
+    AP_ContributeLap(rec.data(), rec.size());
+    assert(ai.credit == "Racer" && ai.pending.size() == 3);
     // Both old channels must migrate without changing credits, payloads or
     // order. Once migrated they no longer depend on the old installation key.
     const auto queued = ai.pending;

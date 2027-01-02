@@ -1,3 +1,158 @@
+--- a/apclient.hpp
++++ b/apclient.hpp
+@@ -101,6 +101,13 @@
+ public:
+     virtual ~APDataPackageStore() = default;
+
++    /// Called instead of load() when this client already holds the package.
++    virtual void current(const std::string& game, const std::string& checksum)
++    {
++        (void)game;
++        (void)checksum;
++    }
++
+     virtual bool load(const std::string& game, const std::string& checksum, json& data) = 0;
+     virtual bool save(const std::string& game, const json& data) = 0;
+ };
+@@ -1421,6 +1428,18 @@
+                             if (itVersion != itVersions->end() && itVersion->is_number_integer())
+                                 remoteVersion = *itVersion;
+                         }
++                        // A reconnect usually finds the same packages. Do not read,
++                        // parse and index every game again inside one poll().
++                        const auto& loadedGames = _dataPackage["games"];
++                        const auto itLoaded = loadedGames.find(game);
++                        if (!remoteChecksum.empty() && itLoaded != loadedGames.end()) {
++                            const auto itSum = itLoaded->find("checksum");
++                            if (itSum != itLoaded->end() && itSum->is_string() && *itSum == remoteChecksum) {
++                                if (_dataPackageStore)
++                                    _dataPackageStore->current(game, remoteChecksum);
++                                continue;
++                            }
++                        }
+                         json localData;
+                         if (!_dataPackageStore || !_dataPackageStore->load(game, remoteChecksum, localData)) {
+                             if (remoteChecksum.empty() && remoteVersion != 0) {
+@@ -1441,8 +1460,7 @@
+                             // compare checksum
+                             auto it = localData.find("checksum");
+                             if (it != localData.end() && it->is_string() && *it == remoteChecksum) {
+-                                _dataPackage["games"][game] = localData;
+-                                exclude.push_back(game);
++                                _add_game(game, std::move(localData));
+                             } else {
+                                 include.push_back(game);
+                                 _dataPackageValid = false;
+@@ -1450,8 +1468,7 @@
+                         } else {
+                             const auto it = localData.find("version");
+                             if (remoteVersion != 0 && it != localData.end() && it->is_number_integer() && *it == remoteVersion) {
+-                                _dataPackage["games"][game] = localData;
+-                                exclude.push_back(game);
++                                _add_game(game, std::move(localData));
+                             } else {
+                                 include.push_back(game);
+                                 _dataPackageValid = false;
+@@ -1459,9 +1476,6 @@
+                         }
+                     }
+
+-                    if (!exclude.empty())
+-                        _set_data_package(_dataPackage);  // apply loaded strings
+-
+                     if (_hOnRoomInfo)
+                         _hOnRoomInfo();
+
+@@ -1623,17 +1637,14 @@
+                         _hOnRoomUpdate();
+                 }
+                 else if (cmd == "DataPackage") {
+-                    auto data = _dataPackage;
+-                    if (!data["games"].is_object())
+-                        data["games"] = json(json::value_t::object);
+-                    for (const auto& gamePair: command["data"]["games"].items()) {
++                    auto& received = command["data"];
++                    for (const auto& gamePair: received["games"].items()) {
+                         if (_dataPackageStore)
+                             _dataPackageStore->save(gamePair.key(), gamePair.value());
+-                        data["games"][gamePair.key()] = gamePair.value();
++                        _add_game(gamePair.key(), std::move(gamePair.value()));
+                     }
+-                    data["version"] = command["data"].value<int>("version", -1); // -1 for backwards compatibility
++                    _dataPackage["version"] = received.value<int>("version", -1); // -1 for backwards compatibility
+                     _dataPackageValid = false;
+-                    _set_data_package(data);
+                     if (_pendingDataPackageRequests > 0) {
+                         _pendingDataPackageRequests--;
+                         if (_pendingDataPackageRequests == 0) {
+@@ -1733,23 +1744,50 @@
+             _socketReconnectInterval = maxReconnectInterval;
+     }
+
+-    void _set_data_package(const json& data)
+-    {
+-        _dataPackage = data;
+-        for (const auto& gamePair: _dataPackage["games"].items()) {
+-            const auto& gameData = gamePair.value();
+-            _dataPackage["games"][gamePair.key()] = gameData;
+-            auto& gameItems = _gameItems[gamePair.key()];
+-            for (const auto& pair: gameData["item_name_to_id"].items()) {
+-                auto id = pair.value().get<int64_t>();
+-                _items[id] = pair.key();
+-                gameItems[id] = pair.key();
+-            }
+-            auto& gameLocations = _gameLocations[gamePair.key()];
+-            for (const auto& pair: gameData["location_name_to_id"].items()) {
+-                auto id = pair.value().get<int64_t>();
+-                _locations[id] = pair.key();
+-                gameLocations[id] = pair.key();
++    /// Store one game's package and index only its names. Packages arrive two
++    /// games at a time, so rebuilding every table per packet was quadratic.
++    void _add_game(const std::string& game, json&& data)
++    {
++        auto& stored = _dataPackage["games"][game];
++        stored = std::move(data);
++        const json& names = stored;
++        _index_names(game, names["item_name_to_id"], _gameItems, _items);
++        _index_names(game, names["location_name_to_id"], _gameLocations, _locations);
++    }
++
++    static void _index_names(const std::string& game, const json& names,
++                             std::map<std::string, std::map<int64_t, std::string>>& byGame,
++                             std::map<int64_t, std::string>& all)
++    {
++        auto& own = byGame[game];
++        // A replacement may remove IDs. Restore the previous global owner
++        // for shared IDs without rebuilding unrelated game packages.
++        auto previous = std::move(own);
++        own.clear();
++        for (const auto& pair: names.items()) {
++            const auto id = pair.value().get<int64_t>();
++            own[id] = pair.key();
++            const auto entry = all.emplace(id, pair.key());
++            if (entry.second)
++                continue;
++            // Games may share an id. Lookups without a game use the last game
++            // by name, independent of the order in which packages arrive.
++            bool last = true;
++            for (auto it = byGame.upper_bound(game); last && it != byGame.end(); ++it)
++                last = !it->second.count(id);
++            if (last)
++                entry.first->second = pair.key();
++        }
++        for (const auto& entry : previous) {
++            if (own.count(entry.first))
++                continue;
++            all.erase(entry.first);
++            for (auto it = byGame.rbegin(); it != byGame.rend(); ++it) {
++                const auto fallback = it->second.find(entry.first);
++                if (fallback != it->second.end()) {
++                    all.emplace(*fallback);
++                    break;
++                }
+             }
+         }
+     }
 --- a/defaultdatapackagestore.hpp
 +++ b/defaultdatapackagestore.hpp
 @@ -204,7 +204,27 @@

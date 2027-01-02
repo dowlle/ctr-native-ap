@@ -43,6 +43,8 @@ bool APHub_ReportSend(enum APHubReport reason);
 enum { AP_ROUTES_HINTS, AP_ROUTES_WUMPA, AP_ROUTES_WEAPONS };
 int APHub_Route(int page, int index, int route, char *line, int size, enum APHubCheckState *state);
 int APHub_HitRoute(int hub, int physical, int index, int route, char *line, int size);
+// The same for every other check of a pad. The way in that opened the list comes first.
+int APHub_CheckRoute(int hub, int physical, int index, int route, char *line, int size);
 enum APGuideKind { AP_GUIDE_LETTERS, AP_GUIDE_RELICS, AP_GUIDE_RIVALS };
 struct APHubGuide
 {
@@ -91,6 +93,8 @@ bool APHub_PadStage2(int physical, char *line, int size, int *color);
 int APHub_PadBoxes(int physical);
 void APHub_PadDisplay(int physical, bool complete, struct APPadDisplay *out);
 const char *APHub_Entrance(int physical);
+// The line that tells where a pad is, "LOST RUINS PAD" until Hidden Mode lets its entrance be named.
+const char *APHub_Where(int physical);
 bool APHub_Launch(int hub, int physical, int activity);
 // Fills in what the way there asks for, "3 KEYS".
 bool APHub_CanTravel(int hub, char *price, int size);

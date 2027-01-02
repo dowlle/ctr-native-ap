@@ -24,6 +24,19 @@ struct LapSet
 	unsigned revision = 0;
 	std::vector<std::vector<unsigned char>> payloads;
 
+	std::string Confirmation(bool hideName) const
+	{
+		std::string text = "Send " + std::to_string(body[4]) + (body[4] == 1 ? " AI lap" : " AI laps");
+		if (hideName)
+			text += " to AP-Pie? The recording's driver name is hidden here, but it will be sent "
+			        "and may become public. Cancel to review it with room details visible.";
+		else
+			text += " under the driver name \"" + driver + "\" to AP-Pie? "
+			        "This name may become public. Use a nickname if you prefer.";
+		return text + "\n\nOnly approved lap sets are public. On request we leave your laps out "
+		              "of future sets. Published files stay in the history.";
+	}
+
 	const char *AddRecording(const std::vector<unsigned char> &recording, const char *credit = nullptr, int only = -1)
 	{
 		AP_NavRecFileInfo info;

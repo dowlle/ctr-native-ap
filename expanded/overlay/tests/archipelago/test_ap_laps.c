@@ -2,6 +2,8 @@
 // reader of the resulting bytes. These tests never open an upload queue.
 #include <platform/archipelago_laps.c>
 #include <shared/ctr_test.h>
+#include <dirent.h>
+#include <unistd.h>
 
 struct sData sdata_static;
 struct Data data;
@@ -12,6 +14,8 @@ static struct GameTracker game;
 static struct AP_NavRecFileInfo info;
 static int submissions;
 static bool hosted, trapped, forced;
+static bool hidden;
+bool APCard_StreamMode(void) { return hidden; }
 static const ctr_content_package package = {.uuid = "81234567-1234-5678-abcd-ef0111223344"};
 
 void AP_LogLine(const char *msg) { (void)msg; }
@@ -30,7 +34,16 @@ int ap_xvenue_pin_of(int source, ap_xvenue_pin *pin)
 	return 1;
 }
 int ap_net_slot_name(char *name, int size) { snprintf(name, size, "Driver"); return 1; }
-void AP_ContributionChange(bool *option, const char *alias) { (void)option; (void)alias; }
+static char credit[64];
+static char confirmed[64];
+void AP_ContributionChange(bool *option, const char *alias) { (void)option; snprintf(credit, sizeof(credit), "%s", alias); }
+enum APLapCredit AP_ContributionCredit(const char *alias)
+{
+	if (!apShareAI) { return AP_LAP_CREDIT_OFF; }
+	if (!strcmp(confirmed, "Anonymous")) { return AP_LAP_CREDIT_ANONYMOUS; }
+	return !*alias || !strcmp(alias, confirmed) ? AP_LAP_CREDIT_NAMED : AP_LAP_CREDIT_OLD;
+}
+const char *AP_ContributionLapStatus(const char *alias) { return AP_ContributionCredit(alias) == AP_LAP_CREDIT_OLD ? "OLD" : "OK"; }
 void AP_ContributeLap(const unsigned char *bytes, size_t size)
 {
 	static struct AP_NavRecNode nodes[AP_NAVREC_MAX_LAPS][AP_NAVREC_MAX_NODES];
@@ -76,6 +89,241 @@ static void End(void)
 	game.gameMode1 |= END_OF_RACE;
 	APLaps_Frame(&game);
 	APLaps_Frame(&game);
+}
+
+static void Settings(const char *text)
+{
+	FILE *file = fopen(AP_LAP_SETTINGS, "wb");
+	CTR_TEST_CHECK(file && fputs(text, file) >= 0 && !fclose(file), "settings written");
+	// A new process starts with nothing in memory.
+	s_save = false;
+	*s_driver = '\0';
+	APLaps_Init();
+}
+
+static int Recordings(void)
+{
+	int count = 0;
+	DIR *dir = opendir(AP_NAVREC_DIR);
+	for (struct dirent *entry; dir && (entry = readdir(dir));) { count += strstr(entry->d_name, ".navlap") != NULL; }
+	if (dir) { closedir(dir); }
+	return count;
+}
+
+// Drive one race and compare the name in the new file on disk.
+static void Recorded(const char *name, const char *what)
+{
+	static struct AP_NavRecNode nodes[AP_NAVREC_MAX_LAPS][AP_NAVREC_MAX_NODES];
+	static unsigned stamps[AP_NAVREC_MAX_LAPS][AP_NAVREC_MAX_NODES];
+	static unsigned char bytes[1 << 20];
+	static struct AP_NavRecFileInfo saved;
+	char path[128], raw[AP_NAVREC_NAME_FIELD] = "";
+	const int before = Recordings();
+	Start(); Lap(); End();
+	CTR_TEST_CHECK_EQ(Recordings(), before + 1, "one new recording");
+	AP_NavRec_PathForIndex(s_navrecIndexLevel, s_navrecIndexHighest, path, sizeof(path));
+	FILE *file = fopen(path, "rb");
+	const size_t size = file ? fread(bytes, 1, sizeof(bytes), file) : 0;
+	if (file) { fclose(file); }
+	memset(&saved, 0, sizeof(saved));
+	CTR_TEST_CHECK_EQ(AP_NavRecFormat_Read(bytes, size, &saved, nodes, stamps), AP_NAVREC_OK, "readable recording");
+	CTR_TEST_CHECK(!strcmp(saved.driverName, name), what);
+	// The reader sanitizes too, so check what is really stored.
+	memcpy(raw, name, strlen(name));
+	CTR_TEST_CHECK(size > 0x30 + sizeof(raw) && !memcmp(bytes + 0x30, raw, sizeof(raw)), "sanitized before writing");
+}
+
+// Saving to this disk only. Nothing here may reach the sharing queue.
+static void DriverName(void)
+{
+	char folder[] = "/tmp/ctr-laps-XXXXXX", text[128] = "";
+	CTR_TEST_CHECK(mkdtemp(folder) && !chdir(folder), "own folder");
+	const int shared = submissions;
+	apShareAI = false;
+	APLaps_Init();
+	CTR_TEST_CHECK(!APLaps_Saving() && !AP_NavRecWanted(), "saving and sharing start off");
+	Start(); Lap(); End();
+	CTR_TEST_CHECK(access(AP_NAVREC_DIR, F_OK) != 0, "nothing written before opting in");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(APLaps_Saving() && !apShareAI, "saving does not turn on sharing");
+	Recorded("Driver", "blank name uses the slot");
+	CTR_TEST_CHECK(strstr(APLaps_Status(), "slot name") && !strstr(APLaps_Status(), "Driver"), "status keeps the slot private");
+	hosted = false;
+	APLaps_TrackFile(NATIVE_TRACK_CUSTOM_ID_BASE, true, "vram", 4);
+	APLaps_TrackFile(NATIVE_TRACK_CUSTOM_ID_BASE, false, "lev", 3);
+	Recorded("Anonymous", "no name and no slot");
+	hosted = true;
+	APLaps_LeaveTrack();
+
+	Settings("nav_record=1\nnav_driver_name=Lap Star\n");
+	Recorded("Lap Star", "override wins over the slot");
+	CTR_TEST_CHECK(strstr(APLaps_Status(), "custom driver") && !strstr(APLaps_Status(), "Lap Star"), "status keeps the override private");
+	APLaps_ToggleSave();
+	const int before = Recordings();
+	Start(); Lap(); End();
+	CTR_TEST_CHECK(!APLaps_Saving() && Recordings() == before, "off writes nothing");
+	FILE *file = fopen(AP_LAP_SETTINGS, "rb");
+	CTR_TEST_CHECK(file && fread(text, 1, sizeof(text) - 1, file) && !strcmp(text, "nav_record=0\nnav_driver_name=Lap Star\n"), "name kept when turned off");
+	if (file) { fclose(file); }
+	// Edited while the game runs, then turned on: the edit survives.
+	file = fopen(AP_LAP_SETTINGS, "wb");
+	CTR_TEST_CHECK(file && fputs("nav_record=0\nnav_driver_name=Second\n", file) >= 0 && !fclose(file), "edited");
+	APLaps_ToggleSave();
+	Recorded("Second", "edit kept by the toggle");
+	hosted = false;
+	APLaps_TrackFile(NATIVE_TRACK_CUSTOM_ID_BASE, true, "vram", 4);
+	APLaps_TrackFile(NATIVE_TRACK_CUSTOM_ID_BASE, false, "lev", 3);
+	Recorded("Second", "override without a room");
+	hosted = true;
+	APLaps_LeaveTrack();
+
+	Settings("nav_record = 1\r\nnav_driver_name =  A\tB\x1b\xc3\xa9~C  \r\n");
+	Recorded("AB~C", "Windows line ends, control and UTF-8 bytes");
+	CTR_TEST_CHECK(!strstr(APLaps_Status(), "AB"), "player text never reaches the menu");
+	Settings("nav_record=1\nnav_driver_name=1234567890123456789012345678901234567890\n");
+	Recorded("123456789012345678901234", "24 characters");
+	CTR_TEST_CHECK(strstr(APLaps_Status(), "Sharing is separate.") != NULL, "longest name fits the status");
+	Settings("nav_record=1\nnav_driver_name= \t \n");
+	Recorded("Driver", "only spaces uses the slot");
+	Settings("nav_record=1\n");
+	Recorded("Driver", "Alpha5 settings still work");
+
+	static const char *const off[] = {"", "nav_record=0\n", "nav_record=yes\n", "nav_record=11\n", "nav_driver_name=nav_record=1\n", "nav_driver_name=X\n"};
+	for (size_t i = 0; i < len(off); i++)
+	{
+		Settings(off[i]);
+		CTR_TEST_CHECK(!APLaps_Saving() && !AP_NavRecWanted(), "only nav_record=1 turns saving on");
+	}
+	CTR_TEST_CHECK_EQ(submissions, shared, "local saving never shares");
+
+	// The consent dialog offers the same name. Without one there is no credit.
+	Settings("nav_driver_name=Lap Star\n");
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!strcmp(credit, "Lap Star"), "credit uses the override");
+	APLaps_ChangeSharing();
+	hidden = true;
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!*credit, "hidden room never offers the custom name as public credit");
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!unlink(AP_LAP_SETTINGS), "remove the temporary settings fixture");
+	APLaps_Init();
+	CTR_TEST_CHECK(!APLaps_Saving() && !strcmp(HostLapName(), "Driver"), "missing file clears stale recording name");
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!*credit, "hidden room never offers the slot as public credit");
+	APLaps_ChangeSharing();
+	hidden = false;
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!strcmp(credit, "Driver"), "visible room may offer the slot for credit");
+	APLaps_ChangeSharing();
+	Settings("");
+	hosted = false;
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!*credit, "Anonymous is not offered as credit");
+	APLaps_ChangeSharing();
+	APLaps_Frame(&game);
+	CTR_TEST_CHECK(!apShareAI && !s_navrecArmed, "off again");
+}
+
+static bool FileIs(const char *expected)
+{
+	static char text[8192];
+	FILE *file = fopen(AP_LAP_SETTINGS, "rb");
+	const size_t size = file ? fread(text, 1, sizeof(text), file) : 0;
+	if (file) { fclose(file); }
+	return size == strlen(expected) && !memcmp(text, expected, size);
+}
+
+// The toggle changes one line. A file it cannot read whole stays untouched.
+static void SettingsFile(void)
+{
+	static char text[8192], after[8192], note[4000];
+	memset(note, 'x', 300);
+	note[300] = '\0';
+	snprintf(text, sizeof(text), "nav_record=1\n# %s\nnav_driver_name=Lap Star\n", note);
+	Settings(text);
+	CTR_TEST_CHECK(APLaps_Saving() && !strcmp(HostLapName(), "Lap Star"), "a 300 character comment does not hide the name");
+	APLaps_ToggleSave();
+	snprintf(after, sizeof(after), "nav_record=0\n# %s\nnav_driver_name=Lap Star\n", note);
+	CTR_TEST_CHECK(!APLaps_Saving() && FileIs(after), "comment and name survive the toggle");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(APLaps_Saving() && FileIs(text), "and turning it on again");
+
+	Settings("; mine\r\nnav_driver_name = Lap Star\r\n nav_record = 0\r\nother=1\r\nnav_record=0\r\nlast");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(FileIs("; mine\r\nnav_driver_name = Lap Star\r\nnav_record=1\r\nother=1\r\nlast\n"), "unknown lines, order and line ends kept");
+	APLaps_Init();
+	CTR_TEST_CHECK(APLaps_Saving() && !strcmp(HostLapName(), "Lap Star"), "and read back");
+	Settings("nav_record=0\n");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(FileIs("nav_record=1\nnav_driver_name=\n"), "an Alpha5 file gains the empty name setting");
+	Settings("nav_driver_name=Lap Star");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(APLaps_Saving() && FileIs("nav_driver_name=Lap Star\nnav_record=1\n"), "missing setting added after an unfinished line");
+
+	memset(note, 'x', 3000);
+	note[3000] = '\0';
+	snprintf(text, sizeof(text), "nav_record=1\n# %s\nnav_driver_name=Lap Star\n", note);
+	Settings(text);
+	CTR_TEST_CHECK(!APLaps_Saving(), "an unreadable file leaves recording off");
+	CTR_TEST_CHECK(strstr(APLaps_Status(), "record.ini") != NULL, "and says which file");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(!APLaps_Saving() && FileIs(text), "the toggle neither records nor rewrites it");
+	hidden = false;
+	hosted = true;
+	snprintf(credit, sizeof(credit), "unset");
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!*credit, "the slot is not offered as credit while a nickname may be unread");
+	snprintf(confirmed, sizeof(confirmed), "Lap Star");
+	CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "NAMED"), "an unread name is not called a mismatch");
+	APLaps_ChangeSharing();
+	// Damaged while recording: off still works, the file stays.
+	Settings("nav_record=1\nnav_driver_name=Lap Star\n");
+	FILE *file = fopen(AP_LAP_SETTINGS, "wb");
+	CTR_TEST_CHECK(APLaps_Saving() && file && fputs(text, file) >= 0 && !fclose(file), "damaged during play");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(!APLaps_Saving() && FileIs(text), "recording stops without a rewrite");
+	CTR_TEST_CHECK(!unlink(AP_LAP_SETTINGS), "file removed");
+	APLaps_ToggleSave();
+	CTR_TEST_CHECK(APLaps_Saving() && FileIs("nav_record=1\nnav_driver_name=\n"), "removing the file recovers");
+	APLaps_ToggleSave();
+}
+
+// The sharing row tells the kinds of credit apart and never prints a name.
+static void SharingCredit(void)
+{
+	hosted = true;
+	hidden = false;
+	Settings("");
+	CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "OFF"), "sharing is off");
+	APLaps_ChangeSharing();
+	snprintf(confirmed, sizeof(confirmed), "Driver");
+	CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "NAMED") && !strcmp(APLaps_SharingStatus(), "OK"), "slot credit is current");
+	Settings("nav_driver_name=Lap Star\n");
+	for (int i = 0; i < 2; i++)
+	{
+		hidden = i;
+		CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "OLD NAME") && !strcmp(APLaps_SharingStatus(), "OLD"), "a new nickname shows the old credit, also while hidden");
+	}
+	CTR_TEST_CHECK(apShareAI && !strcmp(confirmed, "Driver"), "looking changes no consent");
+	hidden = false;
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "OFF"), "first press turns sharing off");
+	APLaps_ChangeSharing();
+	CTR_TEST_CHECK(!strcmp(credit, "Lap Star"), "second press asks with the new name");
+	snprintf(confirmed, sizeof(confirmed), "Lap Star");
+	CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "NAMED"), "confirmed name is current");
+	snprintf(confirmed, sizeof(confirmed), "Driver");
+	Settings("");
+	hosted = false;
+	CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "NAMED"), "without a room there is no name to compare");
+	snprintf(confirmed, sizeof(confirmed), "Anonymous");
+	Settings("nav_driver_name=Lap Star\n");
+	CTR_TEST_CHECK(!strcmp(APLaps_SharingValue(), "ANONYMOUS") && !strcmp(APLaps_SharingStatus(), "OK"), "a nickname leaves anonymous credit alone");
+	APLaps_ChangeSharing();
+	Settings("");
+	APLaps_Restart();
+	APLaps_Frame(&game);
+	CTR_TEST_CHECK(!apShareAI && !s_navrecArmed, "off at the end");
 }
 
 int main(void)
@@ -126,5 +374,8 @@ int main(void)
 	CTR_TEST_CHECK_EQ(submissions, 2, "changed stats or a reserve grant spoil a lap");
 	APLaps_ChangeSharing();
 	APLaps_Frame(&game);
+	DriverName();
+	SettingsFile();
+	SharingCredit();
 	return CtrTest_Summary();
 }

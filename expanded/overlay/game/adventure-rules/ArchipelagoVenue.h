@@ -14,6 +14,13 @@ void ArchipelagoVenue_Reset(void);
 const int *ArchipelagoVenue_Missing(int *count);
 // The library level of a source, or -1 when it has no verified track.
 int ArchipelagoVenue_Level(int source);
+// The original race track whose bank and song this level plays when it has no
+// song of its own, or -1 when the room does not race it.
+int ArchipelagoVenue_FallbackMusic(int level, bool oxideFinal);
+// The same for a race outside a room, by the track's identity.
+int ArchipelagoVenue_OfflineMusic(const char *identity);
+// The verified main track for a separate Relic Race, or -1 without a pair.
+int ArchipelagoVenue_PairedSong(int level);
 // Why the last resolve refused, for the menu and the log.
 const char *ArchipelagoVenue_Error(void);
 // The last check, on the bytes the loader is about to consume. The files or the

@@ -101,7 +101,8 @@ int main(void)
 
 	const AP_BoostTree super = {0, 0, AP_BT_SUPER_PADS, 0}, both = {0, 0, AP_BT_STAGES, 0};
 	expect(!AP_BoostTierEveryPad(&super, 3) && !AP_BoostTierEveryPad(&both, 3) && AP_BoostTierEveryPad(&both, 4), "stages", 0, 0);
-	expect(!strcmp(AP_BoostTierName(&both, 3), "USF BLUE FIRE") && !strcmp(AP_BoostTierName(&both, 4), "BLUE FIRE") &&
+	expect(!strcmp(AP_BoostTierName(&both, 3), "SUPER PAD FIRE") && !strcmp(AP_BoostTierName(&both, 4), "ALL PAD FIRE") &&
+	       !strcmp(AP_BoostTierName(&super, 3), "SUPER PAD FIRE") &&
 	       !strcmp(AP_BoostTierName(&plain, 3), "BLUE FIRE") && !strcmp(AP_BoostTierName(&plain, -1), "UNAVAILABLE"), "names", 0, 0);
 	printf("test-boost-tree: %d checks, %d failures\n", checks, failures);
 	return failures != 0;

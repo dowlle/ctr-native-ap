@@ -1,8 +1,8 @@
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5f10fee8d 100644
+index 65b9724523..f0405e592f 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -90,6 +90,126 @@ ctr_add_test_suite(test_gte_gpl_shift SOURCES gte_gpl_shift_regression.c)
+@@ -90,6 +90,175 @@ ctr_add_test_suite(test_gte_gpl_shift SOURCES gte_gpl_shift_regression.c)
  ctr_add_test_suite(test_vs_quip SOURCES hud/test_vs_quip.c)
  ctr_add_test_suite(test_matrix_to_rot SOURCES test_matrix_to_rot.c)
  ctr_add_test_suite(test_memcard_helpers SOURCES test_memcard_helpers.c)
@@ -13,6 +13,13 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
 +        LIBRARIES SDL3::SDL3)
 +    target_compile_definitions(test_ap_venue PRIVATE CTR_AP)
 +    target_include_directories(test_ap_venue PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    # The real settings policy, frame hook and IPC worker with a fake Discord socket.
++    ctr_add_test_suite(test_ap_discord_room SOURCES archipelago/test_ap_discord_room.c LIBRARIES ctr_ap_transport SDL3::SDL3 ctr_migrations)
++    target_compile_definitions(test_ap_discord_room PRIVATE CTR_AP CTR_EXPANDED_AP _GNU_SOURCE)
++    target_include_directories(test_ap_discord_room PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_discord_room PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_discord_room PRIVATE -Wl,--gc-sections)
++    set_target_properties(test_ap_discord_room PROPERTIES LINKER_LANGUAGE CXX)
 +    ctr_add_test_suite(test_ap_shop SOURCES archipelago/test_ap_shop.c)
 +    target_compile_definitions(test_ap_shop PRIVATE CTR_AP)
 +    target_include_directories(test_ap_shop PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
@@ -26,16 +33,29 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
 +    target_include_directories(test_ap_reserve PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
 +    ctr_add_test_suite(test_ap_seed_import SOURCES archipelago/test_ap_seed_import.c
 +        ${CMAKE_SOURCE_DIR}/platform/custom-content/ap_seed_import.c LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_seed_import PRIVATE CTR_AP CTR_EXPANDED_AP)
 +    target_include_directories(test_ap_seed_import PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
-+    foreach(_ap_suite blast boxes feed fill hit letters prize hidden seats surface trial_letters laps collections discord verify)
++    foreach(_ap_suite blast boxes feed fill hit letters prize hidden seats surface trial_letters laps collections discord verify gate opens)
 +        ctr_add_test_suite(test_ap_${_ap_suite} SOURCES archipelago/test_ap_${_ap_suite}.c LIBRARIES SDL3::SDL3)
 +        target_compile_definitions(test_ap_${_ap_suite} PRIVATE CTR_AP CTR_EXPANDED_AP)
 +        target_include_directories(test_ap_${_ap_suite} PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
 +        target_compile_options(test_ap_${_ap_suite} PRIVATE -ffunction-sections -fdata-sections)
 +        target_link_options(test_ap_${_ap_suite} PRIVATE -Wl,--gc-sections)
 +    endforeach()
++    # The real race clock, pause panel and font metrics over a stub room.
++    ctr_add_test_suite(test_ap_relic_hud SOURCES archipelago/test_ap_relic_hud.c LIBRARIES SDL3::SDL3)
++    target_compile_definitions(test_ap_relic_hud PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_relic_hud PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_relic_hud PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_ap_relic_hud PRIVATE -Wl,--gc-sections)
 +    target_compile_definitions(test_ap_laps PRIVATE CTR_AP_LAP_UPLOAD)
 +    target_link_libraries(test_ap_laps PRIVATE m)
++    ctr_add_test_suite(test_ap_boss_music SOURCES archipelago/test_ap_boss_music.c
++        ${CMAKE_SOURCE_DIR}/platform/custom-tracks/native_track_registry.c)
++    target_compile_definitions(test_ap_boss_music PRIVATE CTR_EXPANDED_AP)
++    ctr_add_test_suite(test_ap_custom_music SOURCES archipelago/test_ap_custom_music.c
++        ${CMAKE_SOURCE_DIR}/platform/custom-tracks/native_track_registry.c)
++    target_compile_definitions(test_ap_custom_music PRIVATE CTR_EXPANDED_AP)
 +    ctr_add_test_suite(test_ap_view SOURCES archipelago/test_ap_view.c)
 +    target_compile_definitions(test_ap_view PRIVATE CTR_EXPANDED_AP)
 +    target_link_libraries(test_ap_view PRIVATE m)
@@ -76,6 +96,11 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
 +    target_include_directories(test_ap_weaken PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
 +    target_compile_options(test_ap_weaken PRIVATE -ffunction-sections -fdata-sections)
 +    target_link_options(test_ap_weaken PRIVATE -Wl,--gc-sections)
++    ctr_add_test_suite(test_ap_rescue SOURCES archipelago/test_ap_rescue.c)
++    target_compile_definitions(test_ap_rescue PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_rescue PRIVATE "${CTR_AP_NATIVE_DIR}/ap")
++    target_compile_options(test_ap_rescue PRIVATE -ffunction-sections -fdata-sections -fno-pie)
++    target_link_options(test_ap_rescue PRIVATE -no-pie -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all)
 +    # The drift alone: whatever else that file calls stays unresolved.
 +    ctr_add_test_suite(test_ap_drift SOURCES archipelago/test_ap_drift.c)
 +    target_compile_definitions(test_ap_drift PRIVATE CTR_AP CTR_EXPANDED_AP)
@@ -83,6 +108,24 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
 +    target_compile_options(test_ap_drift PRIVATE -ffunction-sections -fdata-sections -fno-pie)
 +    target_link_options(test_ap_drift PRIVATE -no-pie -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all)
 +    target_sources(test_ap_boxes PRIVATE ${CMAKE_SOURCE_DIR}/platform/graphics/native_vram_extension.c)
++    # Upgrade, letter and player names on every screen that draws them, with the same font.
++    ctr_add_test_suite(test_ap_names SOURCES archipelago/test_ap_names.c ${CMAKE_SOURCE_DIR}/game/DecalFont.c)
++    target_compile_definitions(test_ap_names PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_names PRIVATE "${CTR_AP_NATIVE_DIR}/ap" ${CMAKE_SOURCE_DIR}/externals/SDL/include)
++    target_compile_options(test_ap_names PRIVATE -ffunction-sections -fdata-sections -fno-pie)
++    target_link_options(test_ap_names PRIVATE -no-pie -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all)
++    # The pages and the font that measures them. The rest of the menus stays unresolved.
++    ctr_add_test_suite(test_ap_layout SOURCES archipelago/test_ap_layout.c ${CMAKE_SOURCE_DIR}/game/DecalFont.c)
++    target_compile_definitions(test_ap_layout PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_layout PRIVATE "${CTR_AP_NATIVE_DIR}/ap" ${CMAKE_SOURCE_DIR}/externals/SDL/include)
++    target_compile_options(test_ap_layout PRIVATE -ffunction-sections -fdata-sections -fno-pie)
++    target_link_options(test_ap_layout PRIVATE -no-pie -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all)
++    # The title menus as the game runs them. Whatever else that file calls stays unresolved.
++    ctr_add_test_suite(test_ap_link_route SOURCES archipelago/test_ap_link_route.c)
++    target_compile_definitions(test_ap_link_route PRIVATE CTR_AP CTR_EXPANDED_AP)
++    target_include_directories(test_ap_link_route PRIVATE "${CTR_AP_NATIVE_DIR}/ap" ${CMAKE_SOURCE_DIR}/externals/SDL/include)
++    target_compile_options(test_ap_link_route PRIVATE -ffunction-sections -fdata-sections -fno-pie)
++    target_link_options(test_ap_link_route PRIVATE -no-pie -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all)
 +    ctr_add_test_suite(test_ap_update SOURCES archipelago/test_ap_update.c ${CMAKE_SOURCE_DIR}/platform/native_ini.c
 +        ${CMAKE_SOURCE_DIR}/platform/native_external_file.c LIBRARIES SDL3::SDL3)
 +    target_compile_definitions(test_ap_update PRIVATE CTR_EXPANDED_AP _GNU_SOURCE)
@@ -126,10 +169,25 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
 +    set_tests_properties(test_ap_card PROPERTIES FIXTURES_REQUIRED ap_card_home
 +        ENVIRONMENT "HOME=${_ap_card_home};XDG_DATA_HOME=${_ap_card_home}")
 +endif()
++if(CTR_EXPANDED_AP)
++    # The port of a Solo room, shown beside Resume in the hub pause menu.
++    ctr_add_test_suite(test_ap_solo_port SOURCES archipelago/test_ap_solo_port.c)
++    target_compile_definitions(test_ap_solo_port PRIVATE CTR_EXPANDED_AP)
++    target_include_directories(test_ap_solo_port PRIVATE "${CTR_AP_NATIVE_DIR}/ap" ${CMAKE_SOURCE_DIR}/externals/SDL/include)
++endif()
  ctr_add_test_suite(test_character_select_grid SOURCES character-select/test_character_select_grid.c)
  ctr_add_test_suite(test_character_select_list SOURCES character-select/test_character_select_list.c)
- ctr_add_test_suite(test_character_policy SOURCES custom-characters/test_character_policy.c)
-@@ -247,6 +367,10 @@ ctr_add_test_suite(test_hub_route
+ ctr_add_test_suite(test_character_favorites SOURCES character-select/test_character_favorites.c LIBRARIES SDL3::SDL3)
+@@ -171,6 +340,8 @@ ctr_add_test_suite(test_xa_cache
+ 
+ target_compile_definitions(test_xa_cache PRIVATE MUSIC_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/music")
+ 
++ctr_add_test_suite(test_window_mute SOURCES test_window_mute.c LIBRARIES SDL3::SDL3)
++
+ ctr_add_test_suite(test_language_disc
+     SOURCES text/test_language_disc.c
+ )
+@@ -251,6 +422,10 @@ ctr_add_test_suite(test_hub_route
      SOURCES adventure-rules/test_hub_route.c
  )
  
@@ -140,7 +198,30 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
  ctr_add_test_suite(test_adventure_session
      SOURCES adventure-rules/test_adventure_session.c
  )
-@@ -365,7 +489,7 @@ ctr_add_test_suite(test_scene SOURCES graphics/test_scene.c)
+@@ -323,6 +498,9 @@ ctr_add_test_suite(test_track_patch
+     SOURCES custom-tracks/test_track_patch.c
+     LIBRARIES SDL3::SDL3
+ )
++if(CTR_EXPANDED_AP)
++    target_compile_definitions(test_track_patch PRIVATE CTR_EXPANDED_AP)
++endif()
+ 
+ ctr_add_test_suite(test_track_motion SOURCES custom-tracks/test_track_motion.c)
+ if(UNIX)
+@@ -356,6 +534,12 @@ ctr_add_test_suite(test_cycle_tex
+     SOURCES test_cycle_tex.c
+ )
+ 
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    ctr_add_test_suite(test_spawn_failure_race SOURCES test_spawn_failure_race.c LIBRARIES SDL3::SDL3)
++    target_compile_options(test_spawn_failure_race PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_spawn_failure_race PRIVATE -Wl,--gc-sections)
++endif()
++
+ ctr_add_test_suite(test_water_visibility
+     SOURCES test_water_visibility.c
+ )
+@@ -369,7 +553,7 @@ ctr_add_test_suite(test_scene SOURCES graphics/test_scene.c)
  ctr_add_test_suite(test_expanded_credits SOURCES test_expanded_credits.c LIBRARIES tomlc17)
  target_compile_definitions(test_expanded_credits PRIVATE CTR_CREDIT_FILE="${CMAKE_SOURCE_DIR}/resources/credits/expanded.toml")
  ctr_add_test_suite(test_intro_scale SOURCES graphics/test_intro_scale.c LIBRARIES SDL3::SDL3)
@@ -149,7 +230,17 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
  ctr_add_test_suite(test_render_scale
      SOURCES graphics/test_render_scale.c
  )
-@@ -417,6 +541,8 @@ ctr_add_test_suite(test_vehicle_spawn
+@@ -422,10 +606,18 @@ ctr_add_test_suite(test_warpball
+     SOURCES test_warpball.c
+ )
+ 
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    ctr_add_test_suite(test_spawn_failure SOURCES test_spawn_failure.c LIBRARIES SDL3::SDL3)
++    target_compile_options(test_spawn_failure PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_spawn_failure PRIVATE -Wl,--gc-sections)
++endif()
++
+ ctr_add_test_suite(test_vehicle_spawn
      SOURCES test_vehicle_spawn.c
  )
  
@@ -158,7 +249,27 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
  ctr_add_test_suite(test_chaos_pickup
      SOURCES chaos/test_chaos_pickup.c
  )
-@@ -485,6 +611,9 @@ ctr_add_test_suite(test_native_config
+@@ -464,6 +656,19 @@ ctr_add_test_suite(test_load_request
+     SOURCES test_load_request.c
+ )
+ 
++ctr_add_test_suite(test_podium SOURCES podium/test_podium.c podium/unused_engine.c)
++if(NOT WIN32)
++    # Windows linkers require the unused loader symbols in this fixture.
++    ctr_add_test_suite(test_oxide_win_dance
++        SOURCES podium/test_oxide_win_dance.c
++                ${CMAKE_SOURCE_DIR}/platform/custom-characters/native_character_model.c
++                ${CMAKE_SOURCE_DIR}/platform/custom-characters/native_character_textures.c
++                ${CMAKE_SOURCE_DIR}/platform/graphics/native_vram_extension.c
++        LIBRARIES SDL3::SDL3)
++    target_compile_options(test_oxide_win_dance PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_oxide_win_dance PRIVATE -Wl,--gc-sections)
++endif()
++
+ ctr_add_test_suite(test_decal_font_scale
+     SOURCES test_decal_font_scale.c
+ )
+@@ -496,6 +701,9 @@ ctr_add_test_suite(test_native_config
      LIBRARIES SDL3::SDL3 ctr_migrations
  )
  target_compile_definitions(test_native_config PRIVATE CTR_PRESET_SOURCE_DIR="${CMAKE_SOURCE_DIR}/resources/presets")
@@ -168,8 +279,21 @@ index 4bf43017d353db8280268626a3191d4a7dc5b261..a24c554d8bdc3e1e4416d495a68f5dc5
  
  ctr_add_test_suite(test_native_controls
      SOURCES config/test_native_controls.c
+@@ -522,6 +730,12 @@ ctr_add_test_suite(test_draw_distance
+ 
+ ctr_add_test_suite(test_level_mesh SOURCES graphics/test_level_mesh.c)
+ target_compile_definitions(test_level_mesh PRIVATE CTR_DIAGNOSTICS)
++if(NOT WIN32)
++    # Windows linkers require the unused rendering symbols in this fixture.
++    ctr_add_test_suite(test_level_mosaic SOURCES graphics/test_level_mosaic.c)
++    target_compile_options(test_level_mosaic PRIVATE -ffunction-sections -fdata-sections)
++    target_link_options(test_level_mosaic PRIVATE -Wl,--gc-sections)
++endif()
+ ctr_add_test_suite(test_level_lod
+     SOURCES test_level_lod.c
+ )
 diff --git a/tests/adventure-rules/retail_fixture.h b/tests/adventure-rules/retail_fixture.h
-index 234ef04d866be74b24c31b327203d351ed87bbbf..05f64f948c2dbb22bfe7b26d89b437a133dd15aa 100644
+index 234ef04d86..05f64f948c 100644
 --- a/tests/adventure-rules/retail_fixture.h
 +++ b/tests/adventure-rules/retail_fixture.h
 @@ -13,12 +13,14 @@
@@ -188,10 +312,23 @@ index 234ef04d866be74b24c31b327203d351ed87bbbf..05f64f948c2dbb22bfe7b26d89b437a1
  struct RetailFixture
  {
 diff --git a/tests/adventure-rules/test_adventure_door.c b/tests/adventure-rules/test_adventure_door.c
-index e6450d67680a84ae1fc761d0dc8b484fb5f99ed8..c204a26057bc5f536612991bbe4a2634787d5e9a 100644
+index e6450d6768..5abebcf138 100644
 --- a/tests/adventure-rules/test_adventure_door.c
 +++ b/tests/adventure-rules/test_adventure_door.c
-@@ -91,6 +91,18 @@ static void TestDoor(AdventureHubDoorID id, bool skip, bool seen)
+@@ -45,10 +45,11 @@ int OtherFX_Play(u32 id, int flags) { (void)id; (void)flags; return 0; }
+ int OtherFX_Play_LowLevel(u32 id, u8 spam, u32 flags) { (void)id; (void)spam; (void)flags; return 0; }
+ void GAMEPAD_JogCon2(struct Driver *d, u8 val, s16 time) { (void)d; (void)val; (void)time; }
+ void INSTANCE_Death(struct Instance *inst) { (void)inst; }
++static struct Thread *s_born;
+ struct Thread *PROC_BirthWithObject(ThreadFlags flags, void *tick, const char *name, struct Thread *parent)
+ {
+ 	(void)flags; (void)tick; (void)name; (void)parent;
+-	return NULL;
++	return s_born;
+ }
+ struct Instance *INSTANCE_Birth3D(struct Model *model, const char *name, struct Thread *t)
+ {
+@@ -91,6 +92,18 @@ static void TestDoor(AdventureHubDoorID id, bool skip, bool seen)
  	}
  
  	const int frames = AH_DOOR_KEY_SPIN_FRAMES + AH_DOOR_OPEN_ROTATION / AH_DOOR_OPEN_ROTATION_STEP + 1;
@@ -210,8 +347,59 @@ index e6450d67680a84ae1fc761d0dc8b484fb5f99ed8..c204a26057bc5f536612991bbe4a2634
  	for (int i = 0; i < frames; i++)
  	{
  		AH_Door_ThTick(&thread);
+@@ -120,6 +133,42 @@ static void TestDoor(AdventureHubDoorID id, bool skip, bool seen)
+ 	}
+ }
+ 
++// A full instance pool returns no right half.
++static void TestMissingHalf(void)
++{
++	static struct GameTracker tracker;
++	memset(&tracker, 0, sizeof(tracker));
++	sdata->gGT = &tracker;
++	tracker.levelID = GEM_STONE_VALLEY;
++	tracker.gameMode1 = ADVENTURE_MODE | ADVENTURE_ARENA;
++	struct Instance kart = {0};
++	kart.matrix.t[0] = AH_DOOR_PAIR_OFFSET / 2;
++	struct Driver driver = {.instSelf = &kart};
++	tracker.drivers[0] = &driver;
++	struct InstDef def = {0};
++	struct ModelHeader header = {0};
++	struct Model model = {.headers = &header};
++	struct Instance left = {.name = "door#1", .model = &model, .instDef = &def};
++	struct WoodDoor door;
++	memset(&door, 0xff, sizeof(door));
++	struct Thread thread = {.object = &door};
++	memset(&GAME_ADV_PROGRESS, 0, sizeof(GAME_ADV_PROGRESS));
++	UNLOCK_ADV_BIT(GAME_ADV_PROGRESS.rewards, ADV_REWARD_FIRST_BOSS_KEY);
++	UNLOCK_ADV_BIT(GAME_ADV_PROGRESS.rewards, ADV_REWARD_FIRST_BOSS_KEY + 1);
++	UNLOCK_ADV_BIT(GAME_ADV_PROGRESS.rewards, ADV_REWARD_HINT_NEW_WORLD_GREETING);
++	GAME_DOOR_ACCESS_FLAGS = 0;
++	s_born = &thread;
++	AH_Door_LInB(&left);
++	s_born = NULL;
++	CTR_TEST_CHECK(left.thread == &thread && door.otherDoor == NULL, "the gate is born without its right half");
++	for (int i = 0; i < AH_DOOR_KEY_SPIN_FRAMES + AH_DOOR_OPEN_ROTATION / AH_DOOR_OPEN_ROTATION_STEP + 2; i++)
++	{
++		AH_Door_ThTick(&thread);
++	}
++	CTR_TEST_CHECK(GAME_DOOR_ACCESS_FLAGS & AH_DOOR_ACCESS_FLAG, "it opens and lets the kart through");
++	AH_Door_ThDestroy(&thread);
++}
++
+ int main(void)
+ {
+ 	(void)AH_Requirements_SelectDigits; // Only warp pads use this part of the shared overlay.
+@@ -133,5 +182,7 @@ int main(void)
+ 	CTR_TEST_SECTION("The same freeze at the two-key gate");
+ 	TestDoor(AH_DOOR_BEACH_TO_GLACIER_PARK, true, false);
+ 	TestDoor(AH_DOOR_BEACH_TO_GLACIER_PARK, false, false);
++	CTR_TEST_SECTION("A gate without its right half");
++	TestMissingHalf();
+ 	return CtrTest_Summary();
+ }
 diff --git a/tests/adventure-rules/test_adventure_session.c b/tests/adventure-rules/test_adventure_session.c
-index 1768aabfc295517e112c6e75e18d57ddefed7dc4..8eba7b9ea34abf1a4b80e006101c5f84c4a46cd7 100644
+index 1768aabfc2..8eba7b9ea3 100644
 --- a/tests/adventure-rules/test_adventure_session.c
 +++ b/tests/adventure-rules/test_adventure_session.c
 @@ -1,5 +1,6 @@
@@ -408,10 +596,10 @@ index 1768aabfc295517e112c6e75e18d57ddefed7dc4..8eba7b9ea34abf1a4b80e006101c5f84
  	return CtrTest_Summary();
  }
 diff --git a/tests/chaos/chaos_fixture.h b/tests/chaos/chaos_fixture.h
-index 10dff479e007df83aefcb20c36d1096b5eafd1d3..a765a8902dc8f259a80c5ae4e3275ca444d5c647 100644
+index 2072e16e71..1a6aa8f27e 100644
 --- a/tests/chaos/chaos_fixture.h
 +++ b/tests/chaos/chaos_fixture.h
-@@ -771,10 +771,13 @@ void VehStuckProc_Tumble_Init(struct Thread *thread, struct Driver *driver)
+@@ -811,10 +811,13 @@ void VehStuckProc_Tumble_Init(struct Thread *thread, struct Driver *driver)
  	(void)driver;
  	CtrTest_Bail("Clock Curse must select spin damage");
  }
@@ -426,7 +614,7 @@ index 10dff479e007df83aefcb20c36d1096b5eafd1d3..a765a8902dc8f259a80c5ae4e3275ca4
  	(void)value;
  }
  void OtherFX_Play_Echo(u32 soundID, int flags, int echoFlag)
-@@ -907,7 +910,7 @@ void GhostTape_WriteBoosts(int addReserve, u32 type, int speedCap)
+@@ -947,7 +950,7 @@ void GhostTape_WriteBoosts(int addReserve, u32 type, int speedCap)
  void GAMEPAD_ShockForce1(struct Driver *driver, int frame, int value)
  {
  	(void)driver;
@@ -435,7 +623,7 @@ index 10dff479e007df83aefcb20c36d1096b5eafd1d3..a765a8902dc8f259a80c5ae4e3275ca4
  	(void)value;
  }
  
-@@ -1013,6 +1016,8 @@ struct Particle *Particle_Init(u32 flags, struct IconGroup *icons, struct Partic
+@@ -1054,6 +1057,8 @@ struct Particle *Particle_Init(u32 flags, struct IconGroup *icons, struct Partic
  
  static void SetupRace(int trigger)
  {
@@ -445,10 +633,10 @@ index 10dff479e007df83aefcb20c36d1096b5eafd1d3..a765a8902dc8f259a80c5ae4e3275ca4
  	s_timeStopCrateSounds = 0;
  	s_timeStopTickSounds = 0;
 diff --git a/tests/chaos/test_chaos_effects.c b/tests/chaos/test_chaos_effects.c
-index 131a4bca614f23f0d7fb298a848110bce12cff21..3ae2c01202c8c7e20faa1e755b6932c0560bba51 100644
+index d78b013e3d..476d66deaf 100644
 --- a/tests/chaos/test_chaos_effects.c
 +++ b/tests/chaos/test_chaos_effects.c
-@@ -2642,6 +2642,39 @@ static void TestWobbleSteering(void)
+@@ -2666,6 +2666,39 @@ static void TestWobbleSteering(void)
  	    "replacement preserves unrelated item restrictions");
  }
  
@@ -488,7 +676,7 @@ index 131a4bca614f23f0d7fb298a848110bce12cff21..3ae2c01202c8c7e20faa1e755b6932c0
  static void TestDefectiveBoosts(void)
  {
  	CTR_TEST_SECTION("Defective Boosts inverts fire speed while retaining ordinary reserve grants");
-@@ -4980,6 +5013,7 @@ int main(void)
+@@ -5080,6 +5113,7 @@ int main(void)
  	TestTimeStopPotionContacts();
  	TestWobbleSteering();
  	TestNoReserves();
@@ -497,10 +685,10 @@ index 131a4bca614f23f0d7fb298a848110bce12cff21..3ae2c01202c8c7e20faa1e755b6932c0
  	TestThisIsFire();
  	TestNoItems();
 diff --git a/tests/config/test_native_config.c b/tests/config/test_native_config.c
-index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a7bf87280 100644
+index 09f38e592f..6896b02304 100644
 --- a/tests/config/test_native_config.c
 +++ b/tests/config/test_native_config.c
-@@ -460,6 +460,8 @@ static void TestPresetFile(void)
+@@ -467,6 +467,8 @@ static void TestPresetFile(void)
  	    "[Interface]\nshow_reserves_meter = false\nunknown = true\n",
  	    "[Interface]\nshow_reserves_meter = perhaps\n",
  	    "[Vehicle]\nspeed_stat_multiplier = 999\n",
@@ -509,7 +697,7 @@ index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a
  	    "[Video]\nrender_scale = 99\n",
  	    "[General\nshow_reserves_meter = false\n",
  	};
-@@ -515,6 +517,43 @@ static void TestAdventureOptionsWithoutLegacyMigration(void)
+@@ -522,6 +524,43 @@ static void TestAdventureOptionsWithoutLegacyMigration(void)
  	g_config = initial;
  }
  
@@ -553,7 +741,7 @@ index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a
  static void TestRaceKartCount(void)
  {
  	CTR_TEST_SECTION("race kart count default and persistence");
-@@ -843,6 +882,30 @@ static void TestVersionedSettings(void)
+@@ -866,6 +905,30 @@ static void TestVersionedSettings(void)
  	saved = SDL_LoadFile(path, NULL);
  	CTR_TEST_CHECK(saved && strstr(saved, "audio = Italian"), "intentional language changes still persist");
  	SDL_free(saved);
@@ -581,10 +769,10 @@ index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a
 +	CTR_TEST_CHECK(saved && strstr(saved, "autosave = false"), "a local edit matching the former room default still saves");
 +	SDL_free(saved);
 +#endif
- 	const char duplicate[] = "[Meta]\nversion = 4.0.0\n[Unknown]\nextra = keep\n[Meta]\nversion = 4.1.0\n";
+ 	const char duplicate[] = "[Meta]\nversion = 4.4.0\n[Unknown]\nextra = keep\n[Meta]\nversion = 4.5.0\n";
  	CTR_TEST_CHECK(SDL_SaveFile(path, duplicate, strlen(duplicate)) && NativeMigrator_Run(s_testBaseDir, s_testBaseDir) &&
  	               NativeConfig_Load() == CONFIG_LOAD_INVALID && !NativeConfig_CanSave(),
-@@ -853,10 +916,38 @@ static void TestVersionedSettings(void)
+@@ -876,10 +939,56 @@ static void TestVersionedSettings(void)
  	SDL_free(saved);
  	SDL_RemovePath(path);
  }
@@ -598,6 +786,11 @@ index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a
 +	g_config.maskProtectsFromDamage = !defaults.maskProtectsFromDamage;
 +	g_config.extendedMultiplayer = !defaults.extendedMultiplayer;
 +	g_config.showReservesMeter = !defaults.showReservesMeter;
++	g_config.engineSelection = true;
++	CTR_TEST_CHECK(!defaults.discordStatus, "Discord Status is opt-in");
++	g_config.discordStatus = true;
++	CTR_TEST_CHECK(!defaults.muteInBackground, "Mute in Background is off by default");
++	g_config.muteInBackground = true;
 +	const NativeConfig local = g_config;
 +	NativeConfig_EnterAP();
 +	CTR_TEST_CHECK(g_config.raceKartCount == defaults.raceKartCount, "room isolates the Race section");
@@ -605,7 +798,20 @@ index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a
 +	CTR_TEST_CHECK(g_config.maskProtectsFromDamage == defaults.maskProtectsFromDamage, "room isolates Masks");
 +	CTR_TEST_CHECK(g_config.extendedMultiplayer == defaults.extendedMultiplayer, "room isolates Multiplayer");
 +	CTR_TEST_CHECK(g_config.showReservesMeter == local.showReservesMeter, "room keeps presentation settings");
++	CTR_TEST_CHECK(!g_config.engineSelection, "room still isolates the other General rules");
++	CTR_TEST_CHECK(g_config.discordStatus, "Discord Status stays on in a room");
++	CTR_TEST_CHECK(g_config.muteInBackground, "Mute in Background stays on in a room");
++	for (int i = 0; i < g_numConfigEntries; i++)
++	{
++		if (g_configEntries[i].valuePtr == &g_config.discordStatus) { CTR_TEST_CHECK(!NativeConfig_APRule(&g_configEntries[i]), "Discord Status stays editable in a room"); }
++		if (g_configEntries[i].valuePtr == &g_config.muteInBackground) { CTR_TEST_CHECK(!NativeConfig_APRule(&g_configEntries[i]), "Mute in Background stays editable in a room"); }
++	}
++	g_config.discordStatus = g_config.muteInBackground = false;
++	NativeConfig_Save();
 +	NativeConfig_LeaveAP();
++	CTR_TEST_CHECK(!g_config.discordStatus && !g_config.muteInBackground, "a choice made in a room is kept");
++	g_config.discordStatus = g_config.muteInBackground = true;
++	CTR_TEST_CHECK(NativeConfig_Load() == CONFIG_LOAD_OK && !g_config.discordStatus && !g_config.muteInBackground && g_config.engineSelection, "and saved, with the local rules");
 +	CTR_TEST_CHECK_EQ(g_config.arcadeDriftBoosts, 5, "leaving restores the local Arcade drift limit");
 +	CTR_TEST_CHECK(g_config.raceKartCount == local.raceKartCount &&
 +	               g_config.maskProtectsFromDamage == local.maskProtectsFromDamage &&
@@ -623,7 +829,7 @@ index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a
  	TestSharedIni();
  	TestIniSave();
  	TestIniUpdate();
-@@ -867,6 +958,7 @@ int main(void)
+@@ -890,6 +999,7 @@ int main(void)
  	TestFrameRateOption();
  	TestExpandedModesOption();
  	TestRaceKartCount();
@@ -631,8 +837,106 @@ index 6458b2912aacf92bc3c74243c9739bba6faa4bd8..db121bce276e14228d2bcb5a55cf359a
  	TestDeveloperDefaultsAreImmutable();
  	TestProfileStartup();
  	TestConfigPresetPrecedence();
+diff --git a/tests/custom-tracks/test_track_patch.c b/tests/custom-tracks/test_track_patch.c
+index f48937757f..72e14b04e2 100644
+--- a/tests/custom-tracks/test_track_patch.c
++++ b/tests/custom-tracks/test_track_patch.c
+@@ -16,6 +16,9 @@
+ #include <platform/custom-characters/native_character_library.c>
+ #include <platform/custom-characters/native_character_import.c>
+ #include <platform/custom-content/native_content_import.c>
++#ifdef CTR_EXPANDED_AP
++#include <platform/custom-content/ap_seed_import.h>
++#endif
+ #include <custom-characters/character_import_fixture.h>
+ 
+ static int s_minimapsPrepared;
+@@ -293,6 +296,30 @@ static void PatchTest_Review(const char *root, const char *source)
+ 	               "a later review scans the new temporary import, not the previously installed library");
+ 	NativeTrackRegistry_Destroy(registry);
+ 	CTR_TEST_CHECK(NativeContentImport_ReviewDiscard(), "the later review can be discarded independently");
++#ifdef CTR_EXPANDED_AP
++	// A room's downloads: one usable folder twice, a folder without tracks, and a title the manifest refuses.
++	struct NativeContentImportFolder folders[3] = {{.title = "Split Circuit", .author = "Maker", .relic = true}, {.title = "Empty"}, {.title = "Again"}};
++	SDL_strlcpy(folders[0].path, source, sizeof(folders[0].path));
++	SDL_strlcpy(folders[1].path, assets, sizeof(folders[1].path));
++	SDL_strlcpy(folders[2].path, source, sizeof(folders[2].path));
++	CTR_TEST_CHECK(NativeContentImport_PrepareFolders(assets, folders, 3, NULL) == LNG_RESULT_OK && NativeContentImport_ReviewTrackCount() == 1,
++	               "several folders share one review without the unusable ones");
++	registry = NativeTrackLibrary_Scan(NativeContentImport_ReviewDirectory(), NULL);
++	track = NativeTrackRegistry_Get(registry, NATIVE_TRACK_CUSTOM_ID_BASE);
++	CTR_TEST_CHECK(track != NULL && !strcmp(track->title, "Split Circuit (Relic)") && track->author && !strcmp(track->author, "Maker"),
++	               "the room names the track and credits its author");
++	NativeTrackRegistry_Destroy(registry);
++	CTR_TEST_CHECK(NativeContentImport_ReviewDiscard(), "the shared review can be discarded");
++	folders[0].title = "Bad\nTitle";
++	CTR_TEST_CHECK(NativeContentImport_PrepareFolders(assets, folders, 1, NULL) == LNG_RESULT_OK, "a refused title does not refuse the track");
++	registry = NativeTrackLibrary_Scan(NativeContentImport_ReviewDirectory(), NULL);
++	track = NativeTrackRegistry_Get(registry, NATIVE_TRACK_CUSTOM_ID_BASE);
++	CTR_TEST_CHECK(track != NULL && !strchr(track->title, '\n'), "the folder keeps its own name");
++	NativeTrackRegistry_Destroy(registry);
++	CTR_TEST_CHECK(NativeContentImport_ReviewDiscard(), "and can be discarded");
++	CTR_TEST_CHECK(NativeContentImport_PrepareFolders(assets, &folders[1], 1, NULL) != LNG_RESULT_OK && NativeContentImport_ReviewDirectory() == NULL,
++	               "no usable folder leaves no review");
++#endif
+ 	memset(&s_contentImportJob, 0, sizeof(s_contentImportJob));
+ }
+ 
+@@ -320,6 +347,42 @@ static void PatchTest_WritePair(const char *directory, unsigned char levVariant,
+ 	CtrTest_WriteFile(path, vrm, sizeof(vrm));
+ }
+ 
++#ifdef CTR_EXPANDED_AP
++/* The largest download a room can ask for has to install from one review. */
++static void PatchTest_LargestBatch(const char *root)
++{
++	static struct NativeContentImportFolder folders[AP_SEED_IMPORT_MAX];
++	static char titles[AP_SEED_IMPORT_MAX][32];
++	char assets[PATCH_PATH_BYTES], from[PATCH_PATH_BYTES], to[PATCH_PATH_BYTES], name[32];
++	ContentImport_Path(assets, root, "batch-assets");
++	SDL_CreateDirectory(assets);
++	for (int i = 0; i < AP_SEED_IMPORT_MAX; i++)
++	{
++		SDL_snprintf(name, sizeof(name), "batch-%d", i);
++		ContentImport_Path(folders[i].path, root, name);
++		PatchTest_WritePair(folders[i].path, (unsigned char)(i + 1), 1);
++		ContentImport_Path(from, folders[i].path, "data.lev");
++		ContentImport_Path(to, folders[i].path, "track.lev");
++		SDL_RenamePath(from, to);
++		ContentImport_Path(from, folders[i].path, "data.vrm");
++		ContentImport_Path(to, folders[i].path, "track.vrm");
++		SDL_RenamePath(from, to);
++		SDL_snprintf(titles[i], sizeof(titles[i]), "Track %d", i);
++		folders[i].title = titles[i];
++	}
++	CTR_TEST_CHECK(NativeContentImport_PrepareFolders(assets, folders, AP_SEED_IMPORT_MAX, NULL) == LNG_RESULT_OK &&
++	               NativeContentImport_ReviewTrackCount() == AP_SEED_IMPORT_MAX, "a full batch shares one review");
++	CTR_TEST_CHECK(NativeContentImport_ReviewCommitStart(), "a full batch starts installing");
++	int result;
++	while ((result = NativeContentImport_Poll()) == 0) { SDL_Delay(1); }
++	struct NativeTrackRegistry *installed = NativeContentImport_TakeRegistry();
++	CTR_TEST_CHECK(result == 1 && installed != NULL && NativeTrackRegistry_Count(installed) == AP_SEED_IMPORT_MAX,
++	               "a full batch installs every track");
++	NativeTrackRegistry_Destroy(installed);
++	memset(&s_contentImportJob, 0, sizeof(s_contentImportJob));
++}
++#endif
++
+ static void PatchTest_Collect(const char *root)
+ {
+ 	CTR_TEST_SECTION("detect only modified single-player circuit pairs");
+@@ -377,6 +440,9 @@ static void PatchTest_Collect(const char *root)
+ 	char reviewSource[PATCH_PATH_BYTES];
+ 	ContentImport_Path(reviewSource, prepared, "Example-proto8");
+ 	PatchTest_Review(root, reviewSource);
++#ifdef CTR_EXPANDED_AP
++	PatchTest_LargestBatch(root);
++#endif
+ 	char manifest[PATCH_PATH_BYTES];
+ 	CTR_TEST_CHECK(origins.count == 3 && origins.items[0].vrm[0] == TrackSlots_VrmOfPair(0),
+ 	               "each prepared circuit remembers the VRM file it was found in");
 diff --git a/tests/test_autosave_card.c b/tests/test_autosave_card.c
-index af0493315c90b8e429a27fb12d14ffbdddbae381..826af56a45de0ba7d2c2afdb631f492e407f3570 100644
+index af0493315c..826af56a45 100644
 --- a/tests/test_autosave_card.c
 +++ b/tests/test_autosave_card.c
 @@ -51,7 +51,9 @@ static char *TestStage(const char *path, NativeExternalFileWriter writer, const
@@ -662,10 +966,10 @@ index af0493315c90b8e429a27fb12d14ffbdddbae381..826af56a45de0ba7d2c2afdb631f492e
  const char *NativeCharacterLibrary_ModelPath(const struct NativeCharacterMetadata *entry, int detail) { (void)entry; (void)detail; return NULL; }
  void LOAD_PrepareCharacterIcons(void) {}
 diff --git a/tests/test_boss_cutscenes.c b/tests/test_boss_cutscenes.c
-index da56aa49f21b6417c279efef56fc10b0ce495ab9..ec58407c4e1b8941ece99477f3e6633372ff9e6b 100644
+index f74c1f3dc2..83d9d1d8cc 100644
 --- a/tests/test_boss_cutscenes.c
 +++ b/tests/test_boss_cutscenes.c
-@@ -107,6 +107,11 @@ bool AdventureSession_PodiumBeatBoss(void)
+@@ -113,6 +113,11 @@ bool AdventureSession_PodiumBeatBoss(void)
  	return s_beatBoss;
  }
  
@@ -677,11 +981,207 @@ index da56aa49f21b6417c279efef56fc10b0ce495ab9..ec58407c4e1b8941ece99477f3e66333
  // A fresh adventure has not beaten Oxide twice.
  bool AdventureSession_FinaleWon(void)
  {
+@@ -485,12 +490,19 @@ static void TestPodiumDanceFiles(void)
+ 	s_tracker.podium_modelIndex_First = STATIC_OXIDEDANCE;
+ 	s_tracker.podium_modelIndex_Second = STATIC_OXIDEDANCE;
+ 	s_tracker.podium_modelIndex_Third = STATIC_OXIDEDANCE;
+-	CTR_TEST_CHECK(!Podium_RetailDanceCandidate(&s_tracker, PODIUM_RANK_FIRST), "Oxide has no victory file");
++	CTR_TEST_CHECK(Podium_RetailDanceCandidate(&s_tracker, PODIUM_RANK_FIRST) == STATIC_OXIDEDANCE &&
++	                   !Podium_RankHasWinDance(&s_tracker, PODIUM_RANK_FIRST), "without a victory file Oxide keeps his other dance");
+ 	CTR_TEST_CHECK(Podium_RetailDanceCandidate(&s_tracker, PODIUM_RANK_SECOND) == STATIC_OXIDEDANCE,
+ 	               "a solo runner-up still loads Oxide's loss file");
+ 	s_tracker.podium_secondPlaceCelebrates = true;
+-	CTR_TEST_CHECK(!Podium_RetailDanceCandidate(&s_tracker, PODIUM_RANK_SECOND),
++	CTR_TEST_CHECK(Podium_RetailDanceCandidate(&s_tracker, PODIUM_RANK_SECOND) == STATIC_OXIDEDANCE &&
++	                   !Podium_RankHasWinDance(&s_tracker, PODIUM_RANK_SECOND),
+ 	               "a winning co-op teammate never queues Oxide's empty victory file");
++	sdata->podiumModelKind[PODIUM_RANK_SECOND] = PODIUM_MODEL_OXIDE_WIN;
++	CTR_TEST_CHECK(!Podium_RetailDanceCandidate(&s_tracker, PODIUM_RANK_SECOND) &&
++	                   Podium_RankHasWinDance(&s_tracker, PODIUM_RANK_SECOND),
++	               "his dance from the assets replaces the disc file");
++	sdata->podiumModelKind[PODIUM_RANK_SECOND] = PODIUM_MODEL_RETAIL;
+ 	CTR_TEST_CHECK(Podium_RetailDanceCandidate(&s_tracker, PODIUM_RANK_THIRD) == STATIC_OXIDEDANCE,
+ 	               "the third rank still loads Oxide's loss file");
+ 	s_tracker.podium_modelIndex_Second = STATIC_PAPUDANCE;
+@@ -524,7 +536,7 @@ static void TestPodiumDanceBanks(void)
+ 	s_tracker.podium_modelIndex_Second = STATIC_OXIDEDANCE;
+ 	CTR_TEST_CHECK(Podium_RetailDanceID(&s_tracker, PODIUM_RANK_SECOND) == STATIC_OXIDEDANCE, "Oxide has a losing dance");
+ 	s_tracker.podium_secondPlaceCelebrates = true;
+-	CTR_TEST_CHECK(!Podium_RetailDanceID(&s_tracker, PODIUM_RANK_SECOND), "a co-op win gives Oxide the default script");
++	CTR_TEST_CHECK(Podium_RetailDanceID(&s_tracker, PODIUM_RANK_SECOND) == STATIC_OXIDEDANCE, "a co-op win without a file keeps Oxide's other dance");
+ 	header.numAnimations = 0;
+ 	CTR_TEST_CHECK(!Podium_RetailDanceID(&s_tracker, PODIUM_RANK_FIRST), "a static model uses no dance bank");
+ 	header.numAnimations = 1;
+diff --git a/tests/test_checkpoint_slots.c b/tests/test_checkpoint_slots.c
+index 27f34d27ce..8210fe9e26 100644
+--- a/tests/test_checkpoint_slots.c
++++ b/tests/test_checkpoint_slots.c
+@@ -2,30 +2,139 @@
+ #include <platform/native_checkpoint_slots.h>
+ #include "shared/ctr_test.h"
+ 
+-static struct NativeCheckpointSlots slots;
+-static u32 values[NATIVE_CHECKPOINT_POINTER_SLOT_CAP + 1];
++enum
++{
++	LEVEL_WORDS = 160 * 1024,
++	MODEL_WORDS = 256,
++	LEVEL_REGION = 1,
++	MODEL_REGION = 2,
++};
+ 
+-int main(void)
++static u32 s_level[LEVEL_WORDS];
++static u32 s_models[MODEL_WORDS];
++static u32 s_levelBits[NATIVE_CHECKPOINT_SLOT_BIT_WORDS(sizeof(s_level))];
++static u32 s_modelBits[NATIVE_CHECKPOINT_SLOT_BIT_WORDS(sizeof(s_models))];
++static struct NativeCheckpointSlotMap s_maps[] = {
++    {LEVEL_REGION, s_level, sizeof(s_level), s_levelBits},
++    {MODEL_REGION, s_models, sizeof(s_models), s_modelBits},
++};
++static struct NativeCheckpointPointerSlotState s_state;
++static struct NativeCheckpointExtraPointerSlots s_extra;
++
++static void Fill(u32 count)
++{
++	NativeCheckpointSlots_Reset(&s_maps[0]);
++	NativeCheckpointSlots_Reset(&s_maps[1]);
++	for (u32 i = 0; i < count; i++)
++	{
++		NativeCheckpointSlots_Insert(&s_maps[0], &s_level[i]);
++	}
++}
++
++static bool CaptureUnlisted(bool unlisted)
++{
++	return NativeCheckpointSlots_Capture(s_maps, len(s_maps), unlisted, &s_state, &s_extra);
++}
++
++static bool Capture(void)
++{
++	return CaptureUnlisted(false);
++}
++
++static void TestMap(void)
++{
++	CTR_TEST_SECTION("the map holds exactly the relocated words of its arena");
++	Fill(0);
++	static u32 host;
++	NativeCheckpointSlots_Insert(&s_maps[0], NULL);
++	NativeCheckpointSlots_Insert(&s_maps[0], &host);
++	NativeCheckpointSlots_Insert(&s_maps[0], (const u8 *)&s_level[3] + 1);
++	NativeCheckpointSlots_Insert(&s_maps[0], &s_level[LEVEL_WORDS]);
++	CTR_TEST_CHECK(Capture() && s_state.count == 0, "null, host, unaligned and past-the-end slots are not kept");
++	NativeCheckpointSlots_Insert(&s_maps[0], &s_level[LEVEL_WORDS - 1]);
++	NativeCheckpointSlots_Insert(&s_maps[0], &s_level[LEVEL_WORDS - 1]);
++	CTR_TEST_CHECK(Capture() && s_state.count == 1, "the last word fits and counts once");
++	CTR_TEST_CHECK(NativeCheckpointSlots_Contains(&s_maps[0], &s_level[LEVEL_WORDS - 1]) &&
++	                   !NativeCheckpointSlots_Contains(&s_maps[0], &s_level[LEVEL_WORDS - 2]) &&
++	                   !NativeCheckpointSlots_Contains(&s_maps[0], NULL) && !NativeCheckpointSlots_Contains(&s_maps[0], &host),
++	               "lookup finds only that word");
++}
++
++static void TestForget(void)
+ {
+-	CTR_TEST_SECTION("checkpoint pointer slot registry");
+-	NativeCheckpointSlots_Reset(&slots);
+-	NativeCheckpointSlots_Insert(&slots, NULL);
+-	for (u32 i = 0; i < NATIVE_CHECKPOINT_POINTER_SLOT_CAP; i++)
++	CTR_TEST_SECTION("forgetting clears exactly the slots that start in the range");
++	u32 wrong = 0;
++	for (u32 start = 0; start < 70 * 4; start++)
+ 	{
+-		NativeCheckpointSlots_Insert(&slots, &values[i]);
++		for (u32 size = 0; size < 140; size++)
++		{
++			for (u32 i = 0; i < 4; i++) { s_modelBits[i] = ~0u; }
++			NativeCheckpointSlots_Forget(&s_maps[1], (const u8 *)s_models + start, size);
++			for (u32 i = 0; i < 128; i++)
++			{
++				const bool inside = i * 4 >= start && i * 4 < start + size;
++				wrong += NativeCheckpointSlots_Contains(&s_maps[1], &s_models[i]) == inside;
++			}
++		}
+ 	}
+-	NativeCheckpointSlots_Insert(&slots, &values[NATIVE_CHECKPOINT_POINTER_SLOT_CAP]);
+-	CTR_TEST_CHECK(slots.count == NATIVE_CHECKPOINT_POINTER_SLOT_CAP, "registry respects its checkpoint capacity");
+-	NativeCheckpointSlots_Forget(&slots, &values[10], 20 * sizeof(values[0]));
+-	CTR_TEST_CHECK(slots.count == NATIVE_CHECKPOINT_POINTER_SLOT_CAP - 20, "forget removes the requested address range");
+-	CTR_TEST_CHECK(slots.ordered[10] == &values[30], "forget preserves registration order");
+-	NativeCheckpointSlots_Insert(&slots, &values[30]);
+-	CTR_TEST_CHECK(slots.count == NATIVE_CHECKPOINT_POINTER_SLOT_CAP - 20, "remaining slots are still deduplicated");
+-	NativeCheckpointSlots_Insert(&slots, &values[10]);
+-	NativeCheckpointSlots_Insert(&slots, &values[10]);
+-	CTR_TEST_CHECK(slots.count == NATIVE_CHECKPOINT_POINTER_SLOT_CAP - 19, "forgotten slots can be registered again once");
+-	NativeCheckpointSlots_Reset(&slots);
+-	NativeCheckpointSlots_Insert(&slots, &values[30]);
+-	CTR_TEST_CHECK(slots.count == 1 && slots.ordered[0] == &values[30], "reset clears the lookup and registration order");
++	CTR_TEST_CHECK_EQ(wrong, 0, "every start and size agrees with a word by word check");
++	Fill(LEVEL_WORDS);
++	NativeCheckpointSlots_Forget(&s_maps[0], &s_level[10], 0xffffffffu);
++	CTR_TEST_CHECK(Capture() && s_state.count == 10, "a range past the end stops at the arena");
++	NativeCheckpointSlots_Forget(&s_maps[0], &s_level[LEVEL_WORDS], 4);
++	NativeCheckpointSlots_Forget(&s_maps[0], s_models, sizeof(s_models));
++	CTR_TEST_CHECK(Capture() && s_state.count == 10, "a range in another arena changes nothing");
++}
++
++static void TestCapacity(void)
++{
++	CTR_TEST_SECTION("only a checkpoint has a limit, and it never drops a slot silently");
++	Fill(NATIVE_CHECKPOINT_POINTER_SLOT_CAP);
++	CTR_TEST_CHECK(Capture() && s_state.count == NATIVE_CHECKPOINT_POINTER_SLOT_CAP && s_extra.count == 0, "a full fixed table needs no extra slots");
++	NativeCheckpointSlots_Insert(&s_maps[1], &s_models[7]);
++	CTR_TEST_CHECK(Capture() && s_extra.count == 1 && s_extra.records[0].slotRegion == MODEL_REGION && s_extra.records[0].slotOffset == 28,
++	               "the next slot goes to the extra table");
++	CTR_TEST_CHECK(s_state.records[5].slotRegion == LEVEL_REGION && s_state.records[5].slotOffset == 20 && s_state.incomplete == 0,
++	               "records name the arena and the offset");
++	Fill(NATIVE_CHECKPOINT_POINTER_SLOT_CAP + NATIVE_CHECKPOINT_EXTRA_POINTER_SLOT_CAP);
++	CTR_TEST_CHECK(Capture() && s_extra.count == NATIVE_CHECKPOINT_EXTRA_POINTER_SLOT_CAP, "both tables can be filled");
++	NativeCheckpointSlots_Insert(&s_maps[1], &s_models[7]);
++	CTR_TEST_CHECK(!Capture(), "one more slot refuses the checkpoint");
++	CTR_TEST_CHECK(NativeCheckpointSlots_Contains(&s_maps[1], &s_models[7]) && !NativeCheckpointSlots_Contains(&s_maps[1], &s_models[8]),
++	               "the lookup stays exact past both limits");
++	NativeCheckpointSlots_Forget(&s_maps[0], s_level, sizeof(s_level));
++	CTR_TEST_CHECK(Capture() && s_state.count == 1 && s_extra.count == 0, "releasing the level makes checkpoints possible again");
++}
++
++static void TestOlderCheckpoints(void)
++{
++	CTR_TEST_SECTION("a checkpoint from a build that dropped slots is recognised");
++	s_state.count = 100;
++	s_state.incomplete = 0;
++	CTR_TEST_CHECK(!NativeCheckpointSlots_IsIncomplete(&s_state, NULL), "a table with room is complete");
++	s_state.incomplete = 1;
++	CTR_TEST_CHECK(NativeCheckpointSlots_IsIncomplete(&s_state, NULL), "a flagged one is not");
++	s_state.incomplete = 0;
++	s_state.count = NATIVE_CHECKPOINT_POINTER_SLOT_CAP;
++	CTR_TEST_CHECK(NativeCheckpointSlots_IsIncomplete(&s_state, NULL), "a full one without a flag may not be");
++	CTR_TEST_CHECK(!NativeCheckpointSlots_IsIncomplete(&s_state, &s_extra), "a full one with extra slots is complete");
++
++	// Restoring an older checkpoint and saving again must not turn unknown slots into known ones.
++	for (u32 count = NATIVE_CHECKPOINT_POINTER_SLOT_CAP - 1; count <= NATIVE_CHECKPOINT_POINTER_SLOT_CAP + 1; count++)
++	{
++		Fill(count);
++		CTR_TEST_CHECK(CaptureUnlisted(true) && s_state.count + s_extra.count == count &&
++		                   NativeCheckpointSlots_IsIncomplete(&s_state, s_extra.count > 0 ? &s_extra : NULL),
++		               "a restored level with unlisted slots stays incomplete when saved again");
++	}
++	CTR_TEST_CHECK(Capture() && !NativeCheckpointSlots_IsIncomplete(&s_state, &s_extra), "the same level without unlisted slots is complete");
++}
++
++int main(void)
++{
++	TestMap();
++	TestForget();
++	TestCapacity();
++	TestOlderCheckpoints();
+ 	return CtrTest_Summary();
+ }
 diff --git a/tests/test_lap_clock.c b/tests/test_lap_clock.c
-index f77346ae1a754c8a8678e3f44d88c94e45447a71..de4cee2c17baf7001ce707b4c72259cec2bc018e 100644
+index 0548eecf21..2314b66726 100644
 --- a/tests/test_lap_clock.c
 +++ b/tests/test_lap_clock.c
-@@ -47,6 +47,7 @@ s32 DecalFont_GetLineWidth(char *str, s16 font)
+@@ -57,6 +57,7 @@ s32 DecalFont_GetLineWidth(char *str, s16 font)
  }
  
  int GAMEPROG_AdventureTimeLimit(int time) { return time; }
@@ -690,7 +1190,7 @@ index f77346ae1a754c8a8678e3f44d88c94e45447a71..de4cee2c17baf7001ce707b4c72259ce
  b32 MainGameEnd_GotAllTimeCrates(struct GameTracker *gGT) { (void)gGT; return false; }
  int AdventureSession_RelicBest(int level) { (void)level; return -1; }
 diff --git a/tests/test_level_memory_budget.c b/tests/test_level_memory_budget.c
-index 496a5f2963a4a270fb0252712c7d33c3dcc5b1b9..438bd72562d23299975be837630ff3915da336e5 100644
+index 5d951c583f..2ec44c7dbb 100644
 --- a/tests/test_level_memory_budget.c
 +++ b/tests/test_level_memory_budget.c
 @@ -62,6 +62,12 @@ const struct NativeTrackMetadata *NativeTrackRegistry_Get(const struct NativeTra
@@ -706,7 +1206,7 @@ index 496a5f2963a4a270fb0252712c7d33c3dcc5b1b9..438bd72562d23299975be837630ff391
  bool AdventureSession_IsCustom(void)
  {
  	return false;
-@@ -217,6 +223,22 @@ static void TestPoolLayoutsRemainUnchanged(void)
+@@ -218,6 +224,22 @@ static void TestPoolLayoutsRemainUnchanged(void)
  	}
  }
  
@@ -726,22 +1226,22 @@ index 496a5f2963a4a270fb0252712c7d33c3dcc5b1b9..438bd72562d23299975be837630ff391
 +	CTR_TEST_CHECK(tracker.JitPools.instance.maxItems == 64, "ordinary Valley retains its original capacity");
 +}
 +
- int main(void)
+ static void TestLargeCustomTrack(void)
  {
- 	TestEveryLevelFitsTheMempack();
-@@ -225,6 +247,7 @@ int main(void)
+ 	CTR_TEST_SECTION("Coco's Lagoon fits with all four full-detail views");
+@@ -253,6 +275,7 @@ int main(void)
  	TestEveryArenaIsScaledFromRetail();
  	TestTheScaleDoesNotOverflow();
  	TestPoolLayoutsRemainUnchanged();
 +	TestHostedValleyCapacity();
+ 	TestLargeCustomTrack();
  
  	return CtrTest_Summary();
- }
 diff --git a/tests/test_load_queue.c b/tests/test_load_queue.c
-index 91658de59f806dedd2e3b6ffe399b9fb50accb40..c3dc4c94795b782c8e3adc637943226e073c36c2 100644
+index 543667bc6d..b05f83fd2d 100644
 --- a/tests/test_load_queue.c
 +++ b/tests/test_load_queue.c
-@@ -133,6 +133,44 @@ static void TestImmediateVramFinish(void)
+@@ -150,6 +150,44 @@ static void TestImmediateVramFinish(void)
  	CTR_TEST_CHECK_EQ(s_mempackPops, 1, "its temporary buffer is freed once");
  }
  
@@ -786,8 +1286,8 @@ index 91658de59f806dedd2e3b6ffe399b9fb50accb40..c3dc4c94795b782c8e3adc637943226e
  static void TestTrackCamera(void)
  {
  	CTR_TEST_SECTION("checkpoint visibility in the fly-in slot");
-@@ -298,6 +336,7 @@ int main(void)
- 	CTR_TEST_CHECK_EQ(sdata->queueSlots[0].subfileIndex, 123, "a drained queue can be reused");
+@@ -378,6 +416,7 @@ int main(void)
+ 	tracker.boolDemoMode = 0;
  	TestStandaloneBotModels();
  	TestImmediateVramFinish();
 +	TestUnmappedCameras();
@@ -795,10 +1295,10 @@ index 91658de59f806dedd2e3b6ffe399b9fb50accb40..c3dc4c94795b782c8e3adc637943226e
  	return CtrTest_Summary();
  }
 diff --git a/tests/test_load_roster.c b/tests/test_load_roster.c
-index e09181fc6d464af905fb7a607e58e1c504a0d7f5..fa598e32ce89fec75fb5be956e918e055e268e2f 100644
+index 345178ad5f..3971a24676 100644
 --- a/tests/test_load_roster.c
 +++ b/tests/test_load_roster.c
-@@ -304,10 +304,94 @@ static void TestSkinRoster(void)
+@@ -320,6 +320,89 @@ static void TestSkinRoster(void)
  	LOAD_RosterRelease(&roster);
  }
  
@@ -885,19 +1385,21 @@ index e09181fc6d464af905fb7a607e58e1c504a0d7f5..fa598e32ce89fec75fb5be956e918e05
 +	LOAD_RosterFinalize(0, 0);
 +}
 +
- int main(void)
+ static void TestCustomOnly(void)
  {
- 	TestRetailRoster();
+ 	CTR_TEST_SECTION("custom-only bots and default fallback");
+@@ -403,5 +486,6 @@ int main(void)
+ 	TestCustomOnly();
  	TestCustomRoster();
  	TestSkinRoster();
 +	TestOrderedRoster();
  	return CtrTest_Summary();
  }
 diff --git a/tests/test_music_catalog.c b/tests/test_music_catalog.c
-index d8501418dbcadf967a54e2b2a4992bb5d12c6b00..0d6cf0c62463faa8efa32d424d3363912dcad4b9 100644
+index e9e471080f..9137e761ca 100644
 --- a/tests/test_music_catalog.c
 +++ b/tests/test_music_catalog.c
-@@ -436,7 +436,34 @@ static void TestFileChecks(void)
+@@ -474,7 +474,34 @@ static void TestFileChecks(void)
  	uint64_t frames = catalog.count ? catalog.songs[0].sources->mp3Frames : 0;
  	CTR_TEST_CHECK(frames && LoadInputs(&catalog, NULL, &inputs) && catalog.count == 1 &&
  	               catalog.songs[0].sources->mp3Frames == frames && catalog.songs[0].sources->mp3Index,

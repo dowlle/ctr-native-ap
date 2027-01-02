@@ -81,12 +81,16 @@ static void play(void)
 	if (state != AP_SOLO_HOST_READY) { fprintf(stderr, "%s\n", ArchipelagoSolo_Error()); }
 	REQUIRE(state == AP_SOLO_HOST_READY);
 	REQUIRE(!ArchipelagoSession_Connect("ctr-expanded-solo-test", endpoint.uri, endpoint.player, endpoint.password, s_base));
+	REQUIRE(!ArchipelagoSolo_Port());
 	WAIT(ArchipelagoSession_Room() && AP_Solo_SessionState() == AP_SOLO_SESSION_LIVE, 30);
+	// The pause menu names the port this game dialed.
+	REQUIRE(ArchipelagoSolo_Port() > 0 && ArchipelagoSolo_Port() == atoi(strrchr(endpoint.uri, ':') + 1));
 }
 static void leave(void)
 {
 	ArchipelagoSession_Close();
 	ArchipelagoSolo_Leave();
+	REQUIRE(!ArchipelagoSolo_Port());
 	WAIT(!AP_Solo_SessionActive(), 15);
 	REQUIRE(!server());
 }
@@ -106,6 +110,9 @@ int main(int argc, char **argv)
 	char tracks[1100], pads[4096], uid[20];
 	REQUIRE(argc >= 3);
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	// This entry point replaces demo_main, including its initial hub setup.
+	pad_world_init();
+	pad_world_reset(N_SANITY_BEACH, 0);
 	snprintf(s_base, sizeof(s_base), "%s/", argv[1]);
 	snprintf(s_assets, sizeof(s_assets), "%s", argv[2]);
 	snprintf(tracks, sizeof(tracks), "%s/tracks", argv[2]);
@@ -176,7 +183,7 @@ int main(int argc, char **argv)
 	REQUIRE(first > 1 && !kill(first, SIGKILL));
 	WAIT(server_replaced(first) && AP_Solo_SessionState() == AP_SOLO_SESSION_LIVE, 60);
 	sees_check(location);
-	REQUIRE(ArchipelagoSession_Room() == identity);
+	REQUIRE(ArchipelagoSession_Room() == identity && ArchipelagoSolo_Port() > 0);
 	printf("server restart ok\n");
 	leave();
 

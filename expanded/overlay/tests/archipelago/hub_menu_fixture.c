@@ -15,6 +15,7 @@ static char selectedHubLabel[56];
 } while (0)
 #define FullScreenMenu_DrawValueTextColored(value,y,color,ot) REQUIRE(strlen(value) < 21)
 #define FullScreenMenu_DrawPrompt(text,ot) REQUIRE(strlen(text) < 50)
+#define FullScreenMenu_DrawPromptLines(text,above,ot) REQUIRE(strlen(text) < 50 && strlen(above) < 50)
 #define FullScreenMenu_DrawMessage(title,message,gt,ot) REQUIRE(strlen(message) < 50)
 #define FullScreenMenu_DrawScreen(title,dy,scroll,n,i,draw,ctx,gt,ot) do { \
 	s_drawnSelectedRow = (i); s_drawnFrame = sdata->frameCounter; \
@@ -60,14 +61,22 @@ bool APCard_RememberHub(int slot, unsigned long long room, int hub) { return roo
 #define FullScreenMenu_DrawTitle(...) ((void)0)
 #define FullScreenMenu_DrawFrame(...) ((void)0)
 #define DecalFont_DrawLineOT(text,x,y,font,flags,ot) do { REQUIRE(strlen(text) < 70); (void)(y); } while (0)
+#define DecalFont_DrawLineScaledOT(text,x,y,font,flags,scale,ot) do { \
+	REQUIRE((scale) >= FP(0.75) && (scale) <= FP(1)); \
+	REQUIRE(DecalFont_GetLineWidth((text), (font)) * (scale) / FP(1) <= 424); \
+	(void)(y); \
+} while (0)
 #define CTR_Box_DrawClearBox(box,...) REQUIRE((box)->w > 0)
 #define RECTMENU_DrawInnerRect(box,style,ot) REQUIRE((box)->w > 0 && (box)->h > 0 && (style) == 4)
 #define FullScreenMenu_DrawGroupedScreenSized(title,rows,h,n,i,draw,ctx,gt,ot) FullScreenMenu_DrawScreen(title,0,NULL,n,i,draw,ctx,gt,ot)
 #define CTR_Box_DrawSolidBox(box,...) do { REQUIRE((box)->w > 0 && (box)->h > 0); ++badgeBoxes; } while (0)
+// The Solo clients link the real one over this.
+__attribute__((weak)) int ArchipelagoSolo_Port(void) { return 0; }
 #include <game/230/MM_ArchipelagoHub.c>
 #undef CTR_Box_DrawSolidBox
 #undef RECTMENU_DrawInnerRect
 #undef DecalFont_DrawLineOT
+#undef DecalFont_DrawLineScaledOT
 #undef CTR_Box_DrawClearBox
 
 void MainFrame_TogglePauseAudio(b32 pause)

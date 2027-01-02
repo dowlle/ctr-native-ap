@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 756d1f81205abffab665fadba2822ac88a698857..e6f2179f12b515476ba1d57eccd9203d8d1a8ccb 100644
+index 98d84aecc5..e54bc15d88 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -230,6 +230,11 @@ endif()
+@@ -237,6 +237,11 @@ endif()
  ctr_native_apply_common_options(crash_team_racing_expanded)
  target_link_libraries(crash_team_racing_expanded SDL3::SDL3 tomlc17 ctr_migrations)
  include("${CMAKE_CURRENT_LIST_DIR}/cmake/CtrNativeTrackTools.cmake")
@@ -15,23 +15,24 @@ index 756d1f81205abffab665fadba2822ac88a698857..e6f2179f12b515476ba1d57eccd9203d
      target_link_options(crash_team_racing_expanded PRIVATE -static-libgcc)
  endif()
 diff --git a/docs/features/OPTIONS.md b/docs/features/OPTIONS.md
-index 8326427bd937dfbc847eae8e04a7383b890cd940..ff05b80531439aacbf81b6e635c8aa6de1c38743 100644
+index abd8dec078..249e347a46 100644
 --- a/docs/features/OPTIONS.md
 +++ b/docs/features/OPTIONS.md
-@@ -153,6 +153,7 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
+@@ -153,6 +153,8 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
  | Key                       | Values           | Description                                                                                                                                                                                                                                                                                                                                                                   |
  |---------------------------|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
  | `skip_intro`              | `true` / `false` | Skip boot intros and go straight into main menu                                                                                                                                                                                                                                                                                                                               |
 +| `discord_status`          | `true` / `false` | Expanded AP only. Options > General > Discord Status is off by default. Share activity and connected check counts via the local Discord client. Imported tracks use a generic label except for the verified Cortex Vortex venues. |
++| `mute_when_unfocused`     | `true` / `false` | Expanded AP only. Options > General > Mute in Background is off by default. Silence the game while another window has focus. The game and its music keep running, and the volume settings do not change. |
  | `skip_podium_ceremonies`  | `true` / `false` | Skip post-event podium ceremonies                                                                                                                                                                                                                                                                                                                                             |
+ | `custom_track_demos` | `true` / `false` | Run every other title screen demo on an enabled custom track that supports bots, in library order. Tracks without their own end-of-race cameras get [trackside ones](CHAOS.md). Off by default; without such a track, only the original demos play. |
  | `expanded_modes`          | `true` / `false` | Offer standalone Relic Race, CTR Challenge and Crystal Challenge events in Arcade, **Custom** cups in Cup selection (create, edit, play or delete them; saved in the `custom-cups/` folder next to `config.ini`), and the **Regular / Chaos** choice with its [rules setup](CHAOS.md) when starting Arcade, VS and Battle. Adventure offers Chaos through `expanded_options`. |
- | `engine_selection`        | `true` / `false` | Choose an engine class independently of the character with L1/R1 during character selection. Available classes are Balanced, Acceleration, Speed, Turn and Maxed Out; Adventure profiles save each player's selection.                                                                                                                                                        |
-@@ -177,9 +178,14 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
+@@ -180,9 +182,14 @@ See the [language player guide](LANGUAGE.md) for setup and custom translations.
  | `kart_count`                  | `2`–`16`                             | Request a total field size including humans in ordinary Arcade and Adventure races and cups. The eligible bot roster and the starting grid can reduce the field; human players are never removed. |
- | `starting_position`           | `1`–`kart_count` (default `1`) | Choose player one's Arcade grid position. In cups this applies only to the first race. Smaller fields use the last available position if needed. Adventure keeps its own grid. |
- | `crate_respawn`               | `0s`–`10s` in 0.5s steps, then `Never` | Delay before weapon and fruit crates regrow. The default is `1s`. Zero starts the 16-tick growth immediately. Time crates stay single-use. |
+ | `starting_position`           | `1`–`kart_count` (default `1`) | Choose player one's Arcade grid position. In cups this applies only to the first race. Smaller fields use the last available position if needed. Adventure keeps its own grid.                    |
+ | `crate_respawn`               | `0s`–`10s` in 0.5s steps, then `Never` | Delay before weapon and fruit crates regrow. The default is `1s`. Zero starts the 16-tick growth immediately. Time crates stay single-use.                                                        |
 +| `arcade_drift_boosts`         | `1`–`5` (default `3`)                | Timed boost attempts per drift in Arcade races. The fourth and fifth add reserves at the third boost's fire level.                                                                                |
- | `bot_selection_mode`          | `Vanilla` / `R. unlocked` / `R. all` | Choose the normal Arcade and Adventure bot roster; boss races and the Purple Gem Cup remain fixed                                                                                                 |
+ | `bot_selection_mode`          | `Vanilla` / `R. unlocked` / `R. all` / `Custom only` | Choose Arcade and Adventure opponents. Custom only uses the built-in default if no custom bot is available. Boss races and the Purple Gem Cup stay fixed.                                         |
  | `auto_end_when_others_finish` | `true` / `false`                     | End the race once every other racer has arrived                                                                                                                                                   |
  
 +`arcade_drift_boosts` applies to Arcade races, including Arcade cups and Arcade CTR Challenges.
@@ -40,9 +41,9 @@ index 8326427bd937dfbc847eae8e04a7383b890cd940..ff05b80531439aacbf81b6e635c8aa6d
 +
  ## Multiplayer
  
- | Key                           | Values           | Description                                                                                              |
+ | Key                           | Values           | Description                                                                                             |
 diff --git a/main.c b/main.c
-index 67ea89b42e9b762208e0eae37ed73070e883c9aa..d9af180350c404f7343958680e5d90e43574f25f 100644
+index 64aefbcac5..f3fe88d760 100644
 --- a/main.c
 +++ b/main.c
 @@ -29,6 +29,11 @@
@@ -57,7 +58,7 @@ index 67ea89b42e9b762208e0eae37ed73070e883c9aa..d9af180350c404f7343958680e5d90e4
  #include "platform/native_renderer.h"
  #include "platform/native_replay_scheduler.h"
  #include "platform/native_savestate.h"
-@@ -224,6 +229,15 @@ int main(int argc, char *argv[])
+@@ -223,6 +228,15 @@ int main(int argc, char *argv[])
  		return NativeConsole_Return(1);
  	}
  
@@ -73,20 +74,33 @@ index 67ea89b42e9b762208e0eae37ed73070e883c9aa..d9af180350c404f7343958680e5d90e4
  	if (!NativeRom_Startup(NativeAssets_GetAssetDir(), stdin, stderr)) { return 1; }
  	atexit(NativeRom_UnmountAll);
  	for (int id = 0; id < NATIVE_DISC_IMAGE_COUNT; id++)
-@@ -279,7 +293,11 @@ int main(int argc, char *argv[])
+@@ -271,14 +285,22 @@ int main(int argc, char *argv[])
+ 		SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+ 		SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "0", SDL_HINT_OVERRIDE);
+ 		// Its own title keeps it off the running game's log file.
+-		Platform_Init("Crash Team Racing Expanded Capture", NATIVE_TRACK_PREVIEW_WIDTH, NATIVE_TRACK_PREVIEW_HEIGHT);
++		if (!Platform_Init("Crash Team Racing Expanded Capture", NATIVE_TRACK_PREVIEW_WIDTH, NATIVE_TRACK_PREVIEW_HEIGHT))
++		{
++			return NativeConsole_Return(1);
++		}
+ 	}
+ 	else
+ 	{
  		NativeAudio_BeginOpenDevice();
  		// The preload worker has exclusive use of the disc cursors during platform setup.
  		NativeAudio_BeginVoicePreload();
+-		Platform_Init("Crash Team Racing Expanded", 800, 600);
 +#if defined(CTR_EXPANDED_AP)
-+		Platform_Init("CTR Archipelago", 800, 600);
++		const char *title = "CTR Archipelago";
 +#else
- 		Platform_Init("Crash Team Racing Expanded", 800, 600);
++		const char *title = "Crash Team Racing Expanded";
 +#endif
++		if (!Platform_Init(title, 800, 600)) { return NativeConsole_Return(1); }
  		NativeAudio_FinishVoicePreload();
  	}
  
 diff --git a/resources/text/en/expanded.toml b/resources/text/en/expanded.toml
-index 4a27dc1b62a8240965956f2b6ecaea6ba8b44889..5db0197996e4353e2d646a0e81ee75b9db9c65b5 100644
+index 56ea378f92..9e9815f151 100644
 --- a/resources/text/en/expanded.toml
 +++ b/resources/text/en/expanded.toml
 @@ -1,4 +1,5 @@
@@ -95,12 +109,13 @@ index 4a27dc1b62a8240965956f2b6ecaea6ba8b44889..5db0197996e4353e2d646a0e81ee75b9
  CONTENT_FIND_CHARACTERS = "LOOKING FOR CHARACTERS"
  CONTENT_REVIEW_CHARACTERS = "REVIEW CHARACTERS"
  CONTENT_REVIEW_ADVENTURE = "REVIEW ADVENTURE"
-@@ -207,6 +208,9 @@ CONFIG_GRAVITY_MULTIPLIER = "GRAVITY"
+@@ -226,6 +227,10 @@ CONFIG_GRAVITY_MULTIPLIER = "GRAVITY"
  CONFIG_TURN_MULTIPLIER = "TURNING"
  CONFIG_JUMP_MULTIPLIER = "JUMP"
  CONFIG_RESERVE_MULTIPLIER = "TURBO RESERVES"
 +CONFIG_ARCADE_DRIFT_BOOSTS = "ARCADE DRIFT BOOSTS"
 +CONFIG_DISCORD_STATUS = "DISCORD STATUS"
++CONFIG_MUTE_IN_BACKGROUND = "MUTE IN BACKGROUND"
 +AP_KART_SETUP = "KART SETUP"
  CONFIG_MISSILE_SPEED = "MISSILE SPEED"
  CONFIG_BOMB_SPEED = "BOMB SPEED"

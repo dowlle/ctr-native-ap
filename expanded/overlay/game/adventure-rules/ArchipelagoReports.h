@@ -8,6 +8,9 @@ enum APShare { AP_SHARE_LOGIC, AP_SHARE_RELICS, AP_SHARE_RESET_LOGIC, AP_SAVE_AI
 
 #if defined(CTR_EXPANDED_AP)
 void ArchipelagoReports_Init(bool first); // once, in the game's own folder. A second window never shares
+bool ArchipelagoReports_ShouldOffer(void);
+void ArchipelagoReports_DismissOffer(void);
+void ArchipelagoReports_Review(enum APShare share);
 void ArchipelagoReports_Frame(const struct GameTracker *game);
 void ArchipelagoReports_Change(enum APShare share); // opens the dialog
 void ArchipelagoReports_CancelPicker(void);

@@ -16,6 +16,7 @@
 // specific than its author's and wins.
 
 #include "ap_track_consent.h"
+#include "ap_track_jobs.h"
 #include "ap_track_registry.h"
 
 #include <nlohmann/json.hpp>
@@ -75,8 +76,7 @@ struct ConsentState
 	uint32_t generation = 0;
 };
 
-// Process lifetime, like the registry state: a detached worker must not race
-// a static destructor at exit.
+// Never destroyed, like the registry state.
 ConsentState &consent_state()
 {
 	static ConsentState *state = new ConsentState();
@@ -435,7 +435,7 @@ extern "C" int ap_track_consent_refresh(const char *cache_path)
 	}
 	try
 	{
-		std::thread(refresh_worker, std::string(cache_path ? cache_path : "")).detach();
+		ap_track_jobs::start(refresh_worker, std::string(cache_path ? cache_path : ""));
 		return 1;
 	}
 	catch (const std::exception &e)
