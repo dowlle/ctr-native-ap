@@ -838,7 +838,7 @@ index 09f38e592f..6896b02304 100644
  	TestProfileStartup();
  	TestConfigPresetPrecedence();
 diff --git a/tests/custom-tracks/test_track_patch.c b/tests/custom-tracks/test_track_patch.c
-index f48937757f..72e14b04e2 100644
+index 766c1d0819..6ac7c1e35d 100644
 --- a/tests/custom-tracks/test_track_patch.c
 +++ b/tests/custom-tracks/test_track_patch.c
 @@ -16,6 +16,9 @@
@@ -1396,7 +1396,7 @@ index 345178ad5f..3971a24676 100644
  	return CtrTest_Summary();
  }
 diff --git a/tests/test_music_catalog.c b/tests/test_music_catalog.c
-index e9e471080f..9137e761ca 100644
+index 03f8cae6e0..181bff015c 100644
 --- a/tests/test_music_catalog.c
 +++ b/tests/test_music_catalog.c
 @@ -474,7 +474,34 @@ static void TestFileChecks(void)

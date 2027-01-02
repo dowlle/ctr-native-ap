@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 98d84aecc5..e54bc15d88 100644
+index 17906ec115..888b1c69f9 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -237,6 +237,11 @@ endif()
+@@ -254,6 +254,11 @@ endif()
  ctr_native_apply_common_options(crash_team_racing_expanded)
  target_link_libraries(crash_team_racing_expanded SDL3::SDL3 tomlc17 ctr_migrations)
  include("${CMAKE_CURRENT_LIST_DIR}/cmake/CtrNativeTrackTools.cmake")
@@ -100,7 +100,7 @@ index 64aefbcac5..f3fe88d760 100644
  	}
  
 diff --git a/resources/text/en/expanded.toml b/resources/text/en/expanded.toml
-index 56ea378f92..9e9815f151 100644
+index 81aa4119ea..75378280e6 100644
 --- a/resources/text/en/expanded.toml
 +++ b/resources/text/en/expanded.toml
 @@ -1,4 +1,5 @@
@@ -109,7 +109,7 @@ index 56ea378f92..9e9815f151 100644
  CONTENT_FIND_CHARACTERS = "LOOKING FOR CHARACTERS"
  CONTENT_REVIEW_CHARACTERS = "REVIEW CHARACTERS"
  CONTENT_REVIEW_ADVENTURE = "REVIEW ADVENTURE"
-@@ -226,6 +227,10 @@ CONFIG_GRAVITY_MULTIPLIER = "GRAVITY"
+@@ -224,6 +225,10 @@ CONFIG_GRAVITY_MULTIPLIER = "GRAVITY"
  CONFIG_TURN_MULTIPLIER = "TURNING"
  CONFIG_JUMP_MULTIPLIER = "JUMP"
  CONFIG_RESERVE_MULTIPLIER = "TURBO RESERVES"

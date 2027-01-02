@@ -26,7 +26,7 @@ The version probe runs the actual executable and is excluded from that headless 
 
 ## Review the engine changes
 
-- The upstream revision is `9fa7a627ad018f7a49fec52efee4ce779bb329e6` in `thecodingbob/ctr-expanded`. The assembled alpha engine tree is `18b19b740d6f42c813fa45f79a01b0760072b4cb`. Compare it with the tree printed by the preparation script.
+- The upstream revision is `760320c3b516123c2eea42e2f0c6295d26d88100` in `thecodingbob/ctr-expanded`. The assembled alpha engine tree is `73fa5fc7ae612030c38db4df655e3490b99dbe73`. Compare it with the tree printed by the preparation script.
 - `patches/` holds the changes to existing Expanded files. These cover the build, menus, platform integration, event callbacks and tests. Preparation uses Git's index and checks patch whitespace.
 - `overlay/` holds new sources and tests at their paths relative to the engine root. Start in `game/adventure-rules/ArchipelagoSession.c` for the room lifecycle and `game/230/MM_Archipelago.c` for the menu.
 - In the prepared engine directory, use `git diff --cached` to review all changes relative to the pinned revision. The script makes no commits. Keep contributions to upstream separate from AP integration work.

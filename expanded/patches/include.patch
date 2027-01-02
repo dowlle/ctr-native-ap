@@ -14,10 +14,10 @@ index 8ca873cb63..544f4ffa9b 100644
  
  #endif
 diff --git a/include/functions.h b/include/functions.h
-index ae77360cbd..ce98ba5e17 100644
+index 03c482a66f..b74af823ca 100644
 --- a/include/functions.h
 +++ b/include/functions.h
-@@ -736,6 +736,9 @@ int UI_ConvertY_2(int posY, int scale);
+@@ -737,6 +737,9 @@ int UI_ConvertY_2(int posY, int scale);
  
  u32 UI_AdventurePrizeColor(int reward);
  char *UI_ChallengeAwardText(void);
@@ -27,7 +27,7 @@ index ae77360cbd..ce98ba5e17 100644
  void UI_INSTANCE_InitAll(void);
  void UI_INSTANCE_RefreshSplitScreen(struct GameTracker *game);
  struct Instance *UI_INSTANCE_BirthWithThread(int modelID, int tickFunc, int hudSlot, int pushBuffer, int threadName);
-@@ -1427,6 +1430,9 @@ void DecalFont_DrawLineOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags
+@@ -1428,6 +1431,9 @@ void DecalFont_DrawLineOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags
  void DecalFont_DrawLineScaledOT(char *str, s16 posX, s16 posY, s16 fontType, s16 flags, s32 scale, u32 *ot);
  enum EngineStatsFormat { ENGINE_STATS_SMALL, ENGINE_STATS_LARGE, ENGINE_STATS_COMPACT };
  void UI_EngineStats_Draw(int x, int y, int engine, enum EngineStatsFormat format, bool retailClassNames);
@@ -222,10 +222,10 @@ index 6b066b8c60..0bb58b2647 100644
 +const struct NativeCredits *NativeCredits_LoadText(void);
  void NativeCredits_Release(void);
 diff --git a/include/text/expanded_text_keys.h b/include/text/expanded_text_keys.h
-index d743b0b5b7..4d47a5688b 100644
+index 8f48163061..c750368743 100644
 --- a/include/text/expanded_text_keys.h
 +++ b/include/text/expanded_text_keys.h
-@@ -637,6 +637,7 @@ EXPANDED_TEXT_KEY(LNG_EXPANDED_ADVENTURE_RULES_LINE)
+@@ -636,6 +636,7 @@ EXPANDED_TEXT_KEY(LNG_EXPANDED_ADVENTURE_RULES_LINE)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_CONFIGURATION_SAVED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_CONFIGURATION_NOT_SAVED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ADVENTURE_DIALOG_FAILED)
@@ -233,7 +233,7 @@ index d743b0b5b7..4d47a5688b 100644
  
  EXPANDED_TEXT_KEY_MENU_ENTRY(LNG_EXPANDED_CONFIG_ROMS)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_CONTENT_MUSIC)
-@@ -698,6 +699,11 @@ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ROM_MOUNT_FAILED)
+@@ -697,6 +698,11 @@ EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_ROM_MOUNT_FAILED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_AUTOSAVE_FAILED)
  EXPANDED_TEXT_KEY_SMALL_FONT_ROW(LNG_EXPANDED_NEW_BATTLE_ARENA)
  

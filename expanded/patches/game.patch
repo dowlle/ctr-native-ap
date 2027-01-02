@@ -912,11 +912,11 @@ index 3ae337b837..b16ebc8ff2 100644
  			{
  				memset(&s_romMenu, 0, sizeof(s_romMenu));
 diff --git a/game/230/custom-content/MM_ContentImport.c b/game/230/custom-content/MM_ContentImport.c
-index 82f9e3cb4d..e97f4c0408 100644
+index 30d802d84c..b80057df64 100644
 --- a/game/230/custom-content/MM_ContentImport.c
 +++ b/game/230/custom-content/MM_ContentImport.c
 @@ -354,14 +354,28 @@ void MM_ContentImport_Open(enum ContentImportSource source)
- 	                         adventure ? LNG_EXPANDED_ADVENTURE_DIALOG_FAILED : LNG_EXPANDED_TRACKS_FOLDER_DIALOG_FAILED;
+ 	                         adventure ? LNG_EXPANDED_ADVENTURE_DIALOG_FAILED : LNG_EXPANDED_CONTENT_FOLDER_DIALOG_FAILED;
  }
  
 +static void MM_ContentImport_ShowPrepared(enum ExpandedLngString error)
@@ -947,7 +947,7 @@ index 82f9e3cb4d..e97f4c0408 100644
  static void MM_ContentImport_StartPatch(const char *path)
  {
 diff --git a/game/230/custom-content/MM_CustomContent.c b/game/230/custom-content/MM_CustomContent.c
-index 295428c3cf..08f8b68242 100644
+index 0aedf92fe1..848f8f4ff7 100644
 --- a/game/230/custom-content/MM_CustomContent.c
 +++ b/game/230/custom-content/MM_CustomContent.c
 @@ -14,6 +14,9 @@
@@ -3847,7 +3847,7 @@ index 6dbbdce685..c81c6d5247 100644
  	struct HighScoreTrack *customTrack = GAMEPROG_CustomHighScoreTrack(gGT->levelID);
  	if (customTrack != NULL)
 diff --git a/game/HOWL/HOWL_Assignments.c b/game/HOWL/HOWL_Assignments.c
-index 1a6beb279e..40afd50b8a 100644
+index d83262aa26..288c7ae44f 100644
 --- a/game/HOWL/HOWL_Assignments.c
 +++ b/game/HOWL/HOWL_Assignments.c
 @@ -1,15 +1,27 @@
@@ -3925,7 +3925,7 @@ index 1a6beb279e..40afd50b8a 100644
  }
  
  enum { FINAL_LAP_KEEP_TEMPO = UINT16_MAX };
-@@ -165,7 +198,9 @@ static const struct MusicEntry *Music_ResidentSong(const struct MusicCatalog *ca
+@@ -187,7 +220,9 @@ static const struct MusicEntry *Music_ResidentSong(const struct MusicCatalog *ca
  {
  	const struct GameTracker *g = sdata->gGT;
  	const struct NativeTrackMetadata *track = NativeTrackRegistry_Get(NativeTrackLibrary_Current(), g->levelID);
@@ -3937,7 +3937,7 @@ index 1a6beb279e..40afd50b8a 100644
  	{
  		const struct MusicEntry *entry = &catalog->songs[i];
 diff --git a/game/HOWL/HOWL_Music.c b/game/HOWL/HOWL_Music.c
-index 14a51f3c28..20d5046231 100644
+index 9908a5e456..e48648a8e6 100644
 --- a/game/HOWL/HOWL_Music.c
 +++ b/game/HOWL/HOWL_Music.c
 @@ -1,4 +1,8 @@

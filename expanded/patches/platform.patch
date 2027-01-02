@@ -307,10 +307,10 @@ index 5a97ef8fc0..d0233b75a0 100644
  			const struct MusicHashRecord *hit = SDL_bsearch(&record, cache->old, cache->previous, sizeof(record), CompareStamp);
  			if (hit && hit->version == record.version && hit->crc == HashChecksum(hit))
 diff --git a/platform/native_audio.c b/platform/native_audio.c
-index b4f1152d8c..34b957680a 100644
+index 0856e497d6..bfbff9f8e5 100644
 --- a/platform/native_audio.c
 +++ b/platform/native_audio.c
-@@ -3251,6 +3251,14 @@ internal int NativeAudio_OpenDevice(void)
+@@ -3281,6 +3281,14 @@ internal int NativeAudio_OpenDevice(void)
  	return 1;
  }
  
