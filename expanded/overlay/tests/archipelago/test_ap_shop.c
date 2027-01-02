@@ -26,6 +26,10 @@ static int markerState, markerWrites, buys, buyAnswer, hints, hintedCodes, owner
 static unsigned scoutFlags;
 static int trapsFired, lastTrap;
 
+static int announced;
+static long long announcedCode;
+void ArchipelagoSession_CheckSent(long long code) { announced++; announcedCode = code; }
+
 void AP_TrapReceive(int effect) { trapsFired++; lastTrap = effect; }
 
 bool AdventureSession_HasPadHost(void) { return true; }
@@ -51,10 +55,14 @@ int ap_net_wumpa_hint(const long long *codes, int n) { (void)codes; hints++; hin
 int ap_net_location_checked(long long code) { (void)code; return checked; }
 int ap_net_self_slot(void) { return TEST_ME; }
 int ap_net_scouts_ready(void) { return connected; }
+static long long scoutItem = 1;
+static const char *scoutName = "Real Trap";
+static int friendGame; // whether the other player has CTR
+int ap_net_player_is_ctr(int player) { return player == TEST_ME || friendGame; }
 int ap_net_scout_known(long long code, long long *item, int *player, unsigned *flags)
 {
 	(void)code;
-	if (item) { *item = 1; }
+	if (item) { *item = scoutItem; }
 	if (player) { *player = owner; }
 	if (flags) { *flags = scoutFlags; }
 	return 1;
@@ -62,7 +70,7 @@ int ap_net_scout_known(long long code, long long *item, int *player, unsigned *f
 int ap_net_scout_text(long long code, char *item, int itemSize, char *player, int playerSize)
 {
 	(void)code;
-	snprintf(item, itemSize, "Real Trap");
+	snprintf(item, itemSize, "%s", scoutName);
 	snprintf(player, playerSize, "Friend");
 	return 1;
 }
@@ -104,6 +112,7 @@ static void Begin(void)
 	owner = TEST_ME;
 	scoutFlags = 0;
 	trapsFired = 0;
+	announced = 0;
 	lastTrap = NO_TRAP;
 }
 
@@ -143,12 +152,15 @@ static void TestPurchase(void)
 	CTR_TEST_CHECK_EQ(buys, 1, "the second press never reaches the room");
 	ArchipelagoShop_Frame();
 	CTR_TEST_CHECK_EQ(ArchipelagoShop_TakeOutcome(&code), ARCHIPELAGO_SHOP_OUTCOME_NONE, "nothing is sold before the room answers");
+	CTR_TEST_CHECK_EQ(announced, 0, "and nothing is announced");
 	pending = false;
 	bought = true;
 	ArchipelagoShop_Frame();
 	CTR_TEST_CHECK_EQ(ArchipelagoShop_TakeOutcome(&code), ARCHIPELAGO_SHOP_OUTCOME_BOUGHT, "the wallet confirms the sale");
 	CTR_TEST_CHECK(code == row.code, "the outcome names its row");
 	CTR_TEST_CHECK_EQ(ArchipelagoShop_TakeOutcome(&code), ARCHIPELAGO_SHOP_OUTCOME_NONE, "a sale is reported once");
+	ArchipelagoShop_Frame();
+	CTR_TEST_CHECK(announced == 1 && announcedCode == row.code, "the hub feed hears of the sale once");
 
 	CTR_TEST_SECTION("a lost connection leaves the purchase open");
 	// Settling on !pending alone fails here.
@@ -159,9 +171,11 @@ static void TestPurchase(void)
 	connected = pending = false;
 	ArchipelagoShop_Frame();
 	CTR_TEST_CHECK(ArchipelagoShop_Buying(), "an outage does not report a refusal");
+	CTR_TEST_CHECK_EQ(announced, 0, "nor a sale");
 	connected = bought = true;
 	ArchipelagoShop_Frame();
 	CTR_TEST_CHECK_EQ(ArchipelagoShop_TakeOutcome(&code), ARCHIPELAGO_SHOP_OUTCOME_BOUGHT, "the reloaded wallet settles it");
+	CTR_TEST_CHECK_EQ(announced, 1, "a sale settled after a reconnect is announced once");
 
 	CTR_TEST_SECTION("only the confirmed row in its own hub can be bought");
 	Begin();
@@ -203,6 +217,38 @@ static void TestSpoilers(void)
 	ArchipelagoShop_Frame();
 	CTR_TEST_CHECK_EQ(hints, 1, "a second visit does not hint again");
 	CTR_TEST_CHECK_EQ(hintedCodes, 2, "every unsold row is hinted together");
+}
+
+static void TestNames(void)
+{
+	struct ArchipelagoShopRow row;
+	CTR_TEST_SECTION("upgrades have the same short names as in the feed");
+	Begin();
+	EnterHub();
+	owner = TEST_ME;
+	scoutFlags = 0;
+	scoutItem = AP_FIRE_ITEM_FIRST + 6;
+	scoutName = "Progressive Blue Fire (Ripper Roo)";
+	ArchipelagoShop_Row(0, 0, &row);
+	CTR_TEST_CHECK(!strcmp(row.text, "ROO BLUE FIRE+"), "your own upgrade");
+	owner = TEST_FRIEND;
+	friendGame = 1;
+	ArchipelagoShop_Row(0, 0, &row);
+	CTR_TEST_CHECK(!strcmp(row.text, "ROO BLUE FIRE+ (FRIEND)"), "that of another CTR player");
+	scoutItem = AP_CUSTOM_RACER_ITEM_BASE + 16 * 70 + AP_CUSTOM_RACER_ITEM_SLIDES;
+	scoutName = "Progressive Powerslide (Emperor Velo XVII)";
+	ArchipelagoShop_Row(0, 0, &row);
+	CTR_TEST_CHECK(!strcmp(row.text, "EMPEROR VELO XVII SLIDE+ (FRIEND)"), "a custom racer");
+	scoutName = "Progressive Powerslide (ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOPABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP)";
+	ArchipelagoShop_Row(0, 0, &row);
+	CTR_TEST_CHECK(strstr(row.text, " SLIDE+ (FRIEND)") != NULL, "a 64-byte racer name keeps the shop upgrade");
+	friendGame = 0;
+	scoutItem = AP_FIRE_ITEM_FIRST + 6;
+	scoutName = "Hookshot";
+	ArchipelagoShop_Row(0, 0, &row);
+	CTR_TEST_CHECK(!strcmp(row.text, "HOOKSHOT (FRIEND)"), "the same number in another game is another item");
+	scoutItem = 1;
+	scoutName = "Real Trap";
 }
 
 static void TestRaceFruit(void)
@@ -340,6 +386,7 @@ int main(void)
 {
 	TestPurchase();
 	TestSpoilers();
+	TestNames();
 	TestRaceFruit();
 	TestReceipts();
 	TestStartingFruit();

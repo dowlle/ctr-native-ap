@@ -62,6 +62,7 @@ static struct
 	} weapons;
 	int counts[AP_ITEM_INDEX_COUNT];
 	int surfaces[AP_SURFACE_ITEM_COUNT];
+	unsigned gatesPaid, gatesOpen; // the room's last answer about each hub gate
 	ap_xroute_session session;
 	ap_xroute attempt;
 	struct
@@ -89,7 +90,19 @@ static struct
 	u8 letterItems[AP_UNLOCK_PAD_COUNT];
 	u8 letterChecks[AP_UNLOCK_PAD_COUNT];
 	unsigned letterAnnounced, letterHeld;
+	// What the feed knows to be open. What waits for a gate survives a reconnect.
+	struct
+	{
+		AP_UnlockWatch watch;
+		bool valid, lifetimeKnown;
+		unsigned pads[AP_UNLOCK_DOOR_COUNT];
+		AP_UnlockGarageHold garages;
+		long long lifetime;
+		unsigned frames;
+	} opens;
+	unsigned letterUnsure; // Complete at the start, before the room told which pads were found.
 	int relicGrade;
+	struct { uint32_t attempt; int tier, elapsed; } relicGoal; // The target on the race HUD.
 	bool invalidRelicLayout;
 	bool challengeFinished, ctrWon;
 	struct { bool first, final, ending; } oxide; // Personal wins of this session.
@@ -105,6 +118,8 @@ static struct
 	long long lastReceipt;
 	struct ArchipelagoReserve reserve;
 	AP_FeedLines feed;
+	// Only check IDs wait for display. A run of pickups can exceed the HUD ring.
+	struct { long long *codes; size_t count, capacity; } pendingSends;
 	struct APOptions options;
 	struct ChaosActivation tilt;
 	bool chaosVisuals;
@@ -115,8 +130,9 @@ static struct
 	int loadErrorFrames;
 } s_ap;
 
-// Feed lines carry an item class, or this for a death that did nothing.
-enum { HOST_FEED_IGNORED = AP_ITEM_CLASS_FILLER + 1 };
+// Feed lines carry an item class, or one of these: a death that did nothing, and
+// what an item opened.
+enum { HOST_FEED_IGNORED = AP_ITEM_CLASS_FILLER + 1, HOST_FEED_OPEN };
 
 static int HostChecked(int64_t code)
 {
@@ -359,11 +375,19 @@ static int HostEnter(int hub, int pad)
 	return level;
 }
 
+static void HostArrivalTrace(int hub, int previousLevel, int pad, bool cup)
+{
+	char line[128];
+	snprintf(line, sizeof(line), "[AP TRACE] return hub=%d from=%d pad=%d cup=%d\n", hub, previousLevel, pad, cup);
+	AP_LogLine(line);
+}
+
 static int HostArrival(int hub, int previousLevel)
 {
 	if (s_ap.cupReturning && s_ap.cupHub == hub)
 	{
 		s_ap.cupReturning = false;
+		HostArrivalTrace(hub, previousLevel, s_ap.cupPad, true);
 		return s_ap.cupPad;
 	}
 	if (s_ap.attempt.attempt && s_ap.attempt.hub == hub && s_ap.attempt.host_level == previousLevel)
@@ -371,6 +395,7 @@ static int HostArrival(int hub, int previousLevel)
 		ap_xroute_clear(&s_ap.session);
 		s_ap.challengeFinished = false;
 		s_ap.letters = 0;
+		HostArrivalTrace(hub, previousLevel, s_ap.attempt.physical, false);
 		return s_ap.attempt.physical;
 	}
 	return -1;
@@ -420,13 +445,38 @@ static void HostSeat(int level)
 }
 
 static unsigned s_loadGeneration;
+static int s_firstFrames;
+
+// Level objects the full instance pool had no room for. A gate among them
+// leaves its invisible wall behind.
+static int HostMissingObjects(const struct Level *level)
+{
+	int missing = 0;
+	for (unsigned i = 0; level && level->ptrInstDefs && i < level->numInstances; i++)
+	{
+		missing += level->ptrInstDefs[i].ptrInstance == NULL;
+	}
+	return missing;
+}
 
 void ArchipelagoSession_LevelReady(void)
 {
 	if (!s_ap.attached) { return; }
-	char line[128];
-	snprintf(line, sizeof(line), "[AP TRACE] ready load=%u level=%d mode=%x racer=%d\n",
-	         s_loadGeneration, GAME_TRACKER->levelID, (unsigned)GAME_TRACKER->gameMode1, data.characterIDs[0]);
+	const struct JitPool *pool = &GAME_TRACKER->JitPools.instance;
+	char line[160];
+	snprintf(line, sizeof(line), "[AP TRACE] ready load=%u level=%d mode=%x racer=%d free=%d/%d missing=%d\n",
+	         s_loadGeneration, GAME_TRACKER->levelID, (unsigned)GAME_TRACKER->gameMode1, data.characterIDs[0],
+	         pool->free.count, pool->maxItems, HostMissingObjects(GAME_TRACKER->level1));
+	AP_LogLine(line);
+	s_firstFrames = 2;
+}
+
+// The second frame after a load proves that the level survived its first update.
+static void HostFirstFrame(void)
+{
+	if (!s_firstFrames || !GAME_TRACKER || sdata->Loading.stage != LOAD_IDLE || --s_firstFrames) { return; }
+	char line[96];
+	snprintf(line, sizeof(line), "[AP TRACE] running load=%u level=%d\n", s_loadGeneration, GAME_TRACKER->levelID);
 	AP_LogLine(line);
 }
 
@@ -517,7 +567,10 @@ static bool HostCupMode(const struct GameTracker *g, const ap_xroute *route)
 	return route->garage < 0 ? mode == ADVENTURE_CUP : mode == (ADVENTURE_CUP | ADVENTURE_BOSS) && route->garage == g->bossID;
 }
 
+CTR_STATIC_ASSERT(AP_RESULT_CHECKS >= len(((ctr_content_pad *)0)->box_locations) + 2 * AP_ITEMSANITY_WEAPON_COUNT +
+                  RACE_FIELD_CONFIG_MAX_RACERS - 1 + 3 + 2 * AP_XROUTE_AWARD_MAX);
 static void HostSentAdd(int64_t code);
+static void HostSendCheck(int64_t code);
 #include "ArchipelagoWeapons.c"
 
 int ArchipelagoSession_Restart(void)
@@ -601,6 +654,8 @@ int ArchipelagoSession_RelicTarget(int level, int tier)
 	return pad ? ap_xroute_relic_target(&s_io, pad, tier) : -1;
 }
 
+#include "ArchipelagoRelicTarget.c"
+
 enum APChallenge ArchipelagoSession_Challenge(void)
 {
 	const ap_xroute *r = &s_ap.attempt;
@@ -661,7 +716,7 @@ int ArchipelagoSession_CollectLetter(const struct Driver *driver, int model)
 static int HostPrize(const ap_xroute_award *award, int64_t check);
 
 // Remember what this race sends, for the results. A check counts once and only when it is new.
-// Crates and fruit stay out: one race can send more of them than the list holds.
+// Item boxes and letters are in. Weapon crates and fruit stay out: one race can send hundreds.
 static void HostSentAdd(int64_t code)
 {
 	if (code <= 0 || !ap_net_location_exists(code) || HostChecked(code)) { return; }
@@ -669,12 +724,20 @@ static void HostSentAdd(int64_t code)
 	if (s_ap.sent.count < AP_RESULT_CHECKS) { s_ap.sent.codes[s_ap.sent.count++] = code; }
 }
 
+// Every check leaves through here. Only a new one is announced: a retry or a replay sends it again.
+static void HostSendCheck(int64_t code)
+{
+	const bool fresh = ap_net_location_exists(code) && !HostChecked(code);
+	ap_net_send_location(code);
+	if (fresh) { ArchipelagoSession_CheckSent(code); }
+}
+
 static void HostSend(const ap_xroute_award *award)
 {
 	for (int i = 0; i < award->count; i++)
 	{
 		HostSentAdd(award->codes[i]);
-		ap_net_send_location(award->codes[i]);
+		HostSendCheck(award->codes[i]);
 	}
 }
 
@@ -782,7 +845,7 @@ void ArchipelagoSession_CupResult(int level, int leg, int rank, int leader, int 
 		if (!HostChecked(check))
 		{
 			HostSentAdd(check);
-			ap_net_send_location(check);
+			HostSendCheck(check);
 		}
 	}
 	HostSend(&award);
@@ -805,6 +868,8 @@ static int HostCupReturn(void)
 		sdata->Loading.OnBegin.AddBitsConfig8 |= SPAWN_AT_BOSS;
 	}
 	s_ap.cupReturning = !garage;
+	// A garage return never asks HostArrival for a pad.
+	if (garage) { HostArrivalTrace(s_ap.cupHub, gGT->levelID, s_ap.cupPad, true); }
 	return s_ap.cupHub;
 }
 
@@ -957,6 +1022,32 @@ static unsigned HostDoorBit(int door)
 	}
 }
 
+// Going offline keeps each gate as the room last reported it, so a gate that
+// stands open never turns solid. Only a new answer from the room changes it.
+static void HostGateAnswer(unsigned bit, struct AdventureUnlockProgress *keys, bool ready, bool *opened)
+{
+	if (ready)
+	{
+		const unsigned paid = keys->owned >= keys->needed ? bit : 0;
+		const unsigned open = paid & ap_net_doors_history();
+		if (paid != (s_ap.gatesPaid & bit) || open != (s_ap.gatesOpen & bit))
+		{
+			char line[96];
+			snprintf(line, sizeof(line), "[AP TRACE] gate bit=%u owned=%d needed=%d open=%d\n", bit, keys->owned, keys->needed, open != 0);
+			AP_LogLine(line);
+		}
+		s_ap.gatesPaid = (s_ap.gatesPaid & ~bit) | paid;
+		s_ap.gatesOpen = (s_ap.gatesOpen & ~bit) | open;
+	}
+	else if (s_ap.gatesPaid & bit)
+	{
+		keys->owned = keys->needed;
+		// A gate opened offline waits in the history until the room takes it.
+		s_ap.gatesOpen |= ap_net_doors_history() & bit;
+	}
+	*opened = (s_ap.gatesPaid & s_ap.gatesOpen & bit) != 0;
+}
+
 static bool HostDoor(int door, struct AdventureUnlockProgress *keys, bool *opened)
 {
 	unsigned bit = HostDoorBit(door);
@@ -974,7 +1065,7 @@ static bool HostDoor(int door, struct AdventureUnlockProgress *keys, bool *opene
 		keys->needed = gates->gate[i].count;
 		keys->owned = ready ? AP_GateOwned(&gates->gate[i], s_ap.counts) : 0;
 	}
-	*opened = ready && keys->owned >= keys->needed && (ap_net_doors_history() & bit);
+	HostGateAnswer(bit, keys, ready, opened);
 	return true;
 }
 
@@ -1188,6 +1279,8 @@ int ArchipelagoSession_FeedEnabled(void)
 
 static void HostFeedReset(void)
 {
+	free(s_ap.pendingSends.codes);
+	memset(&s_ap.pendingSends, 0, sizeof(s_ap.pendingSends));
 	AP_FeedLinesReset(&s_ap.feed);
 	s_ap.feedNoticeID = 0;
 	s_ap.feedNoticeMS = 0;
@@ -1215,6 +1308,7 @@ int ArchipelagoSession_Difficulty(void)
 bool ArchipelagoSession_BossTheme(void) { return !s_ap.attached || !s_ap.options.trackMusic; }
 bool ArchipelagoSession_SteadyMap(void) { return s_ap.attached && s_ap.options.steadyMap; }
 
+static void HostRefillSends(long long shown);
 void ArchipelagoSession_ApplyOptions(struct APOptions p)
 {
 	if (!APOptions_Valid(p)) { return; }
@@ -1222,6 +1316,7 @@ void ArchipelagoSession_ApplyOptions(struct APOptions p)
 	else if (p.feed == AP_SHOW_IMPORTANT) { AP_FeedLinesFilterImportant(&s_ap.feed); }
 	if (p.banners != s_ap.options.banners && !s_ap.noticeInHub) { s_ap.feedNoticeMS = 0; }
 	s_ap.options = p;
+	if (p.feed == AP_SHOW_IMPORTANT) { HostRefillSends(0); }
 }
 
 int ArchipelagoSession_RaceBank(char *line, int capacity)
@@ -1278,17 +1373,111 @@ static void HostReceiptSource(AP_FeedLine *line, int64_t code)
 	line->text[used] = '\0';
 }
 
+// "ITEM FROM PLAYER" or "ITEM TO PLAYER" in `glyphs`. Reserve a recognisable part of
+// each name: the player keeps `share` glyphs, the item the rest.
+static void HostNamesText(char *line, int glyphs, int share, char *item, const char *joint, const char *player, bool ctr)
+{
+	int used = 0;
+	if (*player)
+	{
+		const int length = (int)strlen(player), between = (int)strlen(joint);
+		const int available = glyphs - between - (length < share ? length : share);
+		if (ctr) { AP_ItemAliasFit(item, available); }
+		AP_RewardTextCopyCut(line, &used, item, available);
+		memcpy(line + used, joint, (size_t)between);
+		used += between;
+		AP_RewardTextCopyCut(line, &used, player, glyphs - used);
+	}
+	else
+	{
+		if (ctr) { AP_ItemAliasFit(item, glyphs); }
+		AP_RewardTextCopyCut(line, &used, item, glyphs);
+	}
+	line[used] = '\0';
+}
+
+// A feed row, short enough for narrow screens.
+static void HostFeedText(char line[AP_FEED_TEXT_CAP], char *item, const char *joint, const char *player, bool ctr)
+{
+	enum { MAX_GLYPHS = 30, MAX_PLAYER = 10 };
+	HostNamesText(line, MAX_GLYPHS, MAX_PLAYER, item, joint, player, ctr);
+}
+
+// True while the check still needs its first live row. Scouting can finish
+// after the check was sent, especially on a same-room reconnect.
+static bool HostQueueSend(long long code)
+{
+	long long id = 0;
+	int player = -1;
+	unsigned flags = 0;
+	if (AP_FeedLinesFindSent(&s_ap.feed, code)) { return true; }
+	if (!ap_net_scout_known(code, &id, &player, &flags)) { return true; }
+	if (player == ap_net_self_slot()) { return false; }
+	const AP_ItemClass type = AP_ItemFlagsClass(flags);
+	if (s_ap.options.feed == AP_SHOW_IMPORTANT && type == AP_ITEM_CLASS_FILLER) { return false; }
+	if (s_ap.feed.qcount >= AP_FEED_NORMAL_LIMIT) { return true; }
+	// Keep the full 64-byte racer name plus the upgrade until HostFeedText fits both.
+	char raw[128] = "", owner[128] = "", name[128], to[32], line[AP_FEED_TEXT_CAP];
+	ap_net_scout_text(code, raw, sizeof(raw), owner, sizeof(owner));
+	// Ids are only ours for a CTR player.
+	const bool ctr = ap_net_player_is_ctr(player);
+	if (ctr) { AP_ItemDisplayAliasNamed(id, raw, raw, sizeof(raw)); }
+	AP_RewardTextName(raw, name, sizeof(name) - 1);
+	if (AP_RewardTextIsUnknown(name)) { strcpy(name, "AP ITEM"); }
+	AP_RewardTextName(owner, to, sizeof(to) - 1);
+	if (AP_RewardTextIsUnknown(to)) { snprintf(to, sizeof(to), "P%d", player); }
+	HostFeedText(line, name, " TO ", to, ctr);
+	AP_FeedLine *sent = AP_FeedLinesEnqueue(&s_ap.feed, line, type, 0);
+	sent->sentLocation = code;
+	sent->unimportant = type == AP_ITEM_CLASS_FILLER;
+	return true;
+}
+
+void ArchipelagoSession_CheckSent(long long code)
+{
+	if (!s_ap.attached || !ArchipelagoSession_FeedEnabled() || code <= 0) { return; }
+	for (size_t i = 0; i < s_ap.pendingSends.count; ++i)
+		if (s_ap.pendingSends.codes[i] == code) { return; }
+	HostRefillSends(0); // earlier checks go first when a notice left the queue
+	if (AP_FeedLinesFindSent(&s_ap.feed, code) || !HostQueueSend(code)) { return; }
+	if (s_ap.pendingSends.count == s_ap.pendingSends.capacity)
+	{
+		const size_t capacity = s_ap.pendingSends.capacity ? 2 * s_ap.pendingSends.capacity : AP_FEED_NORMAL_LIMIT;
+		if (capacity > SIZE_MAX / sizeof(long long)) { return; }
+		long long *codes = realloc(s_ap.pendingSends.codes, capacity * sizeof(*codes));
+		if (!codes) { return; }
+		s_ap.pendingSends.codes = codes;
+		s_ap.pendingSends.capacity = capacity;
+	}
+	s_ap.pendingSends.codes[s_ap.pendingSends.count++] = code;
+}
+
+// Only promotion counts as display. Results, reconnects and ordinary feed
+// overflow must not consume an unseen send. Never resend a network check here.
+static void HostRefillSends(long long shown)
+{
+	size_t kept = 0;
+	for (size_t i = 0; i < s_ap.pendingSends.count; ++i)
+	{
+		const long long code = s_ap.pendingSends.codes[i];
+		if (code != shown && HostQueueSend(code))
+			s_ap.pendingSends.codes[kept++] = code;
+	}
+	s_ap.pendingSends.count = kept;
+}
+
 static void HostReceipt(long long item, int position)
 {
 	if (!ArchipelagoSession_FeedEnabled() || !s_ap.feedLive) { return; }
 	const int64_t location = ap_net_recv_batch_location(position);
-	if (location <= 0) { return; }
+	// Live /send and !getitem use -1. Starting items (-2) have no live row.
+	if (location <= 0 && location != -1) { return; }
 	const int sender = ap_net_recv_batch_player(position);
 	const AP_ItemClass type = AP_ItemFlagsClass(ap_net_recv_batch_flags(position));
 	if (s_ap.options.feed == AP_SHOW_IMPORTANT && type == AP_ITEM_CLASS_FILLER) { return; }
-	char raw[128] = "", player[128] = "", name[64], alias[64], from[32] = "";
+	char raw[128] = "", player[128] = "", name[128], alias[128], from[32] = "";
 	ap_net_item_text(item, sender, raw, sizeof(raw), player, sizeof(player));
-	const char *display = AP_ItemDisplayAlias(item, alias, sizeof(alias)) || ArchipelagoKart_CombinedText(item, alias, sizeof(alias)) ? alias : raw;
+	const char *display = ArchipelagoKart_CombinedText(item, alias, sizeof(alias)) || AP_ItemDisplayAliasNamed(item, raw, alias, sizeof(alias)) ? alias : raw;
 	// The native sanitizer counts glyphs, excluding its trailing NUL.
 	AP_RewardTextName(display, name, sizeof(name) - 1);
 	if (AP_RewardTextIsUnknown(name)) { strcpy(name, "AP ITEM"); }
@@ -1298,23 +1487,11 @@ static void HostReceipt(long long item, int position)
 		if (AP_RewardTextIsUnknown(from)) { snprintf(from, sizeof(from), "P%d", sender); }
 	}
 
-	// Reserve a recognisable part of each name, including on narrow screens.
-	enum { MAX_GLYPHS = 30, MAX_SENDER = 10 };
 	char line[AP_FEED_TEXT_CAP];
-	int used = 0;
-	if (*from)
-	{
-		const int senderLength = (int)strlen(from);
-		const int room = MAX_GLYPHS - (int)strlen(" FROM ");
-		AP_RewardTextCopyCut(line, &used, name, room - (senderLength < MAX_SENDER ? senderLength : MAX_SENDER));
-		used += snprintf(line + used, sizeof(line) - used, " FROM ");
-		AP_RewardTextCopyCut(line, &used, from, MAX_GLYPHS - used);
-	}
-	else { AP_RewardTextCopyCut(line, &used, name, MAX_GLYPHS); }
-	line[used] = '\0';
+	HostFeedText(line, name, " FROM ", from, true);
 	// Keep the AP class as the feed's palette index until presentation.
 	AP_FeedLine *receipt = AP_FeedLinesReceipt(&s_ap.feed, item, sender, type == AP_ITEM_CLASS_FILLER, line, type);
-	if (sender > 0 && sender == ap_net_self_slot()) { HostReceiptSource(receipt, location); }
+	if (location > 0 && sender > 0 && sender == ap_net_self_slot()) { HostReceiptSource(receipt, location); }
 }
 
 int ArchipelagoSession_SentCount(void)
@@ -1322,20 +1499,26 @@ int ArchipelagoSession_SentCount(void)
 	return s_ap.attached ? s_ap.sent.count : 0;
 }
 
-int ArchipelagoSession_SentLine(int index, char *line, int size)
+int ArchipelagoSession_SentLine(int index, char *line, int size, int glyphs)
 {
-	line[0] = 0;
+	static const char found[] = "YOU FOUND ", sent[] = "SENT ", to[] = " TO ";
 	const int count = ArchipelagoSession_SentCount();
-	if ((unsigned)index >= (unsigned)count) { return count; }
+	if (!line || size <= 0) { return count; }
+	line[0] = 0;
+	if (size <= AP_RESULT_MIN_GLYPHS || (unsigned)index >= (unsigned)count) { return count; }
+	glyphs = glyphs < AP_RESULT_MIN_GLYPHS ? AP_RESULT_MIN_GLYPHS : glyphs;
+	if (glyphs >= size) { glyphs = size - 1; }
 	const int64_t code = s_ap.sent.codes[index];
+	AP_FeedLinesRetireVisibleSent(&s_ap.feed, code);
 	char rawItem[128], rawOwner[80], item[128] = "", owner[80] = "";
 	long long id = 0;
 	int player = -1;
 	const bool scouted = ap_net_scout_known(code, &id, &player, NULL) && ap_net_scout_text(code, rawItem, sizeof(rawItem), rawOwner, sizeof(rawOwner));
+	// Ids are only ours for a CTR player. The font lacks part of what other games put in a name.
+	const bool ctr = scouted && (player == ap_net_self_slot() || ap_net_player_is_ctr(player));
 	if (scouted)
 	{
-		// Ids are only ours for a CTR player. The font lacks part of what other games put in a name.
-		if (player == ap_net_self_slot() || ap_net_player_is_ctr(player)) { AP_ItemDisplayAlias(id, rawItem, sizeof(rawItem)); }
+		if (ctr) { AP_ItemDisplayAliasNamed(id, rawItem, rawItem, sizeof(rawItem)); }
 		AP_RewardTextName(rawItem, item, sizeof(item));
 		AP_RewardTextName(rawOwner, owner, sizeof(owner));
 	}
@@ -1344,14 +1527,24 @@ int ArchipelagoSession_SentLine(int index, char *line, int size)
 		const char *check = ap_content_plan_check_title(code);
 		snprintf(line, size, "CHECK SENT: %s", check ? check : "ARCHIPELAGO");
 	}
-	else if (player == ap_net_self_slot()) { snprintf(line, size, "YOU FOUND %s", item); }
-	else { snprintf(line, size, "SENT %s TO %s", item, *owner ? owner : "ANOTHER PLAYER"); }
+	else if (player == ap_net_self_slot())
+	{
+		const int start = snprintf(line, size, "%s", found);
+		HostNamesText(line + start, glyphs - start, 0, item, "", "", ctr);
+	}
+	else
+	{
+		// Half for the player at most, so neither name pushes the other out.
+		const int start = snprintf(line, size, "%s", sent), names = glyphs - start;
+		HostNamesText(line + start, names, (names - (int)strlen(to)) / 2, item, to, *owner ? owner : "ANOTHER PLAYER", ctr);
+	}
 	return s_ap.sent.count;
 }
 
 int ArchipelagoSession_FeedNoticeMS(int row)
 {
-	if (row < 0 || row >= s_ap.feed.vcount || s_ap.feed.vis[row].receiptID != s_ap.feedNoticeID) { return 0; }
+	if (row < 0 || row >= s_ap.feed.vcount || s_ap.feed.vis[row].receiptID != s_ap.feedNoticeID ||
+	    s_ap.feed.vis[row].sentLocation || s_ap.feed.vis[row].color == HOST_FEED_OPEN) { return 0; }
 	return s_ap.feedNoticeMS;
 }
 
@@ -1371,14 +1564,23 @@ static void HostFeedTick(const struct GameTracker *game)
 		// Give the docked row its usual full dwell even at high frame rates.
 		if (ArchipelagoSession_FeedNoticeMS(i)) { feed->vis[i].framesLeft = AP_FEED_LIFETIME_FRAMES; }
 	}
+	if (!feed->qcount && s_ap.pendingSends.count) { HostRefillSends(0); }
 	if (!feed->qcount) { return; }
+	const bool urgent = AP_FeedLinesPreferUrgent(feed);
 	const int type = feed->queue[feed->qhead].color;
-	const bool announce = (type == AP_ITEM_CLASS_PROGRESSION && (hub || s_ap.options.banners != AP_RACE_COMPACT)) ||
-	                      (type == AP_ITEM_CLASS_USEFUL && (hub || s_ap.options.banners == AP_RACE_BOTH));
+	// A banner is for what the player got. A sent item keeps to a row.
+	const bool announce = !feed->queue[feed->qhead].sentLocation &&
+	                      ((type == AP_ITEM_CLASS_PROGRESSION && (hub || s_ap.options.banners != AP_RACE_COMPACT)) ||
+	                       (type == AP_ITEM_CLASS_USEFUL && (hub || s_ap.options.banners == AP_RACE_BOTH)));
 	// Keep important bursts in FIFO order, with only one full-size title.
 	if (announce && s_ap.feedNoticeMS && !feed->stagger) { return; }
+	if (urgent) { AP_FeedLinesYieldSent(feed); }
 	const int previousCount = feed->vcount;
-	AP_FeedLinesPromote(feed);
+	// Native AP's cue, the retail ten Wumpa Fruit sound. The hub stays quiet.
+	const int cue = AP_FeedLinesPromote(feed);
+	if (feed->vcount > previousCount && s_ap.pendingSends.count)
+		HostRefillSends(feed->vis[previousCount].sentLocation);
+	if (cue && game && !hub && !s_ap.options.muteCue) { OtherFX_Play(0x41, 1); }
 	if (announce && feed->vcount > previousCount)
 	{
 		s_ap.noticeInHub = hub;
@@ -1392,7 +1594,7 @@ const char *ArchipelagoSession_FeedLine(int row, int *color)
 	static const int colors[] = {
 		[AP_ITEM_CLASS_PROGRESSION] = N_GIN_PURPLE, [AP_ITEM_CLASS_USEFUL] = CRASH_BLUE,
 		[AP_ITEM_CLASS_TRAP] = CORTEX_RED, [AP_ITEM_CLASS_FILLER] = POLAR_CYAN,
-		[HOST_FEED_IGNORED] = ORANGE,
+		[HOST_FEED_IGNORED] = ORANGE, [HOST_FEED_OPEN] = LIGHT_GREEN,
 	};
 	if (!s_ap.ready || !s_ap.feedLive || !ArchipelagoSession_FeedEnabled() || row < 0) { return NULL; }
 	AP_FeedLines *feed = &s_ap.feed;
@@ -1444,18 +1646,35 @@ static void HostLetterNotices(bool baseline)
 		    !s_ap.letterItems[i]) { continue; }
 		int required;
 		if (HostLettersReady(pad, &required) < required) { continue; }
-		if (!ap_content_mode_open(pad, AP_CONTENT_MODE_CTR, s_ap.counts, HostChecked) ||
+		bool replay = baseline;
+		if (baseline && HostHiddenNode(pad->physical) && !ap_net_discoveries_ready() && !(s_ap.letterHeld & bit)) { s_ap.letterUnsure |= bit; }
+		else if ((s_ap.letterUnsure & bit) && ap_net_discoveries_ready())
+		{
+			// Now it shows whether this was announced on an earlier day.
+			s_ap.letterUnsure &= ~bit;
+			if (!HostHiddenNode(pad->physical))
+			{
+				s_ap.letterHeld &= ~bit;
+				replay = true;
+			}
+		}
+		// A pad nobody has found yet cannot be named, so its notice waits as well.
+		if (HostHiddenNode(pad->physical) || !ap_content_mode_open(pad, AP_CONTENT_MODE_CTR, s_ap.counts, HostChecked) ||
 		    (pad->racer_lock >= 0 && !HostRacer(pad->racer_lock)))
 		{
 			s_ap.letterHeld |= bit;
 			continue;
 		}
-		if ((!baseline || (s_ap.letterHeld & bit)) && ArchipelagoSession_FeedEnabled())
+		if ((!replay || (s_ap.letterHeld & bit)) && ArchipelagoSession_FeedEnabled())
 		{
-			char line[AP_FEED_TEXT_CAP];
-			snprintf(line, sizeof(line), "%.13s: GOT CTR LETTERS",
-			         HostHiddenNode(pad->physical) ? APHub_Entrance(pad->physical) : *pad->room_title ? pad->room_title : pad->display_name);
-			AP_FeedLinesEnqueue(&s_ap.feed, line, AP_ITEM_CLASS_USEFUL, 1);
+			enum { MAX_TITLE = 17 }; // 30 glyphs with the rest
+			char title[64], line[AP_FEED_TEXT_CAP];
+			int used = 0;
+			AP_RewardTextName(*pad->room_title ? pad->room_title : pad->display_name, title, sizeof(title) - 1);
+			AP_RewardTextCopyCut(line, &used, title, MAX_TITLE);
+			snprintf(line + used, sizeof(line) - used, ": ALL LETTERS");
+			// Announced once, so it is held until its first draw.
+			AP_FeedLinesEnqueueNotice(&s_ap.feed, line, AP_ITEM_CLASS_USEFUL, 1, 1);
 		}
 		s_ap.letterHeld &= ~bit;
 		s_ap.letterAnnounced |= bit;
@@ -1463,6 +1682,8 @@ static void HostLetterNotices(bool baseline)
 }
 
 static void HostGoal(void);
+static void HostOpensUpdate(bool received);
+static void HostOpensFrame(bool baseline, bool received);
 static void HostHelpersReplay(void);
 static void HostKitReset(void);
 static bool HostGauntletCup(const ap_xroute *route);
@@ -1493,6 +1714,7 @@ void ArchipelagoSession_FrameTimed(void (*pollTimer)(bool begin))
 	if (pollTimer) { pollTimer(true); }
 	ap_net_poll();
 	if (pollTimer) { pollTimer(false); }
+	HostFirstFrame();
 	s_ap.ready = ap_net_is_connected() && ap_content_plan_active() && ap_content_plan_room_current();
 	if (s_ap.ready && s_ap.chaosVisuals && !ap_content_plan_allow_chaos())
 	{
@@ -1516,7 +1738,9 @@ void ArchipelagoSession_FrameTimed(void (*pollTimer)(bool begin))
 		s_ap.goalSent = s_ap.goalArmed = s_ap.creditsPending = false;
 		s_ap.feedLive = false;
 		HostTrapClose(); // as in native AP, no trap outlives a reconnect
-		HostFeedReset();
+		AP_FeedLinesKeepUnseen(&s_ap.feed, AP_ITEM_CLASS_TRAP);
+		s_ap.feedNoticeID = 0;
+		s_ap.feedNoticeMS = 0;
 		ArchipelagoShop_ReceiptsReset();
 		HostHelpersReplay();
 		HostDeathConnected();
@@ -1542,6 +1766,7 @@ void ArchipelagoSession_FrameTimed(void (*pollTimer)(bool begin))
 	// ap_net_drain_items retains sender, flags and index for 64 items per batch.
 	long long items[64];
 	int n = ap_net_drain_items(items, sizeof(items) / sizeof(items[0]));
+	if (n && s_ap.feedLive) { HostOpensUpdate(false); }
 	if (s_ap.loadErrorFrames > 0 && GAME_TRACKER && (GAME_TRACKER->gameMode1 & ADVENTURE_ARENA)) { s_ap.loadErrorFrames--; }
 	if (s_ap.challengeErrorFrames > 0 && GAME_TRACKER && (GAME_TRACKER->gameMode1 & ADVENTURE_ARENA)) { s_ap.challengeErrorFrames--; }
 	for (int i = 0; i < n; i++)
@@ -1573,6 +1798,7 @@ void ArchipelagoSession_FrameTimed(void (*pollTimer)(bool begin))
 				s_ap.counts[index]++;
 			}
 		}
+		if (s_ap.feedLive) { HostOpensUpdate(true); }
 	}
 	ArchipelagoShop_ReceiptsEnd();
 	HostDeathFrame();
@@ -1583,6 +1809,7 @@ void ArchipelagoSession_FrameTimed(void (*pollTimer)(bool begin))
 	if (baseline && ap_net_doors_ready()) { s_ap.feedLive = true; }
 	HostVerifyFrame();
 	if (s_ap.feedLive && (baseline || n || s_ap.letterHeld)) { HostLetterNotices(baseline); }
+	if (s_ap.feedLive) { HostOpensFrame(baseline, n > 0); }
 	HostPodiumFrame(baseline);
 	HostGoal();
 }
@@ -1602,6 +1829,7 @@ static int HostRelicProgress(const char **name);
 #include "ArchipelagoTraps.c"
 #include "ArchipelagoDeathLink.c"
 #include "ArchipelagoSanity.c"
+#include "ArchipelagoOpens.c"
 #include "ArchipelagoTracker.c"
 #include "ArchipelagoReports.c"
 
@@ -1626,6 +1854,7 @@ void ArchipelagoSession_Close(void)
 		HostDeathClose();
 		ArchipelagoVenue_Reset();
 		HostVerifyReset();
+		HostFeedReset();
 		memset(&s_ap, 0, sizeof(s_ap));
 	}
 }

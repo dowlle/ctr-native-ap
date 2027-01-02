@@ -8,6 +8,7 @@
 #endif
 #include <common.h>
 #include <platform/archipelago_laps.h>
+#include <platform/archipelago_card.h>
 #include <platform/native_ini.h>
 #include <platform/custom-tracks/native_track_registry.h>
 #include <game/adventure-rules/ArchipelagoSession.h>
@@ -18,10 +19,13 @@
 #include <ap_net.h>
 #include <ap_expanded_venue.h>
 #include <ap_navrec_format.h>
+#include <errno.h>
 #include "../include/platform/native_sha256.h"
 #include "../include/platform/native_nav_identity.h"
 
 static bool s_save;
+static char s_driver[AP_NAVREC_NAME_CHARS + 1]; // empty: the slot name
+static bool s_unreadable; // record.ini exists but may hold a name we could not read
 static const char *s_message;
 static int s_level = -1;
 static bool s_observed;
@@ -31,6 +35,7 @@ static bool HostSaveLaps(void) { return s_save; }
 static short HostLapDifficulty(void) { return (short)ArchipelagoSession_Options().difficulty; }
 static const char *HostLapName(void)
 {
+    if (*s_driver) { return s_driver; }
     static char name[AP_NAVREC_NAME_CHARS + 1];
     char slot[128] = "";
     if (AdventureSession_HasPadHost()) { ap_net_slot_name(slot, sizeof(slot)); }
@@ -41,20 +46,78 @@ static const char *HostLapName(void)
 #include <ap_navrec.c>
 
 #define AP_LAP_SETTINGS AP_NAVREC_DIR "/record.ini"
+enum { AP_LAP_LINE_BYTES = 2048 };
 
-void APLaps_Init(void)
+// Players edit nav_driver_name by hand, so accept any line ending and spacing.
+// Anything other than a readable nav_record=1 leaves saving off. A file that
+// cannot be read to its end gives no settings at all and is never rewritten.
+static bool ReadSettings(void)
 {
+    bool save = false;
+    *s_driver = '\0';
+    errno = 0;
     FILE *file = fopen(AP_LAP_SETTINGS, "rb");
-    char line[32];
-    s_save = file && fgets(line, sizeof(line), file) && !strcmp(line, "nav_record=1\n");
-    if (file) { fclose(file); }
+    s_unreadable = !file && errno != ENOENT;
+    if (!file) { return false; }
+    char buffer[AP_LAP_LINE_BYTES];
+    struct NativeIniLine line;
+    enum NativeIniReadResult result;
+    while ((result = NativeIni_Read(file, buffer, sizeof(buffer), true, &line)) == NATIVE_INI_READ_RECORD)
+    {
+        if (line.type != NATIVE_INI_VALUE) { continue; }
+        if (!strcmp(line.key, "nav_record")) { save = !strcmp(line.value, "1"); }
+        else if (!strcmp(line.key, "nav_driver_name")) { AP_NavRecFormat_SanitizeName(line.value, s_driver, sizeof(s_driver)); }
+    }
+    fclose(file);
+    s_unreadable = result != NATIVE_INI_READ_END;
+    if (s_unreadable) { *s_driver = '\0'; }
+    return save && !s_unreadable;
 }
+
+void APLaps_Init(void) { s_save = ReadSettings(); }
 
 bool APLaps_Saving(void) { return s_save; }
 
+static bool IsKey(const char *line, const char *key)
+{
+    line += strspn(line, " \t");
+    const size_t length = strlen(key);
+    if (strncmp(line, key, length)) { return false; }
+    line += length;
+    return line[strspn(line, " \t")] == '=';
+}
+
+// Replace nav_record and copy every other line as the player wrote it.
+// NativeIni_Update needs a section, and this file has none.
 static bool WriteSave(FILE *file, const void *value)
 {
-    return fprintf(file, "nav_record=%d\n", *(const bool *)value) > 0;
+    const int save = *(const bool *)value;
+    bool written = false, named = false, ok = true;
+    char line[AP_LAP_LINE_BYTES];
+    errno = 0;
+    FILE *old = fopen(AP_LAP_SETTINGS, "rb");
+    if (!old && errno != ENOENT) { return false; }
+    while (ok && old && fgets(line, sizeof(line), old))
+    {
+        const bool ended = strchr(line, '\n') != NULL;
+        if (!ended && !feof(old)) { ok = false; break; }
+        if (IsKey(line, "nav_record"))
+        {
+            if (!written) { ok = fprintf(file, "nav_record=%d%s", save, strstr(line, "\r\n") ? "\r\n" : "\n") > 0; }
+            written = true;
+            continue;
+        }
+        named |= IsKey(line, "nav_driver_name");
+        ok = fputs(line, file) >= 0 && (ended || fputc('\n', file) != EOF);
+    }
+    if (old)
+    {
+        ok = ok && !ferror(old);
+        fclose(old);
+    }
+    if (ok && !written) { ok = fprintf(file, "nav_record=%d\n", save) > 0; }
+    // Leave the empty setting where a player can fill it in.
+    return ok && (named || fputs("nav_driver_name=\n", file) >= 0);
 }
 
 void APLaps_Restart(void)
@@ -67,6 +130,14 @@ void APLaps_Restart(void)
 void APLaps_ToggleSave(void)
 {
     const bool next = !s_save;
+    ReadSettings(); // keep a name edited while the game is open
+    if (s_unreadable)
+    {
+        // Off still works for this session. The file stays as the player left it.
+        s_message = NULL;
+        if (s_save) { s_save = false; APLaps_Restart(); }
+        return;
+    }
     if (!AP_NavRec_MakeDir(AP_NAVREC_DIR) || !NativeIni_Save(AP_LAP_SETTINGS, WriteSave, &next))
     {
         s_message = "Cannot save the recording setting.";
@@ -79,15 +150,41 @@ void APLaps_ToggleSave(void)
 
 const char *APLaps_Status(void)
 {
-    return s_message ? s_message : "Local files include your slot name. Sharing is separate.";
+    if (s_message) { return s_message; }
+    if (s_unreadable) { return "Cannot read record.ini. Saving is off."; }
+    // The options screen can be visible while room details are hidden.
+    if (*s_driver) { return "Using your custom driver name. Sharing is separate."; }
+    return AdventureSession_HasPadHost() ? "Using your slot name. Sharing is separate." :
+                                          "Saving anonymously. Sharing is separate.";
 }
+
+// The name a player could be credited with now, or "" when there is none. After
+// a failed read a nickname may exist, so never fall back to the slot name.
+static const char *CreditName(void)
+{
+    const char *name = s_unreadable ? "" : HostLapName();
+    return strcmp(name, "Anonymous") ? name : "";
+}
+
+const char *APLaps_SharingValue(void)
+{
+    if (!apShareAI) { return "OFF"; }
+    switch (AP_ContributionCredit(CreditName()))
+    {
+    case AP_LAP_CREDIT_ANONYMOUS: return "ANONYMOUS";
+    case AP_LAP_CREDIT_OLD: return "OLD NAME";
+    default: return "NAMED";
+    }
+}
+
+const char *APLaps_SharingStatus(void) { return AP_ContributionLapStatus(CreditName()); }
 
 void APLaps_ChangeSharing(void)
 {
     const bool before = apShareAI;
     apShareAI = !before;
-    const char *name = HostLapName();
-    AP_ContributionChange(&apShareAI, strcmp(name, "Anonymous") ? name : "");
+    // Hidden room details must also keep both possible credits off stream.
+    AP_ContributionChange(&apShareAI, APCard_StreamMode() ? "" : CreditName());
     // Changing consent cannot publish an earlier lap or a partial one.
     if (before != apShareAI) { APLaps_Restart(); }
 }

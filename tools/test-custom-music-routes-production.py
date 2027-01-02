@@ -70,6 +70,7 @@ prelude = r'''
 #include <thread>
 #include <vector>
 #include "ap_track_consent.h"
+#include "ap_track_jobs.h"
 #include "ap_track_registry.h"
 extern "C" void CustomPackage_TestInstallFailure(int checkpoints);
 extern "C" void CustomPackage_TestThreadFailure(int fail);

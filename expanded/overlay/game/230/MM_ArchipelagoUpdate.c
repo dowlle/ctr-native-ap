@@ -3,7 +3,7 @@
 // installed before the player says so.
 #include <common.h>
 #include <platform/archipelago_update.h>
-#include "menu-helpers/MM_FullScreenMenu.c"
+#include "menu-helpers/MM_ContentMenu.c"
 
 static struct RectMenu s_updateMenu;
 static struct RectMenu *s_updateReturn;
@@ -84,7 +84,7 @@ static void APUpdate_Menu(struct RectMenu *menu)
 	                   state == AP_UPDATE_READY ? (blocked ? blocked : "SAVES AND SETTINGS STAY") :
 	                   state == AP_UPDATE_FAILED ? "NOTHING WAS CHANGED" :
 	                   state == AP_UPDATE_BROKEN ? "COPIES OF YOUR OLD FILES END IN .OLD" : "START THE GAME AGAIN TO USE IT";
-	FullScreenMenu_DrawPrompt(note, tracker->backBuffer->otMem.uiOT);
+	ContentMenu_DrawNotice(note, tracker->backBuffer->otMem.uiOT);
 }
 
 // From the title menu, each frame it stands still. True when this screen takes over.

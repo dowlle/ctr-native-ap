@@ -36,6 +36,18 @@ const char *APHub_Entrance(int physical)
 	return "WARP PAD";
 }
 
+// What to call the way in. The entrance of a pad has the name of the track that
+// was there in the original game. On a pad the player has not found, that would
+// read as the answer, so only its hub is named.
+const char *APHub_Where(int physical)
+{
+	const ctr_content_pad *pad = physical < 0 ? NULL : ap_content_plan_pad(physical);
+	if (!pad || !HostHiddenNode(physical) || pad->hub < GEM_STONE_VALLEY || pad->hub > CITADEL_CITY) { return APHub_Entrance(physical); }
+	static char place[64];
+	snprintf(place, sizeof(place), "%s PAD", LANG_GetString(GAME_LEVEL_METADATA[pad->hub].name_LNG));
+	return place;
+}
+
 static int APHub_Node(int hub, int physical)
 {
 	if (!APHub_Live() || hub < 0 || hub >= AP_FT_HUBS) { return -1; }
@@ -88,8 +100,19 @@ const char *APHub_Check(int hub, int physical, int index, bool *done)
 	if (!ids || index < 0 || index >= count) { return NULL; }
 	*done = HostChecked(ids[index]);
 	const char *title = ap_content_plan_check_title(ids[index]);
-	if (APHidden_Check(node, ids[index])) { title = HostHiddenCheck(title); }
 	const ctr_content_pad *pad = physical >= 0 ? ap_content_plan_pad(physical) : NULL;
+	if (APHidden_Check(node, ids[index]))
+	{
+		title = HostHiddenCheck(title);
+		// Tracks from other games have letters of their own, which would give them away.
+		static char letter[32];
+		for (int slot = 0; pad && slot < 3; ++slot)
+		{
+			if (ids[index] != pad->letter_locations[slot]) { continue; }
+			snprintf(letter, sizeof(letter), HOST_HIDDEN_TITLE ": Letter %d", slot + 1);
+			title = letter;
+		}
+	}
 	if (pad && title && !*done)
 	{
 		for (int slot = 0; slot < 3; ++slot)

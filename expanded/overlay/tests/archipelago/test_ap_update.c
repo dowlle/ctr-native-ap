@@ -4,6 +4,7 @@
 #include <common.h>
 #include <unistd.h>
 #include <game/230/menu-helpers/MM_FullScreenMenu.c>
+s32 DecalFont_GetLineWidth(char *text, s16 font) { (void)font; return (s32)strlen(text) * 8; }
 #include <ap_update.h>
 
 static struct GamepadSystem pads;

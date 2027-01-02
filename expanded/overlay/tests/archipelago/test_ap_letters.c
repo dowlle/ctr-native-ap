@@ -22,12 +22,25 @@ static ctr_content_pad venue = {
 int ap_xroute_is_live(ap_xroute_session *s, const ap_xroute *route) { return s && route->attempt == 1; }
 const ctr_content_pad *ap_content_plan_pad(int id) { return id == 3 ? &venue : NULL; }
 const ctr_content_checks *ap_content_plan_checks(void) { return &settings; }
-const ctr_content_hidden *ap_content_plan_hidden(void) { static ctr_content_hidden none; return &none; }
-int ap_net_discovered(int id) { return 0; }
+static ctr_content_hidden hidden;
+static bool found, unread;
+const ctr_content_hidden *ap_content_plan_hidden(void) { return &hidden; }
+int ap_net_discovered(int id) { return found; }
+int ap_net_discoveries_ready(void) { return !unread; }
+int ap_net_is_connected(void) { return 1; }
+int ap_net_doors_ready(void) { return 1; }
+int ap_content_plan_active(void) { return 1; }
+int ap_net_status(void) { return 0; }
+const char *ap_net_last_error(void) { return ""; }
+int ap_xroute_boss_id(const ap_xroute *route) { (void)route; return -1; }
 const char *LANG_GetString(s32 stringIndex) { return ""; }
 int ap_net_location_exists(long long code) { return code > 0; }
 int ap_net_location_checked(long long code) { return code == 35012540; }
 void ap_net_send_location(long long code) { sends++; lastCode = code; }
+// No scout here, so a sent check has no recipient to announce.
+int ap_net_self_slot(void) { return 1; }
+int ap_net_player_is_ctr(int player) { (void)player; return 0; }
+int ap_net_scout_text(long long code, char *item, int n, char *owner, int m) { (void)code; (void)item; (void)n; (void)owner; (void)m; return 0; }
 AP_WinLogic ctr_win_logic;
 unsigned ap_net_boss_won_bits(void) { return 0; }
 int RB_CtrLetter_ThCollide(struct Thread *letterTh, struct Thread *driverTh, void *funcThCollide, struct ScratchpadStruct *sps) { return 0; }
@@ -50,7 +63,7 @@ static void Room(int mode, int count, unsigned drawn)
 	memset(s_ap.letterItems, 0, sizeof(s_ap.letterItems));
 	memset(s_ap.letterChecks, 0, sizeof(s_ap.letterChecks));
 	memset(&s_ap.feed, 0, sizeof(s_ap.feed));
-	s_ap.letterAnnounced = s_ap.letterHeld = s_ap.letters = 0;
+	s_ap.letterAnnounced = s_ap.letterHeld = s_ap.letterUnsure = s_ap.letters = 0;
 	sends = 0;
 }
 
@@ -91,7 +104,123 @@ static void TestSettings(void)
 	HostLetterReceive(35010180);
 	HostLetterNotices(false);
 	CTR_TEST_CHECK(Pick() == 7 && !sends && s_ap.feed.qcount == 1, "the last item completes the set");
+	for (int i = 0; i < 2; ++i)
+	{
+		// What a same-room reconnect does to the letters and the feed.
+		AP_FeedLinesKeepUnseen(&s_ap.feed, AP_ITEM_CLASS_TRAP);
+		memset(s_ap.letterItems, 0, sizeof(s_ap.letterItems));
+		for (int item = 35010178; item <= 35010180; ++item) { HostLetterReceive(item); }
+		HostLetterNotices(true);
+		CTR_TEST_CHECK(s_ap.feed.qcount == !i && (i || strstr(s_ap.feed.queue[s_ap.feed.qhead].text, "ALL LETTERS")),
+		               i ? "a letter notice on screen is not repeated" : "an unseen letter notice survives a reconnect, once");
+		AP_FeedLinesPromote(&s_ap.feed);
+	}
 	CTR_TEST_CHECK(HostLettersReady(&venue, &required) == 3 && required == 3, "all three count");
+}
+
+static const char *Paused(void)
+{
+	static char line[96];
+	const char *title = ArchipelagoSession_PauseProgress(line, sizeof(line));
+	CTR_TEST_CHECK(title && !strcmp(title, venue.room_title), "the pause names the track");
+	return line;
+}
+
+// The start of a game: the whole inventory is back before the list of found places.
+static void Restart(bool complete)
+{
+	found = false;
+	unread = true;
+	Room(2, 3, 7);
+	for (int i = 0; i < 2 + complete; ++i) { HostLetterReceive(35010178 + i); }
+	HostLetterNotices(true);
+	CTR_TEST_CHECK(!s_ap.feed.qcount, "nothing is announced while the places are unknown");
+}
+
+static void Places(bool pad)
+{
+	found = pad;
+	unread = false;
+	HostLetterNotices(false);
+}
+
+static void TestStoredPlaces(void)
+{
+	Restart(true);
+	Places(true);
+	HostLetterNotices(false);
+	CTR_TEST_CHECK(!s_ap.feed.qcount && s_ap.letterAnnounced && !s_ap.letterHeld, "a pad found on an earlier day is not announced again");
+
+	Restart(true);
+	Places(false);
+	CTR_TEST_CHECK(!s_ap.feed.qcount && s_ap.letterHeld, "a pad that is still hidden waits");
+	Places(true);
+	CTR_TEST_CHECK_EQ(s_ap.feed.qcount, 1, "and is announced once it is found");
+
+	Restart(true);
+	venue.keys = 1;
+	Places(true);
+	CTR_TEST_CHECK(!s_ap.feed.qcount && s_ap.letterHeld, "a found pad behind a closed gate waits");
+	venue.keys = 0;
+	HostLetterNotices(false);
+	CTR_TEST_CHECK_EQ(s_ap.feed.qcount, 1, "until the gate opens");
+
+	Restart(false);
+	HostLetterReceive(35010180);
+	HostLetterNotices(false);
+	Places(true);
+	CTR_TEST_CHECK_EQ(s_ap.feed.qcount, 1, "a last letter that arrives before the list is news");
+
+	Restart(true);
+	found = true;
+	HostLetterNotices(false);
+	CTR_TEST_CHECK_EQ(s_ap.feed.qcount, 1, "a pad entered before the list, or without one, is announced");
+	unread = false;
+
+	Room(2, 3, 7);
+	found = false;
+	for (int i = 0; i < 3; ++i) { HostLetterReceive(35010178 + i); }
+	HostLetterNotices(false);
+	unread = true; // the line drops and comes back
+	HostLetterNotices(true);
+	Places(true);
+	CTR_TEST_CHECK_EQ(s_ap.feed.qcount, 1, "a notice already waiting survives a reconnect");
+}
+
+// TV World hides its letters as C, R, T and Nitro-Fueled tracks have other ones.
+static void TestLetterLabels(void)
+{
+	Room(2, 3, 7);
+	HostLetterReceive(35010178);
+	HostLetterReceive(35010179);
+	CTR_TEST_CHECK(!strcmp(Paused(), "C READY   T READY   R NEED ITEM"), "a retail track");
+	memcpy(venue.letter_glyphs, "CRT", 3);
+	strcpy(venue.room_title, "TV World");
+	CTR_TEST_CHECK(!strcmp(Paused(), "C READY   R READY   T NEED ITEM"), "the second letter of TV World is R");
+	ArchipelagoSession_CollectLetter(&player, STATIC_C + 1);
+	CTR_TEST_CHECK(!strcmp(Paused(), "C READY   R GOT   T NEED ITEM"), "and its pickup counts for R");
+	memcpy(venue.letter_glyphs, "CNK", 3);
+	CTR_TEST_CHECK(!strcmp(Paused(), "C READY   N GOT   K NEED ITEM"), "a track from another game");
+
+	// A complete set on a pad nobody has found.
+	hidden.present = hidden.pad[3] = 1;
+	HostLetterReceive(35010180);
+	HostLetterNotices(false);
+	CTR_TEST_CHECK(!s_ap.feed.qcount && s_ap.letterHeld, "a hidden pad is not named");
+	found = true;
+	HostLetterNotices(false);
+	HostLetterNotices(false);
+	CTR_TEST_CHECK(s_ap.feed.qcount == 1 && !strcmp(s_ap.feed.queue[s_ap.feed.qhead].text, "TV WORLD: ALL LETTERS"), "its notice comes once it is found");
+	strcpy(venue.room_title, "A Track With A Very Long Name");
+	Room(2, 3, 7);
+	for (int i = 0; i < 3; ++i) { HostLetterReceive(35010178 + i); }
+	HostLetterNotices(false);
+	CTR_TEST_CHECK(s_ap.feed.qcount == 1 && !strcmp(s_ap.feed.queue[s_ap.feed.qhead].text, "A TRACK WITH A...: ALL LETTERS"), "30 glyphs at most");
+	TestStoredPlaces();
+	hidden = (ctr_content_hidden){0};
+	found = false;
+	memset(venue.letter_glyphs, 0, sizeof(venue.letter_glyphs));
+	strcpy(venue.room_title, "Cortex Castle");
 }
 
 static int when = AP_REVEAL_NEVER, scouted;
@@ -185,6 +314,7 @@ int main(void)
 	CTR_TEST_CHECK_EQ(sends, 2, "only new checks sent");
 	CTR_TEST_CHECK_EQ(lastCode, 35012541, "R location");
 	TestSettings();
+	TestLetterLabels();
 	TestPickupColours();
 	return CtrTest_Summary();
 }

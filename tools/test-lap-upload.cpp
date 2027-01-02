@@ -48,6 +48,10 @@ int main(int argc, char **argv)
 	LapSet pack;
 	assert(!pack.AddRecording(Recording(0, 3)));
 	assert(pack.body[4] == 3 && pack.driver == "Test Driver");
+	assert(pack.Confirmation(false).find("Test Driver") != std::string::npos);
+	assert(pack.Confirmation(true).find("Test Driver") == std::string::npos);
+	assert(pack.Confirmation(true).find("will be sent") != std::string::npos);
+	assert(pack.Confirmation(true).find("may become public") != std::string::npos);
 	if (argc == 4)
 	{
 		const auto timeout = std::string(argv[3]) == "short" ? std::chrono::milliseconds(350) : std::chrono::seconds(15);

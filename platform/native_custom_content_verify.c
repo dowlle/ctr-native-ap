@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <stdint.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -96,6 +97,53 @@ static int read_file(const char*path,size_t max,unsigned char**out,size_t*n,char
 	got=fread(p,1,(size_t)a.st_size,f);if(got!=(size_t)a.st_size||fgetc(f)!=EOF||fstat(fileno(f),&b)||a.st_dev!=b.st_dev||a.st_ino!=b.st_ino||a.st_size!=b.st_size){free(p);fclose(f);seterr(e,en,"file changed or short-read during acquisition");return 0;}
 	fclose(f);*out=p;*n=got;return 1;
 #endif
+}
+
+int CustomContentVerify_Stamp(const char *path, struct CustomContentFileStamp *out)
+{
+	memset(out, 0, sizeof *out);
+#ifdef _WIN32
+	/* 100 ns units. */
+	const uint64_t settle = 20000000u;
+	wchar_t wide[1024];
+	BY_HANDLE_FILE_INFORMATION info;
+	FILE_BASIC_INFO basic;
+	FILETIME clock;
+	HANDLE file;
+	int ok;
+	uint64_t now;
+	if (!path || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 1024)) return 0;
+	file = CreateFileW(wide, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+	                   OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+	if (file == INVALID_HANDLE_VALUE) return 0;
+	ok = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &info) &&
+	     !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+	     GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof basic) && basic.ChangeTime.QuadPart > 0;
+	CloseHandle(file);
+	if (!ok) return 0;
+	GetSystemTimeAsFileTime(&clock);
+	now = ((uint64_t)clock.dwHighDateTime << 32) | clock.dwLowDateTime;
+	out->device = info.dwVolumeSerialNumber;
+	out->file = ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+	out->size = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+	out->modified = (uint64_t)basic.LastWriteTime.QuadPart;
+	out->changed = (uint64_t)basic.ChangeTime.QuadPart;
+#else
+	/* Nanoseconds. */
+	const uint64_t settle = 2000000000u;
+	struct stat info;
+	struct timespec clock;
+	uint64_t now;
+	if (!path || lstat(path, &info) || !S_ISREG(info.st_mode) || clock_gettime(CLOCK_REALTIME, &clock)) return 0;
+	now = (uint64_t)clock.tv_sec * 1000000000u + (uint64_t)clock.tv_nsec;
+	out->device = (uint64_t)info.st_dev;
+	out->file = (uint64_t)info.st_ino;
+	out->size = (uint64_t)info.st_size;
+	out->modified = (uint64_t)info.st_mtim.tv_sec * 1000000000u + (uint64_t)info.st_mtim.tv_nsec;
+	out->changed = (uint64_t)info.st_ctim.tv_sec * 1000000000u + (uint64_t)info.st_ctim.tv_nsec;
+#endif
+	out->settled = now > out->changed && now - out->changed > settle;
+	return 1;
 }
 
 static int has_slot(const struct LevView*l,size_t wanted){size_t i;for(i=0;i<l->slotCount;i++)if((((size_t)rd32(l->slots+4*i)>>2)<<2)==wanted)return 1;return 0;}

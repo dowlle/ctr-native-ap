@@ -4,6 +4,7 @@
 // Project Saphi and GitHub raw.
 
 #include "ap_track_registry.h"
+#include "ap_track_jobs.h"
 #include "ap_track_key_aliases.hpp"
 #include <platform/native_cortex_asset_pins.h>
 #include <platform/native_track_credit.h>
@@ -76,8 +77,7 @@ struct RegistryState
 	uint32_t generation = 0;
 };
 
-// Process lifetime, like the download state: a detached worker must not race
-// a static destructor at exit.
+// Never destroyed. The worker itself is stopped at exit (ap_track_jobs.h).
 RegistryState &registry_state()
 {
 	static RegistryState *state = new RegistryState();
@@ -568,7 +568,7 @@ extern "C" int ap_track_registry_refresh(const char *cache_path)
 	}
 	try
 	{
-		std::thread(refresh_worker, std::string(cache_path ? cache_path : "")).detach();
+		ap_track_jobs::start(refresh_worker, std::string(cache_path ? cache_path : ""));
 		return 1;
 	}
 	catch (const std::exception &e)

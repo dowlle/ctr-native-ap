@@ -18,7 +18,8 @@ import zipfile
 
 NATIVE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(NATIVE / 'tools/release'))
-from expanded_package import add_notices, check_distribution, refresh_bytecode  # noqa: E402
+from expanded_package import (CORTEX_MUSIC, OXIDE_PODIUM, stage_cortex_music, stage_podium,
+                              add_notices, check_distribution, refresh_bytecode)  # noqa: E402
 
 TRACKS = {'Cortex Vortex': 'CVortex Arcade All', 'Cortex Vortex Relic': 'CVortex Relic'}
 # Files a player or a build machine leaves behind, and disc content.
@@ -82,6 +83,8 @@ def package(platform, args, version, work):
         for suffix in ('.lev', '.vrm'):
             shutil.copyfile(NATIVE / 'assets/tracks/cortex-vortex' / (name + suffix),
                             kit / 'assets/tracks' / folder / ('track' + suffix))
+    stage_cortex_music(NATIVE, kit)
+    stage_podium(NATIVE, kit)
     (kit / 'assets/ROMS').mkdir()
     newline = '\r\n' if windows else '\n'
     for name in ('README.txt', 'TESTING.txt'):
@@ -106,7 +109,8 @@ def package(platform, args, version, work):
         if path.is_symlink() or rel.lower() in names:
             raise ValueError(f'Link or duplicate name in package: {rel}')
         names.add(rel.lower())
-        if path.name.lower() in PRIVATE_NAMES or path.suffix.lower() in PRIVATE_SUFFIXES or len(rel) >= 200:
+        pinned = rel in OXIDE_PODIUM or rel == CORTEX_MUSIC
+        if path.name.lower() in PRIVATE_NAMES or (path.suffix.lower() in PRIVATE_SUFFIXES and not pinned) or len(rel) >= 200:
             raise ValueError(f'Unexpected file in package: {rel}')
         if path.suffix.lower() == '.bin' and path.stat().st_size >= 1_000_000:
             raise ValueError(f'Disc image in package: {rel}')

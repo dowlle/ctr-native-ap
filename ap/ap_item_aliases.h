@@ -25,11 +25,13 @@
 #include "ap_cortex_track.h" // AP_CortexLetterItemIndexPure (before ap_items.h: it pulls ap_seedcfg.h, whose
                              // CTR_CFG_LETTER_TRACK_COUNT ap_items.h then defers to)
 #include "ap_capability.h" // AP_CAPABILITY_*, AP_CAP_CHAIN_*, AP_CAP_ROSTER_COUNT
+#include "ap_boost_tree.h"  // AP_SLIDE_ITEM_*, AP_FIRE_ITEM_*, and the racers' own item numbers
 #include "ap_items.h"      // AP_ITEM_BASE, AP_WUMPA_PROGRESSIVE_ITEM_INDEX,
                             // CTR_LETTER_ITEM_FIRST_INDEX, CTR_CFG_LETTER_*
 #include "ap_lettersanity.h" // AP_LetterItemIndexToIdentityPure
 
 #include <stdio.h> // snprintf
+#include <string.h>
 
 // Racer qualifiers, indexed by WIRE roster slot -- the SAME order as
 // ap_capability.c's AP_CAP_ROSTER_CHARACTER (Crash, Coco, Polar, Pura, Cortex,
@@ -46,6 +48,9 @@ static const char *const AP_ALIAS_RACER[AP_CAP_ROSTER_COUNT] = {
 static const char *const AP_ALIAS_CAPABILITY[AP_CAP_CHAIN_COUNT] = {
 	"BOOST+", "SPEED+", "ACCEL+", "TURN+",
 };
+#define AP_ALIAS_SLIDE "SLIDE+"
+#define AP_ALIAS_FIRE "BLUE FIRE+"
+#define AP_ALIAS_COMBINED "PROGRESSIVE"
 
 // 16 track display names, LevelID-indexed 0..15 -- the same order as
 // ap_author.c's s_levelNames / AP_TrophyName's globalBit table, spelled the
@@ -105,6 +110,29 @@ static inline int AP_ItemDisplayAlias(long long item_id, char *out, int cap)
 	if (idx < 0)
 		return 0; // below native's item space entirely (e.g. a cross-game id)
 
+	// Powerslide and Blue Fire upgrades: one shared item each, then one for every
+	// original racer. The combined items follow the same roster order.
+	{
+		const long long slide = item_id - AP_SLIDE_ITEM_SHARED, fire = item_id - AP_FIRE_ITEM_SHARED;
+		const long long combined = item_id - AP_COMBINED_RACER_ITEM_FIRST;
+		if (slide == 0 || fire == 0)
+		{
+			snprintf(out, (size_t)cap, "%s", fire ? AP_ALIAS_SLIDE : AP_ALIAS_FIRE);
+			return 1;
+		}
+		if ((slide > 0 && slide <= AP_CAP_ROSTER_COUNT) || (fire > 0 && fire <= AP_CAP_ROSTER_COUNT))
+		{
+			const int isFire = fire > 0;
+			snprintf(out, (size_t)cap, "%s %s", AP_ALIAS_RACER[(isFire ? fire : slide) - 1], isFire ? AP_ALIAS_FIRE : AP_ALIAS_SLIDE);
+			return 1;
+		}
+		if (combined >= 0 && combined < AP_COMBINED_RACER_ITEM_COUNT)
+		{
+			snprintf(out, (size_t)cap, "%s " AP_ALIAS_COMBINED, AP_ALIAS_RACER[combined]);
+			return 1;
+		}
+	}
+
 	if (idx >= AP_CAPABILITY_ITEM_FIRST_INDEX &&
 	    idx < AP_CAPABILITY_ITEM_FIRST_INDEX + AP_CAPABILITY_ITEM_COUNT)
 	{
@@ -162,10 +190,134 @@ static inline int AP_ItemDisplayAlias(long long item_id, char *out, int cap)
 		}
 	}
 
-	// Custom-track letters (35021000..395) are deliberately NOT aliased: the seed
-	// carries no display title for a custom slot, so the canonical name is kept.
+	// Custom-track letters are not aliased by number: only their name knows the
+	// track. AP_ItemDisplayAliasNamed shortens them.
 
 	return 0; // character unlocks (123..138), ordinary items, traps, unknown ids
+}
+
+// "Letter C (Toasty Terrace)" is "C: Toasty Terrace", like the retail letters. A
+// glyph can be any letter or digit. Returns 0 for a name of another shape.
+static inline int AP_ItemAliasLetterName(const char *name, char *out, int cap)
+{
+	static const char start[] = "Letter ";
+	const size_t prefix = sizeof start - 1, length = strlen(name);
+	char glyph, track[96];
+	if (length < prefix + 5 || strncmp(name, start, prefix) || strncmp(name + prefix + 1, " (", 2) || name[length - 1] != ')') return 0;
+	glyph = name[prefix];
+	if (length - prefix - 4 >= sizeof track) return 0;
+	memcpy(track, name + prefix + 3, length - prefix - 4); // a copy, `out` may be the name itself
+	track[length - prefix - 4] = '\0';
+	snprintf(out, (size_t)cap, "%c: %s", glyph, track);
+	return 1;
+}
+
+// The same, and also for the letters of custom tracks and the upgrades of a
+// room's custom racers. Call it for a CTR player's item only. Racers' numbers
+// do not name the racer, so that part comes from the item's own name:
+// "Progressive Blue Fire (Emperor Velo XVII)" is "Emperor Velo XVII BLUE FIRE+".
+// A name that does not look like its number keeps its text.
+static inline int AP_ItemDisplayAliasNamed(long long item_id, const char *name, char *out, int cap)
+{
+	static const struct { const char *start, *alias; } kinds[] = {
+		{"", 0}, {"Progressive ", AP_ALIAS_COMBINED}, {"Progressive Boost (", "BOOST+"},
+		{"Progressive Powerslide (", AP_ALIAS_SLIDE}, {"Progressive Blue Fire (", AP_ALIAS_FIRE},
+		{"Progressive Top Speed (", "SPEED+"}, {"Progressive Acceleration (", "ACCEL+"}, {"Progressive Turning (", "TURN+"},
+	};
+	const long long custom = item_id - AP_CUSTOM_RACER_ITEM_BASE;
+	if (AP_ItemDisplayAlias(item_id, out, cap)) return 1;
+	if (!out || cap <= 0 || !name) return 0;
+	if (item_id >= AP_ITEM_BASE && AP_ItemAliasLetterName(name, out, cap)) return 1;
+	if (custom < 0 || custom >= (long long)AP_CUSTOM_RACER_BLOCKS * AP_CUSTOM_RACER_ITEM_STRIDE) return 0;
+	{
+		const int kind = (int)(custom % AP_CUSTOM_RACER_ITEM_STRIDE);
+		size_t start, length;
+		char racer[96];
+		if (kind < AP_CUSTOM_RACER_ITEM_COMBINED || kind >= (int)(sizeof kinds / sizeof kinds[0])) return 0;
+		start = strlen(kinds[kind].start);
+		if (strncmp(name, kinds[kind].start, start)) return 0;
+		length = strlen(name + start);
+		if (kind != AP_CUSTOM_RACER_ITEM_COMBINED && (!length || name[start + --length] != ')')) return 0;
+		if (!length || length >= sizeof racer) return 0;
+		memcpy(racer, name + start, length); // a copy, `out` may be the name itself
+		racer[length] = '\0';
+		snprintf(out, (size_t)cap, "%s %s", racer, kinds[kind].alias);
+		return 1;
+	}
+}
+
+// The message about a combined racer item, "POLAR GETS SUPER PAD FIRE". What the
+// copy brought stays: "GETS" goes first, then words of the gain, then "N. ", then
+// letters of the racer. Returns 0 for any other text. '#' stands for a digit.
+static inline int AP_ItemAliasFitGain(char *text, int room)
+{
+	static const char *const gains[][3] = {
+		{" GETS SUPER PAD FIRE", " SUPER FIRE", " SUP. FIRE"}, {" GETS ALL PAD FIRE", " ALL FIRE", " ALL FIRE"},
+		{" GETS SLIDE BOOST #", " SLIDE BOOST #", " SLIDE #"}, {" GETS BLUE FIRE", " BLUE FIRE", " FIRE"},
+		{" GETS BOOST", " BOOST", " BOOST"}, {" GETS USF", " USF", " USF"}, {" UNLOCKED", " UNLOCKED", " UNLOCKED"},
+	};
+	const int length = (int)strlen(text);
+	const char digit = length ? text[length - 1] : '\0';
+	const int numbered = digit >= '0' && digit <= '9';
+	int i;
+	for (i = 0; i < (int)(sizeof gains / sizeof gains[0]); i++)
+	{
+		int racer = length - (int)strlen(gains[i][0]), size, form = 1;
+		if (racer <= 0 || strncmp(text + racer, gains[i][0], strlen(gains[i][0]) - numbered) ||
+		    (gains[i][0][strlen(gains[i][0]) - 1] == '#') != numbered) continue;
+		if (racer + (int)strlen(gains[i][1]) > room) form = 2;
+		size = (int)strlen(gains[i][form]);
+		if (racer + size > room && racer > 3 && !strncmp(text, "N. ", 3))
+		{
+			racer -= 3;
+			memmove(text, text + 3, (size_t)racer);
+		}
+		if (racer + size > room)
+		{
+			racer = room - size;
+			if (racer < 2) return 1;
+			text[racer - 1] = '.';
+		}
+		memcpy(text + racer, gains[i][form], (size_t)size + 1);
+		if (numbered) text[racer + size - 1] = digit;
+		return 1;
+	}
+	return 0;
+}
+
+// Make a racer's upgrade fit `room` glyphs without losing which upgrade it is.
+// Blue Fire gives up its first word, then the racer loses letters:
+// "DINGODILE BLUE FIRE+" is "DINGODI. FIRE+" in 14. A combined item keeps "PROG+".
+// A numbered custom track keeps its number, "C: TRACK 12". Other text stays as it is.
+static inline void AP_ItemAliasFit(char *text, int room)
+{
+	static const struct { const char *kind, *fit; } kinds[] = {
+		{" BOOST+", " BOOST+"}, {" " AP_ALIAS_SLIDE, " " AP_ALIAS_SLIDE}, {" " AP_ALIAS_FIRE, " FIRE+"}, {" SPEED+", " SPEED+"},
+		{" ACCEL+", " ACCEL+"}, {" TURN+", " TURN+"}, {" " AP_ALIAS_COMBINED, " PROG+"},
+	};
+	static const char numbered[] = ": CUSTOM TRACK ";
+	const int length = (int)strlen(text);
+	int i;
+	if (length <= room || AP_ItemAliasFitGain(text, room)) return;
+	if (!strncmp(text + 1, numbered, sizeof numbered - 1))
+	{
+		memmove(text + 3, text + 10, (size_t)length - 9); // without "CUSTOM "
+		return;
+	}
+	for (i = 0; i < (int)(sizeof kinds / sizeof kinds[0]); i++)
+	{
+		const char *kind = kinds[i].fit;
+		int racer = length - (int)strlen(kinds[i].kind);
+		if (racer <= 0 || strcmp(text + racer, kinds[i].kind)) continue;
+		if (racer + (int)strlen(kind) > room)
+		{
+			racer = room - (int)strlen(kind);
+			if (racer < 2) return;
+			text[racer - 1] = '.';
+		}
+		memcpy(text + racer, kind, strlen(kind) + 1);
+		return;
+	}
 }
 
 #endif // CTR_AP

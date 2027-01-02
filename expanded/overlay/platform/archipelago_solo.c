@@ -130,6 +130,11 @@ const char *ArchipelagoSolo_Error(void)
 	return *AP_Solo_SessionError() ? AP_Solo_SessionError() : "This solo room could not be started.";
 }
 
+int ArchipelagoSolo_Port(void)
+{
+	return s_solo.bound ? AP_Solo_LivePort() : 0;
+}
+
 void ArchipelagoSolo_Leave(void)
 {
 	memset(&s_solo, 0, sizeof(s_solo));

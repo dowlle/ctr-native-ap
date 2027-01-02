@@ -329,7 +329,7 @@ static void win_garage(int boss, int goal)
 	Cross(0);
 	PlayLevel_EndRace(&game, false);
 	char sent[160];
-	REQUIRE(ArchipelagoSession_SentLine(0, sent, sizeof(sent)) >= 1 && *sent);
+	REQUIRE(ArchipelagoSession_SentLine(0, sent, sizeof(sent), sizeof(sent)) >= 1 && *sent);
 	fprintf(stderr, "[TEST] results: %s\n", sent);
 	wait_for(35011100 + boss);
 	for (int i = 0; i < 50; ++i) { poll(); }

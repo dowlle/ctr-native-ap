@@ -5,7 +5,7 @@
 #include <platform/custom-tracks/native_track_registry.c>
 #include <game/adventure-rules/ArchipelagoVenue.c>
 
-enum { TEST_SOURCE = 6, RELIC_SOURCE = 7 };
+enum { TEST_SOURCE = 6, RELIC_SOURCE = 7, SPLIT_MAIN = 8, SPLIT_RELIC = 9 };
 static uint64_t s_epoch = 5;
 static bool s_planOk = true;
 static const char *s_exactLev;
@@ -32,14 +32,14 @@ const char *ap_xvenue_title(int source) { return source == AP_XVENUE_CORTEX ? "C
 int ap_xvenue_pin_of(int source, ap_xvenue_pin *pin)
 {
 	*pin = (ap_xvenue_pin){.source = source, .room_identity = 77, .plan_epoch = s_epoch,
-	                       .lev_bytes = source == AP_XVENUE_CORTEX ? 6 : 4, .vrm_bytes = 4};
+	                       .lev_bytes = (source == AP_XVENUE_CORTEX || source == SPLIT_MAIN) ? 6 : 4, .vrm_bytes = 4};
 	return 1;
 }
 int ap_xvenue_check_files(const ap_xvenue_pin *pin, const char *lev, const char *vrm, char *why, size_t size)
 {
 	(void)vrm;
 	s_fileChecks++;
-	if (pin->source == AP_XVENUE_CORTEX) { return 1; }
+	if (pin->source == AP_XVENUE_CORTEX || pin->source == SPLIT_MAIN) { return 1; }
 	const bool exact = s_exactLev != NULL && strcmp(lev, s_exactLev) == 0;
 	if (!exact) { snprintf(why, size, "edition"); }
 	return exact;
@@ -49,6 +49,9 @@ int ap_xvenue_check_bytes(const ap_xvenue_pin *pin, int role, const void *data, 
 	if (pin->source == AP_XVENUE_CORTEX && role == AP_XVENUE_LEV) { return bytes == 6 && memcmp(data, "longer", 6) == 0; }
 	return bytes == 4 && memcmp(data, role == AP_XVENUE_VRM ? "vrm!" : "lev!", 4) == 0;
 }
+
+int ap_xvenue_fallback_music(int source, int oxide_final) { return source * 2 + oxide_final; }
+int ap_xvenue_offline_music(const char *key) { return (int)strlen(key); }
 
 static void WriteFile(const char *path, const char *text)
 {
@@ -156,6 +159,49 @@ int main(void)
 	s_arcade = false;
 	s_uses[TEST_SOURCE] = s_uses[AP_XVENUE_CORTEX] = 0;
 	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry) && ArchipelagoVenue_Level(TEST_SOURCE) == -1, "a Relic Race needs no computer racers");
+
+	CTR_TEST_SECTION("music");
+	s_arcade = true;
+	memset(s_uses, 0, sizeof(s_uses));
+	s_uses[RELIC_SOURCE] = AP_XVENUE_RELIC;
+	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry), "a room with a package's Relic Race");
+	CTR_TEST_CHECK_EQ(ArchipelagoVenue_FallbackMusic(levels[2], false), RELIC_SOURCE * 2, "a raced track is asked for by its source");
+	CTR_TEST_CHECK_EQ(ArchipelagoVenue_FallbackMusic(levels[2], true), RELIC_SOURCE * 2 + 1, "with the Final Challenge");
+	CTR_TEST_CHECK(ArchipelagoVenue_FallbackMusic(levels[0], false) == -1 && ArchipelagoVenue_FallbackMusic(3, false) == -1 &&
+	               ArchipelagoVenue_FallbackMusic(-1, false) == -1, "no other level gets one from the room");
+	CTR_TEST_CHECK_EQ(ArchipelagoVenue_PairedSong(levels[2]), -1, "a level never borrows from itself");
+	CTR_TEST_CHECK_EQ(ArchipelagoVenue_OfflineMusic("abc"), 3, "outside a room the identity decides");
+	s_uses[RELIC_SOURCE] = 0;
+	s_uses[SPLIT_RELIC] = AP_XVENUE_RELIC;
+	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry) && ArchipelagoVenue_PairedSong(levels[2]) == levels[0],
+	               "a separate Relic Race can use its own package's main song");
+	CTR_TEST_CHECK(ArchipelagoVenue_Level(SPLIT_MAIN) == -1 && ArchipelagoVenue_PairedSong(levels[0]) == -1,
+	               "song lookup does not unlock the main track or reverse the mapping");
+	s_disabled = "local:a";
+	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry) && ArchipelagoVenue_PairedSong(levels[2]) == -1,
+	               "an unavailable main track never blocks the Relic Race");
+	s_disabled = NULL;
+	s_uses[SPLIT_MAIN] = AP_XVENUE_RACE;
+	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry) && ArchipelagoVenue_PairedSong(levels[2]) == levels[0],
+	               "when both are raced the main song still applies");
+	s_epoch++;
+	CTR_TEST_CHECK_EQ(ArchipelagoVenue_PairedSong(levels[2]), -1, "no song from a stale plan");
+	s_uses[SPLIT_MAIN] = s_uses[SPLIT_RELIC] = 0;
+	s_uses[AP_XVENUE_CORTEX_RELIC] = AP_XVENUE_RELIC;
+	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry) && ArchipelagoVenue_Level(AP_XVENUE_CORTEX_RELIC) == levels[2], "Cortex Vortex as a Relic Race alone");
+	CTR_TEST_CHECK(ArchipelagoVenue_Level(AP_XVENUE_CORTEX) == -1 && !ArchipelagoVenue_LoadAllowed(levels[0], false, "longer", 6),
+	               "does not open its main track");
+	CTR_TEST_CHECK_EQ(ArchipelagoVenue_PairedSong(levels[2]), levels[0], "but may take its song");
+	CTR_TEST_CHECK(ArchipelagoVenue_PairedSong(levels[0]) == -1 && ArchipelagoVenue_PairedSong(levels[1]) == -1 && ArchipelagoVenue_PairedSong(-1) == -1,
+	               "and no other level may");
+	s_disabled = "local:a";
+	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry) && ArchipelagoVenue_Missing(&count) && count == 0 && ArchipelagoVenue_PairedSong(levels[2]) == -1,
+	               "a main track that is not installed is no refusal");
+	s_disabled = NULL;
+	s_uses[AP_XVENUE_CORTEX] = AP_XVENUE_RACE;
+	CTR_TEST_CHECK(ArchipelagoVenue_Resolve(registry) && ArchipelagoVenue_PairedSong(levels[2]) == levels[0], "both races in one room share the song");
+	s_epoch++;
+	CTR_TEST_CHECK(ArchipelagoVenue_PairedSong(levels[2]) == -1 && ArchipelagoVenue_FallbackMusic(levels[2], false) == -1, "a changed plan ends both");
 
 	NativeTrackRegistry_Destroy(registry);
 	SDL_RemovePath(good);

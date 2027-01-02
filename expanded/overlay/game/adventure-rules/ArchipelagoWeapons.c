@@ -129,7 +129,7 @@ void APWeapons_Use(struct Driver *driver, int heldItemID)
 		if (APWeapons_OpenUse(codes[i]))
 		{
 			HostSentAdd(codes[i]);
-			ap_net_send_location(codes[i]);
+			HostSendCheck(codes[i]);
 		}
 	}
 }

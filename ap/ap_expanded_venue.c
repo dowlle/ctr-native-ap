@@ -6,6 +6,7 @@
 #include "ap_content_capability.h"
 #include "ap_box_seat_logic.h"
 #include "ap_content_modes.h"
+#include "ap_fallback_music.h"
 #include "ap_placed_letters.h"
 #include "ap_seedcfg.h"
 #include "../include/platform/native_sha256.h"
@@ -182,6 +183,21 @@ const char *ap_xvenue_title(int source)
     return !pkg ? "Custom track" : pkg->display_name[0] ? pkg->display_name : pkg->content_id;
 }
 
+int ap_xvenue_fallback_music(int source, int oxide_final)
+{
+    ap_xvenue_pin pin;
+    if (!ap_xvenue_pin_of(source, &pin)) return -1;
+    // A separate Relic pair shares the key of its track, and so its song.
+    if (source < AP_XVENUE_CORTEX) return CustomMusic_FallbackPick(pin.room_identity, ap_content_plan_package(source / 2)->id);
+    return oxide_final ? CustomMusic_FallbackPick(0, CTR_CFG_CORTEX_LEV_SHA256)
+                       : CustomMusic_FallbackPick(pin.room_identity, "cortex_vortex");
+}
+
+int ap_xvenue_offline_music(const char *key)
+{
+    return key && *key ? CustomMusic_FallbackPick(0, key) : -1;
+}
+
 int ap_xvenue_pin_of(int source, ap_xvenue_pin *pin)
 {
     const ctr_content_package *pkg = NULL;
@@ -210,17 +226,51 @@ int ap_xvenue_pin_of(int source, ap_xvenue_pin *pin)
     return 1;
 }
 
+/* A reconnect checks every installed track again inside one frame. Files the
+ * file system says are untouched keep the report of their last full reading;
+ * the caller still holds that report against the pin of the room. The loader
+ * hashes the bytes it hands to the game either way (ap_xvenue_check_bytes). */
+static int ap_xvenue_read_files(int source, const char *lev, const char *vrm, struct CustomContentVerification *report, char *error, size_t size)
+{
+    static struct {
+        int valid;
+        char path[2][512];
+        struct CustomContentFileStamp stamp[2];
+        struct CustomContentVerification report;
+    } known[AP_XVENUE_SOURCES];
+    struct CustomContentFileStamp before[2], after[2];
+    const int stamped = CustomContentVerify_Stamp(lev, &before[0]) && CustomContentVerify_Stamp(vrm, &before[1]);
+    if (stamped && known[source].valid && !strcmp(known[source].path[0], lev) && !strcmp(known[source].path[1], vrm) &&
+        !memcmp(known[source].stamp, before, sizeof before)) {
+        *report = known[source].report;
+        return 1;
+    }
+    known[source].valid = 0;
+    if (!CustomContentVerify_Files(lev, vrm, report, error, size)) return 0;
+    if (stamped && before[0].settled && before[1].settled && strlen(lev) < sizeof known[source].path[0] &&
+        strlen(vrm) < sizeof known[source].path[1] && CustomContentVerify_Stamp(lev, &after[0]) &&
+        CustomContentVerify_Stamp(vrm, &after[1]) && !memcmp(before, after, sizeof before)) {
+        strcpy(known[source].path[0], lev);
+        strcpy(known[source].path[1], vrm);
+        memcpy(known[source].stamp, before, sizeof before);
+        known[source].report = *report;
+        known[source].valid = 1;
+    }
+    return 1;
+}
+
 int ap_xvenue_check_files(const ap_xvenue_pin *pin, const char *lev, const char *vrm, char *why, size_t size)
 {
     struct CustomContentVerification report, supplied;
     const ctr_content_package *pkg = pin && pin->source >= 0 && pin->source < AP_XVENUE_CORTEX
                                          ? ap_content_plan_package(pin->source / 2) : NULL;
     char error[160] = "";
-    if (!pin || !lev || !vrm || (!pkg && pin->source < AP_XVENUE_CORTEX) || !ap_content_plan_active() || pin->plan_epoch != ap_content_plan_epoch() ||
+    if (!pin || !lev || !vrm || pin->source < 0 || pin->source >= AP_XVENUE_SOURCES ||
+        (!pkg && pin->source < AP_XVENUE_CORTEX) || !ap_content_plan_active() || pin->plan_epoch != ap_content_plan_epoch() ||
         pin->room_identity != ap_content_plan_room_identity())
         return ap_xvenue_no(why, size, "the room changed");
     memset(&report, 0, sizeof report);
-    if (!CustomContentVerify_Files(lev, vrm, &report, error, sizeof error))
+    if (!ap_xvenue_read_files(pin->source, lev, vrm, &report, error, sizeof error))
         return ap_xvenue_no(why, size, error[0] ? error : "the track files failed the structural check");
     if (report.levBytes != pin->lev_bytes || report.vrmBytes != pin->vrm_bytes ||
         !NativeSha256_HexEquals(pin->lev_sha256, report.levSha256) ||

@@ -24,6 +24,11 @@ void ap_net_send_location(long long code)
 	CTR_TEST_CHECK(ap_net_location_exists(code) && !ap_net_location_checked(code), "guard duplicate and absent checks");
 	sent |= 1u << (code - 35016000);
 }
+// No scout here, so a sent check has no recipient to announce.
+int ap_net_self_slot(void) { return 1; }
+int ap_net_player_is_ctr(int player) { (void)player; return 0; }
+int ap_net_scout_text(long long code, char *item, int n, char *owner, int m) { (void)code; (void)item; (void)n; (void)owner; (void)m; return 0; }
+int ap_net_scout_known(long long code, long long *item, int *player, unsigned *flags) { (void)code; (void)item; (void)player; (void)flags; return 0; }
 int ap_xroute_boss_id(const ap_xroute *route) { return route->garage == 4 && route->route_code == 35011105 ? 5 : route->garage; }
 int ap_xroute_is_live(ap_xroute_session *s, const ap_xroute *route)
 {

@@ -272,6 +272,11 @@ Credit the artist as "JurnthReinal" and by no other name.
 License (contributed art): CC BY-NC 4.0, as a derivative of the icon below.
 License (icon design): CC BY-NC 4.0.
 
+## Oxide podium win by Anzu
+
+Anzu created the Oxide victory model and animation. CTR Archipelago uses
+`oxide_podium_win.ctr` and `oxide_podium_win.vrm` with permission and credit.
+
 ## Cortex Vortex track (AP build only)
 
 Paths: `assets/tracks/cortex-vortex/CVortex Arcade All.lev`,

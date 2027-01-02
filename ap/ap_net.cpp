@@ -968,6 +968,11 @@ public:
 		if (game == "Crash Team Racing") ctr_checksum = checksum;
 		return DefaultDataPackageStore::load(game, checksum, data);
 	}
+	// #147: a reconnect keeps the packages already in memory.
+	void current(const std::string &game, const std::string &checksum) override
+	{
+		if (game == "Crash Team Racing") ctr_checksum = checksum;
+	}
 };
 static RefusalDataPackageStore g_refusal_store;
 
@@ -2869,6 +2874,7 @@ static void ap_discovery_flush()
 	});
 }
 extern "C" int ap_net_discovered(int id) { return g_discovery.has(id) ? 1 : 0; }
+extern "C" int ap_net_discoveries_ready(void) { return !ap_content_plan_hidden()->present || g_discovery.ready; }
 extern "C" void ap_net_discover(int id)
 {
 	if (g_discovery.key.empty() || !g_discovery.record(id)) return;

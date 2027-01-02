@@ -279,6 +279,7 @@ int AP_Solo_SetPassword(const char *password);
 int AP_Solo_SessionStart(const char *roomId);
 int AP_Solo_SessionStartPlayer(const char *roomId, const char *player);
 int AP_Solo_SessionState(void);
+int AP_Solo_LivePort(void);               /* the live session's 127.0.0.1 port, 0 in any other state */
 const char *AP_Solo_SessionError(void);
 const char *AP_Solo_SessionRoom(void);
 void AP_Solo_SessionStop(void);           /* /save, /exit, then end the child */

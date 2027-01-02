@@ -392,7 +392,7 @@ int ArchipelagoSession_Hit(struct Driver *victim, int damageType, struct Driver 
 		const int custom = racer - AP_CUSTOM_RACER_FIRST;
 		if (!HostCustomOpen(custom)) { return 0; }
 		HostSentAdd(ctr_cfg.custom_racer_item[custom]);
-		ap_net_send_location(ctr_cfg.custom_racer_item[custom]);
+		HostSendCheck(ctr_cfg.custom_racer_item[custom]);
 		s_ap.hit.customSent[custom] = true;
 		return 1;
 	}
@@ -400,7 +400,7 @@ int ArchipelagoSession_Hit(struct Driver *victim, int damageType, struct Driver 
 	const long code = hit->locations[id];
 	if (code <= 0 || (s_ap.hit.sent & (1u << id)) || !ap_net_location_exists(code) || HostChecked(code)) { return 0; }
 	HostSentAdd(code);
-	ap_net_send_location(code);
+	HostSendCheck(code);
 	s_ap.hit.sent |= 1u << id;
 	return 1;
 }

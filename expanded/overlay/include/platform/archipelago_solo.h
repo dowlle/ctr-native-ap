@@ -15,6 +15,9 @@ enum ArchipelagoSoloState { AP_SOLO_HOST_STARTING, AP_SOLO_HOST_READY, AP_SOLO_H
 struct ArchipelagoSoloEndpoint { char uri[64], player[AP_CARD_PLAYER], password[AP_CARD_PASSWORD]; };
 enum ArchipelagoSoloState ArchipelagoSolo_Start(const struct APProfile *profile, const char *password, struct ArchipelagoSoloEndpoint *endpoint);
 const char *ArchipelagoSolo_Error(void);
+// The 127.0.0.1 port of the open solo room, for an external tracker. 0 while it
+// starts, restarts or stops, and in a hosted room.
+int ArchipelagoSolo_Port(void);
 // Any other room, and leaving the slot. The server saves before it exits.
 void ArchipelagoSolo_Leave(void);
 void ArchipelagoSolo_Frame(void);

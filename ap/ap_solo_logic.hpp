@@ -53,6 +53,7 @@ struct APSoloEvent
 	std::string message;    // error
 	std::string option;     // error: the option to highlight, may be empty
 	int port = 0;           // ready / error running
+	std::string portSource; // ready: "fixed", "windows", or empty from an older runtime
 	std::string password;   // ready
 	std::string seedName;   // ready
 	std::string slot;       // ready
@@ -147,6 +148,7 @@ static inline APSoloEvent AP_SoloParseLine(const std::string &line)
 	{
 		ev.kind = AP_SOLO_EV_READY;
 		ev.port = AP_SoloJsonInt(obj, "port", 0);
+		ev.portSource = AP_SoloJsonString(obj, "port_source");
 		ev.password = AP_SoloJsonString(obj, "password");
 		ev.seedName = AP_SoloJsonString(obj, "seed_name");
 		ev.slot = AP_SoloJsonString(obj, "slot");
@@ -200,13 +202,25 @@ static inline bool AP_SoloRoomIdValid(const std::string &id)
 }
 
 // The solo server's port range (design: above the 38281 to 38300 range of
-// the hosted test servers). A ready line naming another port is not dialed.
+// the hosted test servers). Windows can refuse this whole range. The runtime
+// then takes a port from Windows and says so in the ready line. A ready line
+// naming any other port is not dialed.
 #define AP_SOLO_PORT_FIRST 38301
 #define AP_SOLO_PORT_LAST 38320
+#define AP_SOLO_WINDOWS_PORT_FIRST 49152
+#define AP_SOLO_WINDOWS_PORT_LAST 65535
 
 static inline bool AP_SoloPortAllowed(int port)
 {
 	return port >= AP_SOLO_PORT_FIRST && port <= AP_SOLO_PORT_LAST;
+}
+
+// `source` is the ready line's port_source, empty when it has none.
+static inline bool AP_SoloReadyPortAllowed(int port, const std::string &source, bool windows)
+{
+	if (AP_SoloPortAllowed(port))
+		return true;
+	return windows && source == "windows" && port >= AP_SOLO_WINDOWS_PORT_FIRST && port <= AP_SOLO_WINDOWS_PORT_LAST;
 }
 
 // Check journal record: "<code> <code>\n", the location id written twice. A
@@ -317,6 +331,8 @@ static inline std::string AP_SoloErrorText(const std::string &kind, const std::s
 		return AP_SoloRuntimeProblemText(true, true, true, false); // the wrapper found it gone after the early check
 	if (kind == "runtime" || kind == "internal" || kind == "start")
 		return "Solo runtime is damaged. Reinstall or update the client.";
+	if (kind == "slow") // the client's own: the server runs, but was not ready in time
+		return "The solo server took too long to start. Try again.";
 	if (kind == "fill" || kind == "generate")
 		return "This combination could not be generated. Try again or change options.";
 	if (kind == "timeout")

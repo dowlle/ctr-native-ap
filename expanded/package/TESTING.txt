@@ -1,12 +1,12 @@
-CTR Archipelago 0.4.0-alpha5
-ALPHA 5 | TESTING ONLY
+CTR Archipelago 0.4.0-alpha6
+ALPHA 6 | TESTING ONLY
 
 Keep your current installation and saves separate. Report any issue that
 blocks progress with the seed, mode, OS and steps to reproduce it.
 
 A short first session
 
-1. Check that the game shows alpha5. Start a fresh Quick room.
+1. Check that the game shows alpha6. Start a fresh Quick room.
    Open the AP credits with R2. Can you read both pages on your display?
 2. Win a Trophy Race. Check the reward text along the bottom of the
    results screen, especially on a 16:10 display.
@@ -24,6 +24,14 @@ Custom tracks
 Finish a race on a custom track without a finish camera. Check the map
 and the results screen. If you have a track without AI paths, try a
 Time Trial rematch and keep driving after the recorded ghost finishes.
+
+Missing tracks
+Join a room with custom tracks you do not have. This Seed opens. Press R1
+to look them all up, then confirm once to download them. Back stops after
+the current track. Review and install, then join again. Tracks that Saphi
+or their author does not offer stay listed.
+To import your own files, use one folder per track. Keep the race and
+Relic files of a split track in separate folders.
 
 Music and menus
 Visit Music and Archipelago under Manage. Check that changing one song
@@ -80,6 +88,12 @@ Other things to watch for
   this package, check the missing-track warning. No extra downloads needed.
 - Recording, lap sharing and Discord Status are optional. Review the
   settings before enabling them. There is no automatic updater.
+- To use another name in saved AI laps, turn on Save AI Laps Locally once,
+  close the game and edit nav_driver_name in ap-navpaths/record.ini. Leave
+  it empty to use your slot name. Laps outside a room are then Anonymous.
+- A new name does not change credit you already chose for shared laps.
+  Auto-Share New AI Laps then shows OLD NAME. Turn it off and on to be
+  asked again. Turning it off clears laps still waiting to send.
 
 Reporting a bug
 Send the build number, operating system, preset or YAML, seed if known,

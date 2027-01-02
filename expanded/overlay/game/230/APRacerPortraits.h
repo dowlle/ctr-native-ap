@@ -158,9 +158,11 @@ static void APRacer_DrawStats(int racer, u32 *ot)
 	struct ArchipelagoKartPreview p;
 	ArchipelagoKart_Preview(racer, &p);
 	char engine[64], limit[64] = "UNAVAILABLE";
-	if (p.boost >= 0)
+	if (p.boost == 0) { snprintf(limit, sizeof(limit), "NO BOOST"); }
+	else if (p.boost > 0)
 	{
-		snprintf(limit, sizeof(limit), "BOOST %s   SLIDES %d", ArchipelagoKart_BoostName(p.boost), p.slides);
+		// The class beside it needs the rest of the line.
+		snprintf(limit, sizeof(limit), "%s, %d SLIDE%s", ArchipelagoKart_BoostName(p.boost), p.slides, p.slides == 1 ? "" : "S");
 	}
 	const int width = FULLSCREEN_MENU_VALUE_X - FULLSCREEN_MENU_LABEL_X - 12 - DecalFont_GetLineWidth(limit, FONT_SMALL);
 	ContentText_Fit(engine, sizeof(engine), UI_EngineStats_ClassName(ArchipelagoKart_Class(racer)), width, FONT_SMALL);

@@ -4,6 +4,7 @@
 #ifdef CTR_CUSTOM_TRACKS
 
 #include <stddef.h>
+#include <stdint.h>
 #include <platform/native_sha256.h>
 
 #define CTR_CCV_MODE_COUNT 5
@@ -115,6 +116,15 @@ int CustomContentVerify_ValidateLoadablePair(struct CustomContentOwnedPair *pair
 	                                          char *error, size_t errorBytes);
 
 // Convenience API for the reporting CLI: acquire, analyze, and validate.
+/* Identity of a file on disk without reading it. `changed` is the time the file
+   system itself records and programs cannot set. `settled` is 0 while a further
+   write could still carry the same time. */
+struct CustomContentFileStamp {
+	uint64_t device, file, size, modified, changed;
+	uint64_t settled;
+};
+/* 0 when the path is not a regular file or the file system keeps no change time. */
+int CustomContentVerify_Stamp(const char *path, struct CustomContentFileStamp *out);
 int CustomContentVerify_Files(const char *levPath, const char *vrmPath,
 	                           struct CustomContentVerification *out,
 	                           char *error, size_t errorBytes);

@@ -3,6 +3,7 @@
 #include <ap_navrec.h>
 #endif
 #include "AdventureSession.h"
+#include "ArchipelagoSession.h"
 #include "ArchipelagoShop.h"
 #include <ap_net.h>
 #include <ap_seedcfg.h>
@@ -32,7 +33,7 @@ enum
 	RECEIPT_GROWTH = 64,
 	ITEM_TEXT_CAPACITY = 40,
 	PLAYER_TEXT_CAPACITY = 24,
-	RAW_TEXT_CAPACITY = 64,
+	RAW_TEXT_CAPACITY = 128,
 };
 
 struct HeldReceipt
@@ -163,7 +164,7 @@ static enum ArchipelagoShopRowState RowState(const AP_WumpaShopSlot *slot)
 
 static void DescribeItem(struct ArchipelagoShopRow *row)
 {
-	char rawItem[RAW_TEXT_CAPACITY], rawPlayer[RAW_TEXT_CAPACITY];
+	char rawItem[RAW_TEXT_CAPACITY] = "", rawPlayer[RAW_TEXT_CAPACITY];
 	char item[ITEM_TEXT_CAPACITY] = "", player[PLAYER_TEXT_CAPACITY] = "";
 	long long itemID = 0;
 	int owner = -1;
@@ -183,8 +184,14 @@ static void DescribeItem(struct ArchipelagoShopRow *row)
 
 	const bool foreign = owner != ap_net_self_slot();
 	const bool foreignTrap = foreign && (flags & AP_ITEM_FLAG_TRAP) != 0 && ctr_cfg.shop_trap_items != AP_SHOP_TRAPS_OFF;
-	char alias[ITEM_TEXT_CAPACITY];
-	if (!foreignTrap && AP_ItemDisplayAlias(itemID, alias, sizeof(alias))) { FontText(alias, item, sizeof(item)); }
+	char alias[RAW_TEXT_CAPACITY];
+	// Another game may use the same numbers for something else.
+	if (!foreignTrap && (!foreign || ap_net_player_is_ctr(owner)) && AP_ItemDisplayAliasNamed(itemID, rawItem, alias, sizeof(alias)))
+	{
+		// Fit the alias before shortening the item field, keeping its upgrade suffix.
+		AP_ItemAliasFit(alias, ITEM_TEXT_CAPACITY - 1);
+		FontText(alias, item, sizeof(item));
+	}
 
 	char disguise[AP_SHOP_TRAP_NAME_CAP];
 	row->flags = AP_ShopTrapDisplay(ctr_cfg.shop_trap_items, ctr_cfg.shop_trap_items_salt, ctr_cfg.trap_display,
@@ -264,6 +271,7 @@ static void SettlePurchase(void)
 	s_shop.outcome = ap_net_wumpa_bought(s_shop.buying) ? ARCHIPELAGO_SHOP_OUTCOME_BOUGHT : ARCHIPELAGO_SHOP_OUTCOME_NOT_BOUGHT;
 	s_shop.settled = s_shop.buying;
 	s_shop.buying = NO_PURCHASE;
+	if (s_shop.outcome == ARCHIPELAGO_SHOP_OUTCOME_BOUGHT) { ArchipelagoSession_CheckSent(s_shop.settled); }
 }
 
 // ---- Hints ----

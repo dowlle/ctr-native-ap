@@ -39,6 +39,7 @@ class DefaultDataPackageStore
 public:
 	virtual ~DefaultDataPackageStore() = default;
 	virtual bool load(const std::string &, const std::string &, nlohmann::json &) { return false; }
+	virtual void current(const std::string &, const std::string &) {}
 };
 
 class APClient

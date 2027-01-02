@@ -19,6 +19,7 @@ void BOTS_Driver_Convert(struct Driver *driver) { driver->actionsFlagSet |= ACTI
 bool Chaos_ConsumeTeleportLapCrossing(const struct Driver *driver) { (void)driver; return false; }
 void Chaos_PublishEffects(void) {}
 void Chaos_Reset(void) {}
+void CAM_ResetDemoCamera(void) {}
 b32 GAMEPROG_CheckGhostsBeaten(s32 ghostID) { (void)ghostID; return false; }
 int GAMEPROG_CustomSaveGhost(int levelID, const struct GhostHeader *ghost) { (void)levelID; (void)ghost; return 0; }
 void GAMEPROG_CustomSaveHighScore(int levelID) { (void)levelID; }

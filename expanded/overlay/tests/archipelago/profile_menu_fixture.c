@@ -8,12 +8,21 @@
 #define FullScreenMenu_DrawRowHighlight(...) ((void)0)
 #define FullScreenMenu_BeginRowDraw(selected) ((void)(selected))
 #define FullScreenMenu_CallDrawRow(draw,context,row,y,selected,ot) (draw)(context,row,y,selected,ot)
-#define FullScreenMenu_DrawRowLabelEnabled(label,enabled,y,ot) do { (void)(label); (void)(y); } while(0)
-#define FullScreenMenu_DrawFrame(...) ((void)0)
+// Every small text drawn, with its row and its ends in the 432 wide page.
+static struct { char text[128]; int y, left, right; } drawn[160];
+static int drawnCount, letterWidth = 13; // 13 at 4:3 and 11 at 16:10
+enum { DRAWN_LEFT, DRAWN_CENTER, DRAWN_RIGHT };
+static void Drawn(const char *text, int y, int side);
+#define FullScreenMenu_DrawRowLabelEnabled(label,enabled,y,ot) Drawn(label,y,DRAWN_LEFT)
+static int frameCenter = 0x6C, frameEnd; // half rows below the middle of the screen
+#define FULLSCREEN_MENU_CENTER_Y 0x6C
+#define FULLSCREEN_MENU_ROW_SPACING 14
+#define FullScreenMenu_SetCenterY(y) ((void)(frameCenter = (y)))
+#define FullScreenMenu_DrawFrame(n) ((void)(frameEnd = (n) + (frameCenter - FULLSCREEN_MENU_CENTER_Y) / 7))
 #define FULLSCREEN_MENU_CONTENT_W 0x1C0
 #define FULLSCREEN_MENU_ROW_PADDING 8
 #define FULLSCREEN_MENU_MAX_VISIBLE_ROWS 11
-#define FullScreenMenu_DrawValueTextColored(text,y,color,ot) ((void)(ot))
+#define FullScreenMenu_DrawValueTextColored(text,y,color,ot) do { (void)(ot); Drawn(text,y,DRAWN_RIGHT); } while (0)
 #define FullScreenMenu_HeldRepeat(held,mask) ((void)(held), 0)
 #define FullScreenMenu_NavWithRepeat(tapped,held) (tapped)
 #define FullScreenMenu_PlayMoveSound() ((void)0)
@@ -26,7 +35,17 @@
 #define FullScreenMenu_Confirm(t) ((t) & BTN_CROSS)
 #define ContentMenu_DrawNotice(notice,ot) do { (void)(notice); (void)(ot); } while (0)
 #include <text/content_text.h>
-s32 DecalFont_GetLineWidth(char *text, s16 font) { (void)font; return (int)strlen(text) * 13; }
+s32 DecalFont_GetLineWidth(char *text, s16 font) { (void)font; return (int)strlen(text) * letterWidth; }
+static void Drawn(const char *text, int y, int side)
+{
+	if (drawnCount == (int)len(drawn)) { return; }
+	const int width = DecalFont_GetLineWidth((char *)text, FONT_SMALL);
+	const int left = side == DRAWN_LEFT ? 0 : side == DRAWN_RIGHT ? 432 - width : (432 - width) / 2;
+	snprintf(drawn[drawnCount].text, sizeof(drawn[0].text), "%s", text);
+	drawn[drawnCount].y = y;
+	drawn[drawnCount].left = left;
+	drawn[drawnCount++].right = left + width;
+}
 static char editPreview[256];
 #define FullScreenMenu_DrawEditableValue(text,w,y,ot) do { snprintf(editPreview,sizeof editPreview,"%s",text); } while (0)
 #define FullScreenMenu_DrawValueText(text,y,ot) do { (void)(ot); if ((y)==0) { snprintf(addressText, sizeof(addressText), "%s", text); } } while(0)
@@ -35,7 +54,7 @@ static char editPreview[256];
 #define NativeTextEdit_BeginForGame(...) 1
 #define NativeTextEdit_Value() entered
 #define LANG_GetString(index) "ARCHIPELAGO"
-#define DecalFont_DrawLineOT(...) ((void)0)
+#define DecalFont_DrawLineOT(text,x,y,font,color,ot) do { (void)(color); (void)(ot); if ((font) == FONT_SMALL) { Drawn(text,y,DRAWN_CENTER); } } while (0)
 #define SelectProfile_DrawAdvProfile(...) ((void)0)
 #define SelectProfile_ToggleMode(...) ((void)++profileOpens)
 #define SelectProfile_Destroy() ((void)++profileCloses)
@@ -53,8 +72,22 @@ static int connections;
 static bool refused;
 static int profileOpens, profileCloses, contentOpens, contentUpdates, contentResets;
 static bool contentOpen;
-static void MM_ContentImport_ReviewSeedFolder(const char *path);
+struct NativeContentImportFolder { char path[1024]; const char *title, *author; bool relic; };
+static void MM_ContentImport_ReviewSeedFolders(const struct NativeContentImportFolder *folders, int count);
 #include <game/230/MM_Archipelago.c>
+static bool offerSharing;
+static int reviewLaps, reviewRelics;
+bool ArchipelagoReports_ShouldOffer(void) { return offerSharing; }
+void ArchipelagoReports_DismissOffer(void) { offerSharing = false; }
+void ArchipelagoReports_Review(enum APShare share)
+{
+	if (share == AP_SHARE_AI) { ++reviewLaps; }
+	if (share == AP_SHARE_RELICS) { ++reviewRelics; }
+}
+const char *ArchipelagoReports_Value(enum APShare share)
+{
+	return share == AP_SHARE_AI && reviewLaps ? "ANONYMOUS" : "OFF";
+}
 #include "menu_hosts_fixture.c"
 static int creditsReaders;
 const struct NativeCredits *NativeCredits_LoadText(void)
@@ -67,16 +100,28 @@ const struct NativeCredits *NativeCredits_LoadText(void)
 void NativeCredits_Release(void) { --creditsReaders; }
 
 
-static int seedLookups, seedDownloads, seedReviews;
-void APSeedImport_Update(struct APSeedImport *job, const struct APSeedRequirement *r, bool lookup, bool confirm)
+static int seedLookups, seedDownloads, seedReviews, seedBatch, seedStops;
+int APSeedImport_Folders(const struct APSeedImport *job, const struct APSeedRequirement *seeds, struct NativeContentImportFolder *folders)
 {
-	(void)r;
+	(void)job; (void)seeds; (void)folders;
+	return seedBatch;
+}
+void APSeedImport_Update(struct APSeedImport *job, const struct APSeedRequirement *r, int count, bool lookup, bool confirm, bool cancel)
+{
+	CTR_TEST_CHECK(r[0].room == 501 && (count < 2 || r[1].relic), "the batch holds this room's own file sets");
+	seedBatch = count;
+	if (cancel) { ++seedStops; return; }
 	if (job->stage == AP_IMPORT_IDLE && lookup) { job->stage = AP_IMPORT_CONFIRM; ++seedLookups; }
 	else if (job->stage == AP_IMPORT_CONFIRM && confirm) { job->stage = AP_IMPORT_FETCHING; ++seedDownloads; }
 	else if (job->stage == AP_IMPORT_FETCHING) { job->stage = AP_IMPORT_REVIEW; }
 }
 void APSeedImport_Close(struct APSeedImport *job) { *job = (struct APSeedImport){0}; }
-static void MM_ContentImport_ReviewSeedFolder(const char *path) { (void)path; ++seedReviews; }
+static void MM_ContentImport_ReviewSeedFolders(const struct NativeContentImportFolder *folders, int count)
+{
+	(void)folders;
+	CTR_TEST_CHECK(count == seedBatch, "every staged set reaches the review");
+	++seedReviews;
+}
 
 static struct APSeedRequirement pendingSeed, secondSeed;
 static enum APSeedMatch seedStatus;
@@ -230,19 +275,21 @@ static void CheckMissingTrack(void)
 	secondSeed.room = pendingSeed.room;
 	Tap(BTN_R1);
 	Tap(BTN_RIGHT);
-	CTR_TEST_CHECK(!s_apMenuState.seed.relic && seedChecks == 3, "confirmation stays bound to its own files");
+	CTR_TEST_CHECK(!s_apMenuState.seed.relic && seedChecks == 5 && seedBatch == 2, "one lookup covers both missing file sets, and navigation waits for it");
 	Tap(BTN_TRIANGLE);
 	CTR_TEST_CHECK(seedLookups == 1 && !seedDownloads && s_apMenuState.page == AP_THIS_SEED,
 	               "cancel after registry lookup without downloading or leaving This Seed");
 	Tap(BTN_R1);
 	Tap(BTN_CROSS);
+	Tap(BTN_TRIANGLE);
+	CTR_TEST_CHECK(seedStops == 1 && s_apMenuState.page == AP_THIS_SEED && !seedReviews, "Back during a download only ends the batch");
 	Tap(0);
 	CTR_TEST_CHECK(contentOpen && s_apMenuState.page == AP_SLOT_CONTENT && seedDownloads == 1 && seedReviews == 1,
 	               "only a confirmed download hands its staged folder to Expanded for review");
 	seedStatus = AP_SEED_DISABLED;
 	Tap(BTN_TRIANGLE);
 	Tap(0);
-	CTR_TEST_CHECK(s_apMenuState.page == AP_THIS_SEED && seedChecks == 4 && enables == 0 &&
+	CTR_TEST_CHECK(s_apMenuState.page == AP_THIS_SEED && seedChecks == 8 && enables == 0 &&
 	               s_apMenuState.seedMatch == AP_SEED_DISABLED, "return rechecks but never enables automatically");
 	Tap(BTN_CROSS);
 	CTR_TEST_CHECK(enables == 1 && s_apMenuState.seedMatch == AP_SEED_INSTALLED, "explicitly enable the matching edition");
@@ -452,6 +499,104 @@ static void CheckLink(void)
 }
 
 // Slot 4 has its own hosted room. The other three slots are occupied too.
+static bool DrawnText(const char *text)
+{
+	for (int i = 0; i < drawnCount; i++) { if (!strcmp(drawn[i].text, text)) { return true; } }
+	return false;
+}
+
+// The words drawn from the top, one space between them.
+static bool DrawnWords(const char *text)
+{
+	char all[1024] = "", want[1024] = "";
+	for (int i = 0; i < drawnCount; i++) { snprintf(all + strlen(all), sizeof(all) - strlen(all), " %s", drawn[i].text); }
+	snprintf(want, sizeof(want), "%s", text);
+	for (char *s = all, *d = all;; s++) { if (*s != ' ' || s[1] != ' ') { *d++ = *s; } if (!*s) { break; } }
+	return strstr(all, want) != NULL;
+}
+
+// A frame of ten rows ends just above the help line.
+static bool DrawnApart(void)
+{
+	if (frameEnd > 10 || frameCenter != FULLSCREEN_MENU_CENTER_Y) { return false; }
+	for (int i = 0; i < drawnCount; i++)
+	{
+		if (drawn[i].y < 0 || drawn[i].y >= FULLSCREEN_MENU_MAX_VISIBLE_ROWS || drawn[i].left < 0 || drawn[i].right > 432) { return false; }
+		for (int j = 0; j < i; j++)
+		{
+			if (drawn[i].y == drawn[j].y && drawn[i].left < drawn[j].right && drawn[j].left < drawn[i].right) { return false; }
+		}
+	}
+	return true;
+}
+
+// The eight presets of the release with their real texts.
+static void CheckSoloPages(void)
+{
+	CTR_TEST_SECTION("Play Solo pages at 4:3 and 16:10");
+	static const struct { const char *label, *category, *length, *difficulty, *detail, *requirements; } presets[] = {
+	    {"Quick", "Core", "Medium", "Easy", "Win for a Trophy. Collect CTR on the same winning run for a token too.", "No traps or racer locks"},
+	    {"Standard", "Core", "Long", "Normal", "Boost, Powerslide and stat upgrades carry over when you switch racers.", "Separate Trophy and CTR races"},
+	    {"Full Adventure", "Core", "Marathon", "Hard", "Each racer earns their own upgrades. Return for missing letters and Perfect Relics.", "Separate Trophy and CTR races"},
+	    {"Relic Mix", "Special", "Medium", "Hard", "Find three upgrades to improve every crate. Collect 18 Relics to face Oxide.", "Five open pads. Perfect Relics may be required."},
+	    {"Cupsanity", "Special", "Long", "Hard", "Race short legs in 27 cups. Sweep a cup for another check.", "Shuffled bosses"},
+	    {"Custom Chaos", "Special", "Variable", "Variable", "Collect five gems. Larger pools can add traps. Find CTR where letters are available.", "3 custom Trophy tracks. Racers optional."},
+	    {"Trophy Hunt", "Expert", "Marathon", "Expert", "Face chaotic bosses and collect checks across the whole adventure for 101%.", "Hard logic"},
+	    {"Chaos Adventure", "Expert", "Variable", "Expert", "Surprise goals, boss kits, cups and driving upgrades. Watch the time crates.", "Up to 16 racers on the grid"},
+	};
+	static unsigned char before[sizeof(s_solo230)];
+	memcpy(before, &s_solo230, sizeof(before));
+	for (letterWidth = 11; letterWidth <= 13; letterWidth += 2)
+	{
+		for (unsigned i = 0; i < len(presets); i++)
+		{
+			char heading[200];
+			struct APSoloStartInfo *start = &s_solo230.start;
+			*start = (struct APSoloStartInfo){.isPreset = 1};
+			snprintf(start->label, sizeof(start->label), "%s", presets[i].label);
+			snprintf(start->category, sizeof(start->category), "%s", presets[i].category);
+			snprintf(start->length, sizeof(start->length), "%s", presets[i].length);
+			snprintf(start->difficulty, sizeof(start->difficulty), "%s", presets[i].difficulty);
+			snprintf(start->detail, sizeof(start->detail), "%s", presets[i].detail);
+			snprintf(start->requirements, sizeof(start->requirements), "%s", presets[i].requirements);
+			s_solo230.job = SOLO_JOB_DESCRIBE;
+			Solo_JobDone();
+			drawnCount = 0;
+			Solo_DrawPreset(Solo_Rows(SOLO_PRESET), NULL);
+			snprintf(heading, sizeof(heading), "%s LENGTH %s CHALLENGE %s", presets[i].category, presets[i].length, presets[i].difficulty);
+			CTR_TEST_CHECK(DrawnWords(heading), presets[i].label);
+			CTR_TEST_CHECK(DrawnWords(presets[i].detail) && DrawnWords(presets[i].requirements), "preset details are complete");
+			CTR_TEST_CHECK(DrawnText("0 RACERS  0 SKINS") && DrawnText("CUSTOM ROSTER"), "an empty roster is readable");
+			CTR_TEST_CHECK(DrawnApart(), "preset lines stay on the page and apart");
+		}
+		for (int needed = 1; needed <= 9999; needed = needed * 10 + 9)
+		{
+			char heading[64];
+			s_solo230.shortage = needed;
+			s_solo230.shortagePlayer = 4;
+			Solo_Enter(SOLO_SPACE, 0);
+			drawnCount = 0;
+			Solo_DrawPreset(Solo_Rows(SOLO_SPACE), NULL);
+			snprintf(heading, sizeof(heading), "PLAYER 4 NEEDS %d MORE CHECK%s", needed, needed == 1 ? "" : "S");
+			CTR_TEST_CHECK(DrawnWords(heading) && DrawnWords("THIS SAMPLE HAS MORE ITEMS THAN LOCATIONS.") &&
+			               DrawnWords("REMOVE SKINS OR RACERS, OR ADD CHECKS.") && DrawnWords("SHARED UPGRADES CAN ALSO SAVE SPACE."),
+			               "the shortage and its advice are complete");
+			CTR_TEST_CHECK(DrawnText("RETURN TO REVIEW") && DrawnApart(), "shortage lines stay on the page and apart");
+		}
+		// The room's own list is empty, also when the seed needs Cortex Vortex.
+		s_solo230.job = SOLO_JOB_FILES;
+		frameEnd = 0;
+		Solo_FilesPage();
+		drawnCount = 0;
+		for (int i = 0; i < Solo_Rows(SOLO_TEXT); i++) { Solo_DrawRow(NULL, i, i, false, NULL); }
+		CTR_TEST_CHECK(s_solo230.page == SOLO_TEXT && DrawnWords("No custom tracks listed. This Seed checks the final room."),
+		               "an empty track list points to This Seed");
+		CTR_TEST_CHECK(DrawnApart(), "track list lines stay on the page and apart");
+	}
+	letterWidth = 13;
+	memcpy(&s_solo230, before, sizeof(before));
+}
+
 static void CheckFullCardSolo(void)
 {
 	CTR_TEST_SECTION("Play Solo with a full AP card");
@@ -533,6 +678,26 @@ static void CheckMenu(void)
 	Tap(BTN_TRIANGLE);
 	CTR_TEST_CHECK(MM_DESIRED_MENU == &fixtureMain, "cancel while waiting");
 	sdata->mcStart = 2;
+	offerSharing = true;
+	MM_AP_Begin();
+	Tap(0);
+	CTR_TEST_CHECK(s_apMenuState.page == AP_SHARING && !s_apMenuState.shareRow, "sharing starts on no thanks");
+	Tap(BTN_CROSS);
+	CTR_TEST_CHECK(!offerSharing && !reviewLaps && !reviewRelics && s_apMenuState.page == AP_SLOTS,
+	               "default dismissal leaves both categories alone");
+	MM_AP_Exit();
+	offerSharing = true;
+	MM_AP_Begin();
+	Tap(0);
+	Tap(BTN_DOWN);
+	Tap(BTN_CROSS);
+	CTR_TEST_CHECK(reviewLaps == 1 && !reviewRelics && !s_apMenuState.shareRow, "AI review is separate");
+	Tap(BTN_UP);
+	Tap(BTN_CROSS);
+	CTR_TEST_CHECK(reviewRelics == 1 && reviewLaps == 1 && !s_apMenuState.shareRow, "Relic review is separate");
+	Tap(BTN_TRIANGLE);
+	CTR_TEST_CHECK(!offerSharing && s_apMenuState.page == AP_SLOTS && !connections, "back dismisses without connecting");
+	MM_AP_Exit();
 	MM_AP_Begin();
 	Tap(0);
 	CTR_TEST_CHECK(s_apMenuState.page == AP_SLOTS && !connections, "menu opens slots without dialing");
@@ -568,6 +733,7 @@ static void CheckMenu(void)
 	CTR_TEST_CHECK(!s_solo230.picking && s_solo230.page == SOLO_TEXT, "picker failure explains import alternatives");
 	pickerResult = 0;
 	s_solo230.page = SOLO_HOME;
+	CheckSoloPages();
 	CheckContentAccess();
 	CheckPasswordHost();
 	CheckLink();

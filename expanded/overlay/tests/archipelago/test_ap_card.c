@@ -135,6 +135,9 @@ int main(void)
 	CTR_TEST_CHECK(!MainFrame_IsSaveMenuBlocked(&tracker), "idle local hub still allows Save Anywhere");
 	CTR_TEST_CHECK(APCard_Open() && !APCard_Open(), "only one AP session owns the card");
 	CTR_TEST_CHECK(APCard_Options().banners == AP_RACE_BOTH, "default driving banners include useful items");
+	CTR_TEST_CHECK(!APCard_Options().muteCue && APCard_SetCueMuted(true) && APCard_Options().muteCue,
+	               "race sound defaults on and can be muted before creating the AP1 file");
+	CTR_TEST_CHECK(!APCard_SaveOptions((struct APOptions){.muteCue = 2}), "invalid sound setting rejected");
 	CTR_TEST_CHECK(APCard_SaveOptions((struct APOptions){1,2,1,2,8,4,1,2,1, 1,1,1,1,1,1,5}) && !APCard_SaveOptions((struct APOptions){0,3,0,1,0}) &&
 	               !APCard_SaveOptions((struct APOptions){0,0,0,0,AP_TRAP_TIMES}),
 	               "options store only supported choices");
@@ -148,6 +151,13 @@ int main(void)
 	               APCard_SaveOptions((struct APOptions){0}), "preference file round trips independently of room bindings");
 	char optionsPath[AP_CARD_PATH];
 	CTR_TEST_CHECK(NativeMemcard_BuildPathFromDeviceName(optionsPath, AP_CARD_PATH, "bu00:ap-options", true), "options path");
+	char saved[64] = "";
+	FILE *stored = fopen(optionsPath, "rb");
+	CTR_TEST_CHECK(stored && fgets(saved, sizeof(saved), stored) && !strcmp(saved, "AP1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"),
+	               "muting the cue keeps the Alpha5 record format");
+	if (stored) { fclose(stored); }
+	CTR_TEST_CHECK(APCard_Options().muteCue && APCard_SetCueMuted(false) && !APCard_Options().muteCue,
+	               "writing legacy preferences preserves sound choice until explicitly changed");
 	static const struct { const char *text; int banners; } files[] = {{"AP1 0 2 0 0\n", 2}, {"AP1 0 2 0 0 3\n", 2}, {"AP1 0 2 0 0 x\n", 0}, {"AP1 0 2 0 0 3 1\n", 0}, {"AP1 0 2 0 0 3 1 0 0 2\n", 2}, {"AP1 0 2 0 0 3 5 0 0 0\n", 0}, {"AP1 0 2 0 0 3 1 0 0 0 1\n", 0}, {"AP1 0 2\n", 0},
 	    {"AP1 0 2 0 0 3 1 0 0 2 1 0 1 0 1 0 5\n", 2}, {"AP1 0 2 0 0 3 1 0 0 2 1 0 1 0 1 0 6\n", 0}};
 	for (size_t i = 0; i < len(files); ++i)
@@ -156,6 +166,7 @@ int main(void)
 		fputs(files[i].text, old);
 		fclose(old);
 		CTR_TEST_CHECK_EQ(APCard_Options().banners, files[i].banners, "a file without the later settings still loads, a damaged one does not");
+		CTR_TEST_CHECK(!APCard_Options().muteCue, "old options leave the default race sound on");
 	}
 	CTR_TEST_CHECK(APCard_SaveOptions((struct APOptions){0}), "restore the defaults");
 	CTR_TEST_CHECK(!sdata->customCharacters[0].identity[0] && !sdata->customCharactersBackup[0].identity[0] &&

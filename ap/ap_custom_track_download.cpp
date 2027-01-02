@@ -7,6 +7,7 @@
 #include "ap_seed_content_logic.h" // ap_seed_size_agrees, ap_seed_root_safe (Current Seed, #133 PR 7)
 #include "ap_track_registry.h"     // ap_https_get (row 10k)
 #include "ap_track_consent.h"      // the track author permission check (A4-74)
+#include "ap_track_jobs.h"         // worker threads and their stop at exit
 #ifdef CTR_CUSTOM_PACKAGES
 // The Track Manager's Saphi catalogue and package install.
 #include <platform/native_saphi_catalogue.h>
@@ -14,14 +15,13 @@
 #include <platform/native_custom_music.h>
 #include <zlib.h>
 #endif
-#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 #include <future>
-#endif
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -61,6 +61,7 @@
 #else
 #include <asio.hpp>
 #include <asio/ssl.hpp>
+#include <netdb.h>
 #include <openssl/ssl.h>
 #endif
 
@@ -110,9 +111,7 @@ struct DownloadState
 	std::string detail = "Ready to download from Project Saphi.";
 };
 
-// Intentionally process-lifetime. A detached request must not race a static
-// destructor if the player closes the game while Windows is still unwinding an
-// HTTPS read.
+// Never destroyed: the game can still ask for the state while it closes.
 DownloadState &download_state()
 {
 	static DownloadState *state = new DownloadState();
@@ -223,9 +222,10 @@ struct RateGate
 // One gate per host: the track registry's host has its own limits.
 RateGate &gate_for(const std::string &host)
 {
-	static std::mutex mutex;
+	// No destructors: a worker that registered one could deadlock with the exit (ap_track_jobs.h).
+	static auto *mutex = new std::mutex();
 	static auto *gates = new std::map<std::string, std::unique_ptr<RateGate>>();
-	std::lock_guard<std::mutex> lock(mutex);
+	std::lock_guard<std::mutex> lock(*mutex);
 	auto &gate = (*gates)[host];
 	if (!gate) gate.reset(new RateGate());
 	return *gate;
@@ -238,7 +238,7 @@ struct BusyState
 };
 BusyState &busy_state()
 {
-	// Detached download workers may still be sleeping when the game exits.
+	// Never destroyed, like the download state.
 	static auto *state = new BusyState();
 	return *state;
 }
@@ -275,15 +275,20 @@ bool transfer_with_retries(const std::string &host, const std::string &path, Fet
 	                       const TrackDownloadPermission *permission = nullptr)
 {
 	RateGate &gate = shared ? *shared : gate_for(host);
-	static std::mutex request_mutex;
-	static unsigned next_request = 0;
+	static std::atomic<unsigned> next_request{0};
 	int rate_limited = 0, rate_waited = 0, other = 0;
+	const auto stopped = [&]() {
+		if (!ap_track_jobs::closing()) return false;
+		error = "Could not reach " + host_label(host) + ": the game is closing.";
+		return true;
+	};
 	for (int attempt = 1;; attempt++)
 	{
 		// Time spent behind the gate counts against the same budget, so threads
 		// that keep extending it cannot hold this transfer past kRateLimitBudget.
 		while (const int hold = gate.pending_seconds())
 		{
+			if (stopped()) return false;
 			if (rate_waited + hold > kRateLimitBudget)
 			{
 				HttpOutcome busy;
@@ -297,13 +302,10 @@ bool transfer_with_retries(const std::string &host, const std::string &path, Fet
 			SaphiWait busy(host == kSaphiHost ? &gate : nullptr);
 			wait(hold);
 		}
+		if (stopped()) return false;
 		// Consent can refresh while an earlier file or the rate-limit gate is pending.
 		if (!track_request_allowed(permission, error)) return false;
-		unsigned request;
-		{
-			std::lock_guard<std::mutex> lock(request_mutex);
-			request = ++next_request;
-		}
+		const unsigned request = ++next_request;
 		HttpOutcome outcome;
 		std::string failure;
 		if (fetch(outcome, failure))
@@ -437,6 +439,78 @@ std::wstring widen_ascii(const std::string &text)
 	return std::wstring(text.begin(), text.end());
 }
 
+// One asynchronous WinHTTP request. WinHTTP forbids closing the handle of a
+// synchronous call from another thread, so a stoppable request is asynchronous.
+// The callback owns a reference until HANDLE_CLOSING, the last one WinHTTP
+// sends: a request that gives up may leave before that.
+struct WinRequest
+{
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool done = false, closed = false;
+	DWORD error = 0, bytes = 0;
+	unsigned char chunk[16384];
+};
+
+// A blocked wait notices the game closing within this time.
+constexpr auto kCancelPoll = std::chrono::milliseconds(20);
+
+void CALLBACK win_request_event(HINTERNET, DWORD_PTR context, DWORD event, LPVOID info, DWORD info_bytes)
+{
+	auto *owner = reinterpret_cast<std::shared_ptr<WinRequest> *>(context);
+	if (!owner) return;
+	const std::shared_ptr<WinRequest> request = *owner;
+	if (event == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) delete owner;
+	std::lock_guard<std::mutex> lock(request->mutex);
+	switch (event)
+	{
+	case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+		request->bytes = info_bytes;
+		request->done = true;
+		break;
+	case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+	case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+		request->done = true;
+		break;
+	case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+		request->error = static_cast<WINHTTP_ASYNC_RESULT *>(info)->dwError;
+		request->done = true;
+		break;
+	case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+		request->closed = true;
+		break;
+	default:
+		return;
+	}
+	request->changed.notify_all();
+}
+
+// Runs one WinHTTP call and waits for its completion. Returns 0, or the error:
+// ERROR_WINHTTP_TIMEOUT past the deadline, ERROR_CANCELLED when the game closes.
+template <typename Call>
+DWORD win_request_await(WinRequest &request, ULONGLONG deadline, Call call)
+{
+	{
+		std::lock_guard<std::mutex> lock(request.mutex);
+		request.done = false;
+		request.error = request.bytes = 0;
+	}
+	// The callback can run inside the call, so the lock is not held here.
+	if (!call())
+	{
+		const DWORD error = GetLastError();
+		return error ? error : ERROR_WINHTTP_INTERNAL_ERROR;
+	}
+	std::unique_lock<std::mutex> lock(request.mutex);
+	while (!request.done)
+	{
+		if (ap_track_jobs::closing()) return ERROR_CANCELLED;
+		if (GetTickCount64() > deadline) return ERROR_WINHTTP_TIMEOUT;
+		request.changed.wait_for(lock, kCancelPoll);
+	}
+	return request.error;
+}
+
 bool https_get_host(const std::string &host, const std::string &path, size_t max_bytes,
 	                std::vector<unsigned char> &body, std::string &error, HttpOutcome &outcome,
 	                const TrackDownloadPermission *permission)
@@ -454,7 +528,7 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 	}
 	const std::wstring user_agent = widen_ascii(ap_client_user_agent());
 	HINTERNET session = WinHttpOpen(user_agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-	                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
 	if (!session)
 	{
 		error = "Could not start Windows HTTPS.";
@@ -475,10 +549,10 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 		error = "Could not set up Windows HTTPS safely.";
 		return false;
 	}
-	// The timeouts above are per operation; this bounds the read loop like
-	// the Linux transport's 35 seconds. Connect, send and the response
+	// The timeouts above are per operation; `deadline` bounds the read loop
+	// like the Linux transport's 35 seconds. Connect, send and the response
 	// headers keep their own timeouts, so the worst case is about a minute.
-	const ULONGLONG deadline = GetTickCount64() + 35000;
+	const ULONGLONG started = GetTickCount64(), deadline = started + 35000, headers_deadline = started + 70000;
 	const std::wstring wide_host = widen_ascii(host);
 	HINTERNET connection = WinHttpConnect(session, wide_host.c_str(),
 	                                      INTERNET_DEFAULT_HTTPS_PORT, 0);
@@ -487,10 +561,31 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 	                                                    nullptr, WINHTTP_NO_REFERER,
 	                                                    WINHTTP_DEFAULT_ACCEPT_TYPES,
 	                                                    WINHTTP_FLAG_SECURE) : nullptr;
-	bool ok = request && track_request_allowed(permission, error) &&
-	          WinHttpSendRequest(request, L"Accept-Encoding: identity\r\n", -1,
-	                                        WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-	          WinHttpReceiveResponse(request, nullptr);
+	const auto shared = std::make_shared<WinRequest>();
+	DWORD_PTR context = 0;
+	bool watched = false;
+	if (request)
+	{
+		auto *owner = new std::shared_ptr<WinRequest>(shared);
+		context = reinterpret_cast<DWORD_PTR>(owner);
+		watched = WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof context) &&
+		          WinHttpSetStatusCallback(request, win_request_event,
+		                                   WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES,
+		                                   0) != WINHTTP_INVALID_STATUS_CALLBACK;
+		if (!watched) delete owner;
+	}
+	DWORD failure = 0;
+	bool ok = watched && track_request_allowed(permission, error);
+	if (ok)
+	{
+		failure = win_request_await(*shared, headers_deadline, [&] {
+			return WinHttpSendRequest(request, L"Accept-Encoding: identity\r\n", static_cast<DWORD>(-1),
+			                          WINHTTP_NO_REQUEST_DATA, 0, 0, context);
+		});
+		if (!failure)
+			failure = win_request_await(*shared, headers_deadline, [&] { return WinHttpReceiveResponse(request, nullptr); });
+		ok = failure == 0;
+	}
 	DWORD status = 0;
 	DWORD status_size = sizeof status;
 	if (ok)
@@ -508,37 +603,27 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 	}
 	while (ok)
 	{
-		DWORD available = 0;
-		if (GetTickCount64() > deadline)
+		failure = win_request_await(*shared, deadline, [&] {
+			return WinHttpReadData(request, shared->chunk, sizeof shared->chunk, nullptr);
+		});
+		if (failure)
 		{
-			error = label + " request timed out; check connection and retry.";
+			if (failure == ERROR_WINHTTP_TIMEOUT)
+				error = label + " request timed out; check connection and retry.";
+			else
+				outcome.interrupted = failure != ERROR_CANCELLED;
 			ok = false;
 			break;
 		}
-		if (!WinHttpQueryDataAvailable(request, &available))
-		{
-			outcome.interrupted = GetLastError() != ERROR_WINHTTP_TIMEOUT;
-			ok = false;
+		if (shared->bytes == 0)
 			break;
-		}
-		if (available == 0)
-			break;
-		if (body.size() + available > max_bytes)
+		if (body.size() + shared->bytes > max_bytes)
 		{
 			error = label + " returned a file larger than this client accepts.";
 			ok = false;
 			break;
 		}
-		const size_t old_size = body.size();
-		body.resize(old_size + available);
-		DWORD read = 0;
-		if (!WinHttpReadData(request, body.data() + old_size, available, &read))
-		{
-			outcome.interrupted = GetLastError() != ERROR_WINHTTP_TIMEOUT;
-			ok = false;
-			break;
-		}
-		body.resize(old_size + read);
+		body.insert(body.end(), shared->chunk, shared->chunk + shared->bytes);
 	}
 	// A body shorter than its Content-Length is a cut-off file.
 	DWORD length = 0;
@@ -551,18 +636,24 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 		ok = false;
 	}
 	if (!ok && error.empty())
-		error = status == 0 ? "Could not reach " + label + "." : transfer_error(label, outcome);
+		error = failure == ERROR_CANCELLED ? "Could not reach " + label + ": the game is closing." :
+		        status == 0 ? "Could not reach " + label + "." : transfer_error(label, outcome);
 	if (request) WinHttpCloseHandle(request);
 	if (connection) WinHttpCloseHandle(connection);
 	WinHttpCloseHandle(session);
+	if (watched)
+	{
+		// Usually immediate. Memory safety does not depend on it.
+		std::unique_lock<std::mutex> lock(shared->mutex);
+		shared->changed.wait_for(lock, std::chrono::milliseconds(250), [&] { return shared->closed; });
+	}
 	return ok;
 }
 #else
 #if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
-// Package and Expanded builds carry the CA-trust and timeout fixes from the custom content
-// campaign (SteamOS lacks the build host's OPENSSLDIR, and a stalled catalogue
-// request must not hold the Track Manager forever). A build without packages
-// keeps the plain resolver below.
+// Package and Expanded builds carry the CA-trust fix from the custom content
+// campaign (SteamOS lacks the build host's OPENSSLDIR). A build without
+// packages keeps the plain search below.
 bool load_ca_store(asio::ssl::context &context)
 {
 	asio::error_code ec;
@@ -616,16 +707,6 @@ bool load_ca_store(asio::ssl::context &context)
 	return !ec;
 }
 
-template<typename T> T saphi_await(asio::io_context &io, std::future<T> result,
-                                  std::chrono::steady_clock::time_point deadline)
-{
-    io.restart();
-    io.run_until(deadline);
-    if (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-        throw std::runtime_error("Project Saphi request timed out; check connection and retry");
-    return result.get();
-}
-
 #else
 bool load_ca_store(asio::ssl::context &context)
 {
@@ -652,8 +733,83 @@ bool load_ca_store(asio::ssl::context &context)
 	}
 	return false;
 }
-
 #endif
+
+// Loads the TLS library before the first worker starts (ap_track_jobs.h).
+const bool s_tls_prepared = (ap_track_jobs::prepare = [] { OPENSSL_init_ssl(0, nullptr); }, true);
+
+// A blocked wait notices the game closing within this time.
+constexpr auto kCancelPoll = std::chrono::milliseconds(20);
+
+[[noreturn]] void throw_timed_out()
+{
+	throw std::runtime_error("request timed out; check connection and retry");
+}
+
+void throw_if_closing()
+{
+	if (ap_track_jobs::closing()) throw std::runtime_error("the game is closing");
+}
+
+template <typename T>
+T saphi_await(asio::io_context &io, std::future<T> result, std::chrono::steady_clock::time_point deadline)
+{
+	io.restart();
+	while (!io.stopped() && std::chrono::steady_clock::now() < deadline)
+	{
+		throw_if_closing();
+		io.run_until(std::min(deadline, std::chrono::steady_clock::now() + kCancelPoll));
+	}
+	if (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) throw_timed_out();
+	return result.get();
+}
+
+// The system lookup cannot be interrupted and may take many seconds. It runs
+// on its own thread, which touches only this shared state. A caller that gives
+// up leaves it behind; Asio's resolver would make the caller wait for it.
+struct Lookup
+{
+	std::mutex mutex;
+	std::condition_variable finished;
+	bool done = false;
+	int error = 0;
+	std::vector<asio::ip::tcp::endpoint> endpoints;
+};
+
+std::vector<asio::ip::tcp::endpoint> resolve_host(const std::string &host, std::chrono::steady_clock::time_point deadline)
+{
+	auto lookup = std::make_shared<Lookup>();
+	std::thread([lookup, host] {
+		addrinfo hints{}, *found = nullptr;
+		hints.ai_family = AF_UNSPEC;
+		hints.ai_socktype = SOCK_STREAM;
+		hints.ai_flags = AI_ADDRCONFIG;
+		const int error = getaddrinfo(host.c_str(), "443", &hints, &found);
+		std::lock_guard<std::mutex> lock(lookup->mutex);
+		for (const addrinfo *a = error ? nullptr : found; a; a = a->ai_next)
+		{
+			asio::ip::tcp::endpoint endpoint;
+			if (a->ai_addrlen > endpoint.capacity()) continue;
+			std::memcpy(endpoint.data(), a->ai_addr, a->ai_addrlen);
+			endpoint.resize(a->ai_addrlen);
+			lookup->endpoints.push_back(endpoint);
+		}
+		if (!error) freeaddrinfo(found);
+		lookup->error = error;
+		lookup->done = true;
+		lookup->finished.notify_all();
+	}).detach();
+	std::unique_lock<std::mutex> lock(lookup->mutex);
+	while (!lookup->done)
+	{
+		throw_if_closing();
+		if (std::chrono::steady_clock::now() >= deadline) throw_timed_out();
+		lookup->finished.wait_for(lock, kCancelPoll);
+	}
+	if (lookup->error) throw std::runtime_error(gai_strerror(lookup->error));
+	if (lookup->endpoints.empty()) throw std::runtime_error("no address found");
+	return lookup->endpoints;
+}
 
 bool https_get_host(const std::string &host, const std::string &path, size_t max_bytes,
 	                std::vector<unsigned char> &body, std::string &error, HttpOutcome &outcome,
@@ -672,6 +828,8 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 	}
 	try
 	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(35);
+		const auto endpoints = resolve_host(host, deadline);
 		asio::io_context io;
 		asio::ssl::context context(asio::ssl::context::tls_client);
 		if (!load_ca_store(context))
@@ -684,36 +842,20 @@ bool https_get_host(const std::string &host, const std::string &path, size_t max
 			throw std::runtime_error("TLS host setup failed");
 		stream.set_verify_mode(asio::ssl::verify_peer);
 		stream.set_verify_callback(asio::ssl::host_name_verification(host));
-		asio::ip::tcp::resolver resolver(io);
-#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(35);
-		auto endpoints = saphi_await(io, resolver.async_resolve(host, "443", asio::use_future), deadline);
 		saphi_await(io, asio::async_connect(stream.next_layer(), endpoints, asio::use_future), deadline);
 		saphi_await(io, stream.async_handshake(asio::ssl::stream_base::client, asio::use_future), deadline);
-#else
-		asio::connect(stream.next_layer(), resolver.resolve(host, "443"));
-		stream.handshake(asio::ssl::stream_base::client);
-#endif
 		const std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" +
 		                            ap_client_user_agent_header() +
 		                            "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
 		if (!track_request_allowed(permission, error)) return false;
-#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 		saphi_await(io, asio::async_write(stream, asio::buffer(request), asio::use_future), deadline);
-#else
-		asio::write(stream, asio::buffer(request));
-#endif
 		std::vector<unsigned char> raw;
 		unsigned char chunk[16384];
 		asio::error_code ec;
 		for (;;)
 		{
-#if defined(CTR_CUSTOM_PACKAGES) || defined(CTR_EXPANDED_AP)
 			size_t got = saphi_await(io, stream.async_read_some(asio::buffer(chunk),
 			                         asio::redirect_error(asio::use_future, ec)), deadline);
-#else
-			size_t got = stream.read_some(asio::buffer(chunk), ec);
-#endif
 			if (got)
 			{
 				if (raw.size() + got > max_bytes + 64 * 1024)
@@ -749,7 +891,7 @@ bool https_get_retrying(const std::string &host, const std::string &path, size_t
 			body.clear();
 			return https_get_host(host, path, max_bytes, body, failure, outcome, permission);
 		},
-		[](int seconds) { std::this_thread::sleep_for(std::chrono::seconds(seconds)); }, error, nullptr, permission);
+		ap_track_jobs::wait_seconds, error, nullptr, permission);
 }
 
 bool https_get(const std::string &path, size_t max_bytes,
@@ -1324,13 +1466,13 @@ int start_worker(const char *package_root, const char *download_api_url, const c
 	}
 	try
 	{
-		std::thread(worker, std::string(package_root), std::string(download_api_url), std::string(package_version),
+		ap_track_jobs::start(worker, std::string(package_root), std::string(download_api_url), std::string(package_version),
 		            std::string(lev_sha256), std::string(vrm_sha256), lev_bytes, vrm_bytes,
 		            std::string(tracks ? tracks : ""), lev_id, vrm_id,
 		            std::string(seed_uuid ? seed_uuid : ""), std::string(seed_title ? seed_title : ""),
 		            std::string(seed_author ? seed_author : ""), seed_laps,
 		            relic_sapphire, relic_gold, relic_platinum, std::string(seed_key ? seed_key : ""),
-		            std::move(folder_key)).detach();
+		            std::move(folder_key));
 		return 1;
 	}
 	catch (const std::exception &e)
@@ -1467,7 +1609,7 @@ struct SaphiRefreshState
 };
 SaphiRefreshState &saphi_refresh_state()
 {
-    /* A game exit cannot race destruction of a detached HTTPS worker. */
+    /* Never destroyed, like the download state. */
     static auto *state = new SaphiRefreshState();
     return *state;
 }
@@ -1545,7 +1687,7 @@ extern "C" int CustomSaphi_StartRefresh(const char *assets)
     if (state.state != -1) return 0;
     state.state = 0;
     state.error.clear();
-    try { std::thread(saphi_refresh_worker, std::string(assets) + "/track-registry-cache.json").detach(); return 1; }
+    try { ap_track_jobs::start(saphi_refresh_worker, std::string(assets) + "/track-registry-cache.json"); return 1; }
     catch (const std::exception &e) { state.state = -1; state.error = e.what(); return 0; }
 }
 extern "C" int CustomSaphi_PollRefresh(CustomSaphiCatalogue **out, char *error, size_t errorSize)
@@ -1936,7 +2078,7 @@ extern "C" int CustomSaphi_StartInstall(const CustomSaphiRevision *revision, con
             state.state = -1;
             return 0;
         }
-        std::thread(saphi_install_worker, *revision, secondary, std::string(assets), pin).detach();
+        ap_track_jobs::start(saphi_install_worker, *revision, secondary, std::string(assets), pin);
         return 1;
     }
     catch (const std::exception &e) { state.state = -1; state.error = e.what(); return 0; }

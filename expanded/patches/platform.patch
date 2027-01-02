@@ -1,8 +1,8 @@
 diff --git a/platform/config/native_config.c b/platform/config/native_config.c
-index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881663dc494 100644
+index 8fc5652be7..0af42bc9ab 100644
 --- a/platform/config/native_config.c
 +++ b/platform/config/native_config.c
-@@ -299,6 +299,16 @@ const ConfigEntry g_configEntries[] = {
+@@ -309,6 +309,24 @@ const ConfigEntry g_configEntries[] = {
          .type = CFG_BOOL,
          .valuePtr = &g_config.skipIntro
      },
@@ -15,11 +15,19 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
 +        .type = CFG_BOOL,
 +        .valuePtr = &g_config.discordStatus
 +    },
++    {
++        .section = CONFIG_SECTION_GENERAL,
++        .key = "mute_when_unfocused",
++        .availableDuringPause = true,
++        .lngKey = LNG_EXPANDED_CONFIG_MUTE_IN_BACKGROUND,
++        .type = CFG_BOOL,
++        .valuePtr = &g_config.muteInBackground
++    },
 +#endif
      {
          .section = CONFIG_SECTION_GENERAL,
          .key = "skip_podium_ceremonies",
-@@ -410,6 +420,17 @@ const ConfigEntry g_configEntries[] = {
+@@ -444,6 +462,17 @@ const ConfigEntry g_configEntries[] = {
          .min = 1, .max = RACE_FIELD_CONFIG_MAX_RACERS, .step = 1,
          .intSuffix = ""
      },
@@ -37,7 +45,7 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
      {
          .section = CONFIG_SECTION_RACE,
          .key = "crate_respawn",
-@@ -800,6 +821,57 @@ const ConfigEntry g_configEntries[] = {
+@@ -849,6 +878,58 @@ const ConfigEntry g_configEntries[] = {
  
  const int g_numConfigEntries = sizeof(g_configEntries) / sizeof(g_configEntries[0]);
  
@@ -52,7 +60,8 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
 +    if (e->type == CFG_ACTION || e->type == CFG_SUBSECTION) { return false; }
 +    if (!strcmp(e->section, CONFIG_SECTION_GENERAL))
 +    {
-+        return e->valuePtr != &g_config.skipIntro && e->valuePtr != &g_config.skipPodiumCeremonies;
++        return e->valuePtr != &g_config.skipIntro && e->valuePtr != &g_config.skipPodiumCeremonies &&
++               e->valuePtr != &g_config.discordStatus && e->valuePtr != &g_config.muteInBackground;
 +    }
 +    if (!strcmp(e->section, CONFIG_SECTION_ADVENTURE))
 +    {
@@ -95,7 +104,7 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
  // Developer hacks are an umbrella switch: while developerHacksEnabled is off,
  // every other option in the section is restored to its default so a hidden
  // option can never silently alter gameplay.
-@@ -915,6 +987,9 @@ static void *NativeConfig_ConfigDestination(const ConfigEntry *entry, void *cont
+@@ -964,6 +1045,9 @@ static void *NativeConfig_ConfigDestination(const ConfigEntry *entry, void *cont
  
  ConfigLoadResult NativeConfig_ReadPresetDefaults(const char *path)
  {
@@ -105,7 +114,7 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
      NativeConfig candidate = g_config;
      ConfigLoadResult result = NativeConfig_ReadFile(path, &candidate, NativeConfig_ConfigDestination,
                                                       g_configEntries, g_numConfigEntries, CONFIG_PARSE_STRICT,
-@@ -969,6 +1044,9 @@ void NativeConfig_FinishStartup(void)
+@@ -1018,6 +1102,9 @@ void NativeConfig_FinishStartup(void)
  
  ConfigLoadResult NativeConfig_Load(void)
  {
@@ -115,7 +124,7 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
      printf("[Config] Base:       %s\n", NativeAssets_GetBaseDir());
      char path[512];
      NativePath_Join(path, sizeof(path), NativeStr8_FromCString(NativeAssets_GetBaseDir()), NATIVE_STR8_LIT("config.ini"));
-@@ -1033,7 +1111,14 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
+@@ -1082,7 +1169,14 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
              lastSection = e->section;
          }
  
@@ -131,7 +140,7 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
          {
              return false;
          }
-@@ -1045,6 +1130,11 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
+@@ -1094,6 +1188,11 @@ static bool NativeConfig_WriteIni(FILE *file, const void *context)
  // Preserve unknown options and newer enum values when running an older build.
  static bool NativeConfig_SaveFuture(const char *path)
  {
@@ -143,7 +152,7 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
      enum { COUNT = sizeof(g_configEntries) / sizeof(g_configEntries[0]) };
      struct NativeIniUpdate updates[COUNT];
      char numbers[COUNT][CONFIG_NUMBER_BYTES];
-@@ -1054,12 +1144,13 @@ static bool NativeConfig_SaveFuture(const char *path)
+@@ -1103,12 +1202,13 @@ static bool NativeConfig_SaveFuture(const char *path)
          const ConfigEntry *e = &g_configEntries[i];
          if (e->type == CFG_ACTION || e->type == CFG_SUBSECTION) { continue; }
          const void *old = NativeConfig_ConfigDestination(e, &s_futureBaseline);
@@ -161,18 +170,20 @@ index 6b36edf701d2d4968df6e87746c5dce7809bc8ea..2b418086e210d761f619c96423a42881
  }
  
 diff --git a/platform/config/native_config_defaults.inc b/platform/config/native_config_defaults.inc
-index be0af31842378023ca1ea80d1c60c22b1e5c2213..01a2669f8552b804f98183781603c3fb29a1b0f2 100644
+index 286267032f..4bf359eb88 100644
 --- a/platform/config/native_config_defaults.inc
 +++ b/platform/config/native_config_defaults.inc
-@@ -3,6 +3,7 @@
+@@ -3,7 +3,9 @@
  .voiceLanguage = NATIVE_LANGUAGE_ENGLISH,
  .retailTextPriority = RETAIL_TEXT_PRIORITY_EXPANDED,
  .skipIntro = false,
 +.discordStatus = false,
  .rememberCamera = false,
++.muteInBackground = false,
  .loadingScreen = LOADING_SCREEN_VANILLA,
  .menuAnimationSpeed = MENU_ANIMATION_SPEED_VANILLA,
-@@ -27,6 +28,7 @@
+ .characterSelectionTools = false,
+@@ -30,6 +32,7 @@
  .turnMultiplier = 100,
  .jumpMultiplier = 100,
  .reserveMultiplier = 100,
@@ -180,8 +191,62 @@ index be0af31842378023ca1ea80d1c60c22b1e5c2213..01a2669f8552b804f98183781603c3fb
  .missileSpeedMultiplier = 100,
  .bombSpeedMultiplier = 100,
  .warpballSpeedMultiplier = 100,
+diff --git a/platform/custom-content/folder/content_folder_job.c b/platform/custom-content/folder/content_folder_job.c
+index 11b90846b9..c82c286417 100644
+--- a/platform/custom-content/folder/content_folder_job.c
++++ b/platform/custom-content/folder/content_folder_job.c
+@@ -56,6 +56,49 @@ enum ExpandedLngString NativeContentImport_PrepareFolder(const char *assets, con
+ 	return ContentImport_FinishFolder(job, error);
+ }
+ 
++#ifdef CTR_EXPANDED_AP
++/* Room text is untrusted: a title the manifest refuses leaves the folder's own name. */
++static void ContentImport_NameFolder(const char *prepared, const char *name, const struct NativeContentImportFolder *folder)
++{
++	char path[PATCH_PATH_BYTES], title[160];
++	struct NativeTrackRegistry *registry = NativeTrackRegistry_Create();
++	if (registry != NULL && folder->title != NULL && ContentImport_Path(path, prepared, name) &&
++	    NativeTrackLibrary_ReadDirectory(registry, path, name))
++	{
++		SDL_snprintf(title, sizeof(title), "%s%s", folder->title, folder->relic ? " (Relic)" : "");
++		NativeTrackLibrary_SetDetails(NativeTrackRegistry_Get(registry, NATIVE_TRACK_CUSTOM_ID_BASE), title,
++		                              folder->author != NULL ? folder->author : "");
++	}
++	NativeTrackRegistry_Destroy(registry);
++}
++
++enum ExpandedLngString NativeContentImport_PrepareFolders(const char *assets, const struct NativeContentImportFolder *folders, int count,
++                                                          NativeTrackMinimapSlowTerrain isSlow)
++{
++	struct ContentImportJob *job = &s_contentImportJob;
++	char trimmed[PATCH_PATH_BYTES], prepared[PATCH_PATH_BYTES];
++	const char *name;
++	if (count < 1) { return LNG_EXPANDED_IMPORT_INVALID_SOURCE; }
++	enum ExpandedLngString error = ContentImport_BeginFolder(job, assets, folders[0].path, trimmed, &name), first = LNG_RESULT_OK;
++	if (error != LNG_RESULT_OK) { return error; }
++	if (!ContentImport_Path(prepared, job->work, "prepared")) { return ContentImport_FinishFolder(job, LNG_EXPANDED_IMPORT_PATH_TOO_LONG); }
++	for (int i = 0; i < count; i++)
++	{
++		SDL_strlcpy(trimmed, folders[i].path, sizeof(trimmed));
++		name = NativeTrackLibrary_FolderName(trimmed);
++		error = NativeTrackImport_Directory(prepared, trimmed, name);
++		if (error == LNG_RESULT_OK)
++		{
++			ContentImport_NameFolder(prepared, name, &folders[i]);
++			job->resultCount++;
++		}
++		else if (first == LNG_RESULT_OK) { first = error; }
++	}
++	job->isSlow = isSlow;
++	return ContentImport_FinishFolder(job, job->resultCount != 0 ? LNG_RESULT_OK : first);
++}
++#endif
++
+ enum ExpandedLngString NativeContentImport_PrepareCharacterFolder(const char *assets, const char *source, NativeCharacterRetailLookup retail)
+ {
+ 	struct ContentImportJob *job = &s_contentImportJob;
 diff --git a/platform/music/catalog_internal.h b/platform/music/catalog_internal.h
-index 43dccaaced19b5e84cf7fac0e6e16c46bad3d5c0..fe9a41e1771b66ca63bb52c04523be59e6e70763 100644
+index 43dccaaced..fe9a41e177 100644
 --- a/platform/music/catalog_internal.h
 +++ b/platform/music/catalog_internal.h
 @@ -30,6 +30,7 @@ bool MusicFile_Accepts(const char *extension, Sint64 size);
@@ -193,7 +258,7 @@ index 43dccaaced19b5e84cf7fac0e6e16c46bad3d5c0..fe9a41e1771b66ca63bb52c04523be59
  	size_t count, capacity, previous;
  	char *path;
 diff --git a/platform/music/music_files.c b/platform/music/music_files.c
-index 5a97ef8fc0ce091fb1fcf17718321da9b2176ee5..d0233b75a08b6c69a766660d81cee9a3c9e6304a 100644
+index 5a97ef8fc0..d0233b75a0 100644
 --- a/platform/music/music_files.c
 +++ b/platform/music/music_files.c
 @@ -1,4 +1,6 @@
@@ -241,8 +306,27 @@ index 5a97ef8fc0ce091fb1fcf17718321da9b2176ee5..d0233b75a08b6c69a766660d81cee9a3
  		{
  			const struct MusicHashRecord *hit = SDL_bsearch(&record, cache->old, cache->previous, sizeof(record), CompareStamp);
  			if (hit && hit->version == record.version && hit->crc == HashChecksum(hit))
+diff --git a/platform/native_audio.c b/platform/native_audio.c
+index 0856e497d6..bfbff9f8e5 100644
+--- a/platform/native_audio.c
++++ b/platform/native_audio.c
+@@ -3281,6 +3281,14 @@ internal int NativeAudio_OpenDevice(void)
+ 	return 1;
+ }
+ 
++void NativeAudio_SetOutputMuted(bool muted)
++{
++	// A reopened stream starts at full gain, so compare with SDL's own value.
++	const float gain = muted ? 0.0f : 1.0f;
++	SDL_AudioStream *stream = s_audio.output.stream;
++	if (stream != NULL && SDL_GetAudioStreamGain(stream) != gain) { SDL_SetAudioStreamGain(stream, gain); }
++}
++
+ void NativeAudio_Shutdown(void)
+ {
+ 	NativeAudio_FinishVoicePreload();
 diff --git a/platform/native_checkpoint.c b/platform/native_checkpoint.c
-index 1ad561eabf7bc08b9468d85633fc57be7ec04b8d..e9a86b592c72d81319efd2d7f25bfd931b77e2e3 100644
+index c289da52d7..4c721092f7 100644
 --- a/platform/native_checkpoint.c
 +++ b/platform/native_checkpoint.c
 @@ -1,4 +1,7 @@
@@ -253,7 +337,346 @@ index 1ad561eabf7bc08b9468d85633fc57be7ec04b8d..e9a86b592c72d81319efd2d7f25bfd93
  #include <platform/native_audio.h>
  #include <game/HOWL/MusicCheckpoint.h>
  
-@@ -2305,6 +2308,9 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
+@@ -15,6 +18,7 @@
+ #include "platform/native_memcard.h"
+ #include "platform/native_state.h"
+ #include "platform/native_checkpoint_slots.h"
++#include "platform/native_log.h"
+ 
+ #include <string.h>
+ 
+@@ -24,7 +28,10 @@
+ // and retail globals are defined, so they can snapshot the same process-local
+ // regions the game mutates.
+ #define NATIVE_CHECKPOINT_MAGIC              NATIVE_CHECKPOINT_FOURCC('C', 'T', 'R', 'C')
+-#define NATIVE_CHECKPOINT_VERSION            25u
++// The AP layout has its own numbers, so neither build restores the other's file.
++#define NATIVE_CHECKPOINT_VERSION            26u
++// The same version followed by NativeCheckpointExtraPointerSlots.
++#define NATIVE_CHECKPOINT_VERSION_EXTRA_SLOTS 27u
+ #define NATIVE_CHECKPOINT_ADDRESS_RANGE_CAP  20u
+ #define NATIVE_CHECKPOINT_CREDITS_STRING_CAP 4096u
+ #define NATIVE_CHECKPOINT_LNG_STRING_CAP     4096u
+@@ -81,19 +88,6 @@ struct NativeCheckpointAddressRange
+ 	u32 size;
+ };
+ 
+-struct NativeCheckpointPointerSlotRecord
+-{
+-	u32 slotRegion;
+-	u32 slotOffset;
+-};
+-
+-struct NativeCheckpointPointerSlotState
+-{
+-	u32 count;
+-	u32 reserved[3];
+-	struct NativeCheckpointPointerSlotRecord records[NATIVE_CHECKPOINT_POINTER_SLOT_CAP];
+-};
+-
+ enum NativeCheckpointFieldRelocationKind
+ {
+ 	NATIVE_CHECKPOINT_FIELD_POINTER,
+@@ -126,7 +120,18 @@ struct NativeCheckpointHeader
+ 	struct NativeCheckpointRegion regions[len(s_checkpointRegionKinds)];
+ };
+ 
+-global_variable struct NativeCheckpointSlots s_nativeCheckpointSlots;
++// Every relocated pointer the checkpoint regions can hold. Host copies outside
++// these arenas are neither captured nor restored.
++global_variable u32 s_levelSlotBits[NATIVE_CHECKPOINT_SLOT_BIT_WORDS(sizeof(s_mempackMemory))];
++global_variable u32 s_modelSlotBits[NATIVE_CHECKPOINT_SLOT_BIT_WORDS(sizeof(s_modelArena))];
++global_variable struct NativeCheckpointSlotMap s_slotMaps[] = {
++    {NATIVE_CHECKPOINT_REGION_MPAK, &s_mempackMemory, sizeof(s_mempackMemory), s_levelSlotBits},
++    {NATIVE_CHECKPOINT_REGION_CHAR, &s_modelArena, sizeof(s_modelArena), s_modelSlotBits},
++};
++// An older checkpoint with a full table can have dropped level slots. Nothing
++// recorded says which, so below this offset an unlisted slot is unknown.
++// Reusing that memory lowers it, so the doubt ends with the restored level.
++global_variable u32 s_unlistedSlotEnd;
+ 
+ internal int NativeCheckpoint_InitHeader(struct NativeCheckpointHeader *header);
+ 
+@@ -169,17 +174,37 @@ internal void NativeCheckpoint_WriteU32Slot(void *slot, u32 value)
+ 
+ void NativeCheckpoint_OnMempackArenaReset(void)
+ {
+-	NativeCheckpointSlots_Reset(&s_nativeCheckpointSlots);
++	for (u32 i = 0; i < len(s_slotMaps); i++)
++	{
++		NativeCheckpointSlots_Reset(&s_slotMaps[i]);
++	}
++	s_unlistedSlotEnd = 0;
+ }
+ 
+ void NativeCheckpoint_RegisterPointerSlot(void *slot)
+ {
+-	NativeCheckpointSlots_Insert(&s_nativeCheckpointSlots, slot);
++	for (u32 i = 0; i < len(s_slotMaps); i++)
++	{
++		NativeCheckpointSlots_Insert(&s_slotMaps[i], slot);
++	}
+ }
+ 
+ void NativeCheckpoint_ForgetPointerSlots(const void *start, u32 size)
+ {
+-	NativeCheckpointSlots_Forget(&s_nativeCheckpointSlots, start, size);
++	for (u32 i = 0; i < len(s_slotMaps); i++)
++	{
++		NativeCheckpointSlots_Forget(&s_slotMaps[i], start, size);
++	}
++	const uintptr_t offset = (uintptr_t)start - (uintptr_t)s_mempackMemory;
++	if (offset < s_unlistedSlotEnd)
++	{
++		s_unlistedSlotEnd = (u32)offset;
++	}
++}
++
++bool NativeCheckpoint_IsPointerSlot(const void *slot)
++{
++	return NativeCheckpointSlots_Contains(&s_slotMaps[0], slot) || (uintptr_t)slot - (uintptr_t)s_mempackMemory < s_unlistedSlotEnd;
+ }
+ 
+ internal int NativeCheckpoint_GetActiveMempackIndex(void)
+@@ -1976,80 +2001,39 @@ internal void NativeCheckpoint_RelocateRuntimePointers(const struct NativeCheckp
+ 	NativeCheckpoint_RelocateGameTrackerPointers(oldHeader, liveHeader);
+ }
+ 
+-internal int NativeCheckpoint_CapturePointerSlotState(void *dst, int dstSize)
++internal int NativeCheckpoint_ApplyPointerSlots(const struct NativeCheckpointHeader *oldHeader, const struct NativeCheckpointHeader *liveHeader,
++                                                const struct NativeCheckpointPointerSlotRecord *records, u32 count)
+ {
+-	struct NativeCheckpointHeader liveHeader;
+-	struct NativeCheckpointPointerSlotState *state = (struct NativeCheckpointPointerSlotState *)dst;
+-	u32 count = 0;
+-
+-	if ((dst == NULL) || (dstSize != (int)sizeof(*state)))
+-	{
+-		return 0;
+-	}
+-	if (!NativeCheckpoint_InitHeader(&liveHeader))
+-	{
+-		return 0;
+-	}
+-
+-	memset(state, 0, sizeof(*state));
+-
+-	for (u32 i = 0; i < s_nativeCheckpointSlots.count; i++)
++	for (u32 i = 0; i < count; i++)
+ 	{
+-		u32 slotAddress;
+-		u32 slotOffset;
++		void *slot = NativeCheckpoint_GetAddressFromRangeOffset(liveHeader, records[i].slotRegion, records[i].slotOffset);
+ 
+-		if (count >= NATIVE_CHECKPOINT_POINTER_SLOT_CAP)
++		if (slot == NULL)
+ 		{
+ 			return 0;
+ 		}
+-		if (!NativeCheckpoint_PtrToU32(s_nativeCheckpointSlots.ordered[i], &slotAddress))
+-		{
+-			continue;
+-		}
+ 
+-		const struct NativeCheckpointAddressRange *slotRange = NativeCheckpoint_FindAddressOwner(&liveHeader, slotAddress, &slotOffset);
+-		if (slotRange == NULL)
+-		{
+-			continue;
+-		}
+-
+-		state->records[count].slotRegion = slotRange->kind;
+-		state->records[count].slotOffset = slotOffset;
+-		count++;
++		NativeCheckpoint_RelocatePointerSlot(oldHeader, liveHeader, slot);
++		NativeCheckpoint_RegisterPointerSlot(slot);
+ 	}
+ 
+-	state->count = count;
+ 	return 1;
+ }
+ 
+ internal int NativeCheckpoint_ApplyPointerSlotState(const struct NativeCheckpointHeader *oldHeader, const struct NativeCheckpointHeader *liveHeader,
+-                                                    const void *src, int srcSize)
++                                                    const struct NativeCheckpointPointerSlotState *state,
++                                                    const struct NativeCheckpointExtraPointerSlots *extra)
+ {
+-	const struct NativeCheckpointPointerSlotState *state = (const struct NativeCheckpointPointerSlotState *)src;
++	NativeCheckpoint_OnMempackArenaReset();
+ 
+-	if ((oldHeader == NULL) || (liveHeader == NULL) || (src == NULL) || (srcSize != (int)sizeof(*state)))
++	if (!NativeCheckpoint_ApplyPointerSlots(oldHeader, liveHeader, state->records, state->count) ||
++	    (extra != NULL && !NativeCheckpoint_ApplyPointerSlots(oldHeader, liveHeader, extra->records, extra->count)))
+ 	{
+ 		return 0;
+ 	}
+-	if (state->count > NATIVE_CHECKPOINT_POINTER_SLOT_CAP)
++	if (NativeCheckpointSlots_IsIncomplete(state, extra))
+ 	{
+-		return 0;
+-	}
+-
+-	NativeCheckpointSlots_Reset(&s_nativeCheckpointSlots);
+-
+-	for (u32 i = 0; i < state->count; i++)
+-	{
+-		const struct NativeCheckpointPointerSlotRecord *record = &state->records[i];
+-		void *slot = NativeCheckpoint_GetAddressFromRangeOffset(liveHeader, record->slotRegion, record->slotOffset);
+-
+-		if (slot == NULL)
+-		{
+-			return 0;
+-		}
+-
+-		NativeCheckpoint_RelocatePointerSlot(oldHeader, liveHeader, slot);
+-		NativeCheckpoint_RegisterPointerSlot(slot);
++		s_unlistedSlotEnd = (u32)((uintptr_t)sdata_static.mempack[0].firstFreeByte - (uintptr_t)s_mempackMemory);
+ 	}
+ 
+ 	return 1;
+@@ -2076,10 +2060,6 @@ internal void NativeCheckpoint_RelocateMempackPointers(const struct NativeCheckp
+ 
+ internal int NativeCheckpoint_CaptureRegion(u32 kind, void *dst, int dstSize)
+ {
+-	if (kind == NATIVE_CHECKPOINT_REGION_PMAP)
+-	{
+-		return NativeCheckpoint_CapturePointerSlotState(dst, dstSize);
+-	}
+ 	if (kind == NATIVE_CHECKPOINT_REGION_NATS)
+ 	{
+ 		return NativeState_Capture(dst, dstSize);
+@@ -2141,7 +2121,7 @@ internal int NativeCheckpoint_InitHeader(struct NativeCheckpointHeader *header)
+ 		offset = NativeCheckpoint_Align4(offset + (u32)regionSize);
+ 	}
+ 
+-	header->size = offset + sizeof(struct MusicCheckpoint);
++	header->size = offset + sizeof(struct MusicCheckpoint) + sizeof(struct NativeCheckpointExtraPointerSlots);
+ 	return 1;
+ }
+ 
+@@ -2154,7 +2134,7 @@ internal int NativeCheckpoint_ValidateHeader(const struct NativeCheckpointHeader
+ 	{
+ 		return 0;
+ 	}
+-	if ((header->magic != NATIVE_CHECKPOINT_MAGIC) || (header->version != NATIVE_CHECKPOINT_VERSION))
++	if ((header->magic != NATIVE_CHECKPOINT_MAGIC) || (header->version != NATIVE_CHECKPOINT_VERSION && header->version != NATIVE_CHECKPOINT_VERSION_EXTRA_SLOTS))
+ 	{
+ 		return 0;
+ 	}
+@@ -2216,6 +2196,42 @@ internal int NativeCheckpoint_ValidateHeader(const struct NativeCheckpointHeader
+ 	return 1;
+ }
+ 
++// The slots a version 27 checkpoint has beyond the fixed table.
++internal const struct NativeCheckpointExtraPointerSlots *NativeCheckpoint_ExtraPointerSlots(const struct NativeCheckpointHeader *header)
++{
++	const struct NativeCheckpointRegion *arena = &header->regions[header->regionCount - 1];
++	const u32 offset = NativeCheckpoint_Align4(arena->offset + arena->size) + (u32)sizeof(struct MusicCheckpoint);
++	return header->version == NATIVE_CHECKPOINT_VERSION_EXTRA_SLOTS
++	           ? (const struct NativeCheckpointExtraPointerSlots *)((const u8 *)header + offset) : NULL;
++}
++
++// Runs before a restore changes anything.
++internal int NativeCheckpoint_ValidatePointerSlots(const struct NativeCheckpointHeader *header, const struct NativeCheckpointHeader *liveHeader,
++                                                   const struct NativeCheckpointPointerSlotState *state)
++{
++	const struct NativeCheckpointExtraPointerSlots *extra = NativeCheckpoint_ExtraPointerSlots(header);
++	if (state->count > NATIVE_CHECKPOINT_POINTER_SLOT_CAP)
++	{
++		return 0;
++	}
++	if (extra != NULL)
++	{
++		const u32 offset = (u32)((const u8 *)extra - (const u8 *)header);
++		if (offset > header->size || header->size - offset < sizeof(extra->count) || extra->count > NATIVE_CHECKPOINT_EXTRA_POINTER_SLOT_CAP ||
++		    header->size - offset != OFFSETOF(struct NativeCheckpointExtraPointerSlots, records) + extra->count * sizeof(extra->records[0]))
++		{
++			return 0;
++		}
++	}
++	if (NativeCheckpointSlots_IsIncomplete(state, extra) &&
++	    memcmp(header->addressRanges, liveHeader->addressRanges, header->addressRangeCount * sizeof(header->addressRanges[0])) != 0)
++	{
++		Platform_LogWarn("[CTR State] this checkpoint comes from an older one that lost pointer slots, and memory has moved since\n");
++		return 0;
++	}
++	return 1;
++}
++
+ int NativeCheckpoint_GetSize(void)
+ {
+ 	struct NativeCheckpointHeader header;
+@@ -2243,8 +2259,10 @@ static int NativeCheckpoint_CaptureLocked(void *dst, int dstSize)
+ 	struct NativeCheckpointRegion *arenaRegion = &header.regions[header.regionCount - 1];
+ 	arenaRegion->size = (u32)Platform_GetModelArenaUsedSize();
+ 	u32 musicOffset = NativeCheckpoint_Align4(arenaRegion->offset + arenaRegion->size);
+-	header.size = musicOffset + sizeof(struct MusicCheckpoint);
+-	if ((dst == NULL) || (dstSize < (int)header.size))
++	const u32 extraOffset = musicOffset + sizeof(struct MusicCheckpoint);
++	header.size = extraOffset;
++	// Room for the extra slots is part of NativeCheckpoint_GetSize.
++	if ((dst == NULL) || (dstSize < (int)(extraOffset + sizeof(struct NativeCheckpointExtraPointerSlots))))
+ 	{
+ 		return 0;
+ 	}
+@@ -2254,12 +2272,28 @@ static int NativeCheckpoint_CaptureLocked(void *dst, int dstSize)
+ 	header.activeMempackIndex = NativeCheckpoint_GetActiveMempackIndex();
+ 
+ 	memset(dst, 0, header.size);
+-	memcpy(dst, &header, sizeof(header));
+ 
+ 	for (u32 i = 0; i < header.regionCount; i++)
+ 	{
+ 		struct NativeCheckpointRegion *region = &header.regions[i];
+ 
++		if (region->kind == NATIVE_CHECKPOINT_REGION_PMAP)
++		{
++			struct NativeCheckpointExtraPointerSlots *extra = (struct NativeCheckpointExtraPointerSlots *)&bytes[extraOffset];
++			if (!NativeCheckpointSlots_Capture(s_slotMaps, len(s_slotMaps), s_unlistedSlotEnd != 0,
++			                                   (struct NativeCheckpointPointerSlotState *)&bytes[region->offset], extra))
++			{
++				Platform_LogWarn("[CTR State] more than %u pointer slots; not saved\n",
++				                 NATIVE_CHECKPOINT_POINTER_SLOT_CAP + NATIVE_CHECKPOINT_EXTRA_POINTER_SLOT_CAP);
++				return 0;
++			}
++			if (extra->count > 0)
++			{
++				header.version = NATIVE_CHECKPOINT_VERSION_EXTRA_SLOTS;
++				header.size += OFFSETOF(struct NativeCheckpointExtraPointerSlots, records) + extra->count * sizeof(extra->records[0]);
++			}
++			continue;
++		}
+ 		if (!NativeCheckpoint_CaptureRegion(region->kind, &bytes[region->offset], (int)region->size))
+ 		{
+ 			return 0;
+@@ -2269,6 +2303,7 @@ static int NativeCheckpoint_CaptureLocked(void *dst, int dstSize)
+ 	struct MusicCheckpoint music;
+ 	MusicCheckpoint_Capture(&music);
+ 	memcpy(bytes + musicOffset, &music, sizeof(music));
++	memcpy(dst, &header, sizeof(header));
+ 	return (int)header.size;
+ }
+ 
+@@ -2297,10 +2332,29 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
+ 	{
+ 		return 0;
+ 	}
++	for (u32 i = 0; i < header->regionCount; i++)
++	{
++		if (header->regions[i].kind == NATIVE_CHECKPOINT_REGION_PMAP)
++		{
++			pointerMapRegion = &header->regions[i];
++		}
++	}
++	if (pointerMapRegion == NULL)
++	{
++		return 0;
++	}
++	const struct NativeCheckpointPointerSlotState *pointerSlots = (const struct NativeCheckpointPointerSlotState *)&bytes[pointerMapRegion->offset];
++	if (!NativeCheckpoint_ValidatePointerSlots(header, &liveHeader, pointerSlots))
++	{
++		return 0;
++	}
+ 
  	RenderHistory_Reset();
  	UI_ResetRankMotion();
  	// Stop writes to the outgoing arena before replacing it and the driver selections.
@@ -263,8 +686,230 @@ index 1ad561eabf7bc08b9468d85633fc57be7ec04b8d..e9a86b592c72d81319efd2d7f25bfd93
  	LOAD_FinishCharacterModelBuilds();
  
  	// The next HOWL update rebinds music after all song pointers are relocated.
+@@ -2321,11 +2375,7 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
+ 		{
+ 			nativeStateRegion = region;
+ 		}
+-		else if (region->kind == NATIVE_CHECKPOINT_REGION_PMAP)
+-		{
+-			pointerMapRegion = region;
+-		}
+-		else
++		else if (region != pointerMapRegion)
+ 		{
+ 			if (!NativeCheckpoint_RestoreRegion(region->kind, &bytes[region->offset], (int)region->size))
+ 			{
+@@ -2338,11 +2388,7 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
+ 	Platform_ConfigureMempackArena();
+ 	NativeCheckpoint_RelocateMempackPointers(header, &liveHeader);
+ 	NativeCheckpoint_RelocateRuntimePointers(header, &liveHeader);
+-	if (pointerMapRegion == NULL)
+-	{
+-		return 0;
+-	}
+-	if (!NativeCheckpoint_ApplyPointerSlotState(header, &liveHeader, &bytes[pointerMapRegion->offset], (int)pointerMapRegion->size))
++	if (!NativeCheckpoint_ApplyPointerSlotState(header, &liveHeader, pointerSlots, NativeCheckpoint_ExtraPointerSlots(header)))
+ 	{
+ 		return 0;
+ 	}
+@@ -2359,7 +2405,7 @@ int NativeCheckpoint_Restore(const void *src, int srcSize)
+ 	// Older checkpoints end immediately after the live model arena.
+ 	const struct NativeCheckpointRegion *arena = &header->regions[header->regionCount - 1];
+ 	u32 musicOffset = NativeCheckpoint_Align4(arena->offset + arena->size);
+-	if (header->size - musicOffset == sizeof(struct MusicCheckpoint))
++	if (header->size - musicOffset >= sizeof(struct MusicCheckpoint))
+ 	{
+ 		struct MusicCheckpoint music;
+ 		memcpy(&music, bytes + musicOffset, sizeof(music));
+diff --git a/platform/native_checkpoint_slots.h b/platform/native_checkpoint_slots.h
+index 2e3682a1e6..ca941c1c35 100644
+--- a/platform/native_checkpoint_slots.h
++++ b/platform/native_checkpoint_slots.h
+@@ -1,62 +1,150 @@
+ #ifndef CTR_NATIVE_CHECKPOINT_SLOTS_H
+ #define CTR_NATIVE_CHECKPOINT_SLOTS_H
+ 
++#include <stdbool.h>
+ #include <stdint.h>
+ #include <string.h>
+ 
+-#define NATIVE_CHECKPOINT_POINTER_SLOT_CAP 65536u
+-#define NATIVE_CHECKPOINT_SLOT_HASH_CAP (NATIVE_CHECKPOINT_POINTER_SLOT_CAP * 2u)
++// One bit per word of an arena, set where the loader relocated a pointer. The
++// map has room for every word, so it can never drop a slot. Only the checkpoint
++// format below has a limit.
++struct NativeCheckpointSlotMap
++{
++	u32 region; // checkpoint region kind of the arena
++	const void *base;
++	u32 size;
++	u32 *bits;
++};
++
++#define NATIVE_CHECKPOINT_SLOT_BIT_WORDS(bytes) (((bytes) + 127u) / 128u)
+ 
+-struct NativeCheckpointSlots
++struct NativeCheckpointPointerSlotRecord
++{
++	u32 slotRegion;
++	u32 slotOffset;
++};
++
++#define NATIVE_CHECKPOINT_POINTER_SLOT_CAP       65536u
++#define NATIVE_CHECKPOINT_EXTRA_POINTER_SLOT_CAP 65536u
++
++// Fixed size, so checkpoints that fit keep the layout they always had.
++struct NativeCheckpointPointerSlotState
+ {
+-	void *ordered[NATIVE_CHECKPOINT_POINTER_SLOT_CAP];
+-	void *hash[NATIVE_CHECKPOINT_SLOT_HASH_CAP];
+ 	u32 count;
++	u32 incomplete; // Earlier builds dropped slots, and a level restored from one keeps that when saved again.
++	u32 reserved[2];
++	struct NativeCheckpointPointerSlotRecord records[NATIVE_CHECKPOINT_POINTER_SLOT_CAP];
+ };
+ 
+-static void NativeCheckpointSlots_Reset(struct NativeCheckpointSlots *slots)
++// Follows the rest of a checkpoint, only when the fixed table is full.
++struct NativeCheckpointExtraPointerSlots
+ {
+-	slots->count = 0;
+-	memset(slots->hash, 0, sizeof(slots->hash));
++	u32 count;
++	struct NativeCheckpointPointerSlotRecord records[NATIVE_CHECKPOINT_EXTRA_POINTER_SLOT_CAP];
++};
++
++static bool NativeCheckpointSlots_Index(const struct NativeCheckpointSlotMap *map, const void *slot, u32 *index)
++{
++	const uintptr_t offset = (uintptr_t)slot - (uintptr_t)map->base;
++	*index = (u32)(offset / 4u);
++	return offset < map->size && offset % 4u == 0;
++}
++
++static void NativeCheckpointSlots_Reset(struct NativeCheckpointSlotMap *map)
++{
++	memset(map->bits, 0, NATIVE_CHECKPOINT_SLOT_BIT_WORDS(map->size) * sizeof(*map->bits));
+ }
+ 
+-static void NativeCheckpointSlots_Insert(struct NativeCheckpointSlots *slots, void *slot)
++// Slots outside the arena are ignored: checkpoints do not store that memory.
++static void NativeCheckpointSlots_Insert(struct NativeCheckpointSlotMap *map, const void *slot)
+ {
+-	if (slot == NULL || slots->count >= NATIVE_CHECKPOINT_POINTER_SLOT_CAP)
++	u32 index;
++	if (NativeCheckpointSlots_Index(map, slot, &index))
+ 	{
+-		return;
++		map->bits[index / 32u] |= 1u << (index % 32u);
+ 	}
++}
++
++static bool NativeCheckpointSlots_Contains(const struct NativeCheckpointSlotMap *map, const void *slot)
++{
++	u32 index;
++	return NativeCheckpointSlots_Index(map, slot, &index) && (map->bits[index / 32u] & (1u << (index % 32u))) != 0;
++}
+ 
+-	u32 index = (u32)(((uintptr_t)slot >> 2) * 2654435761u) & (NATIVE_CHECKPOINT_SLOT_HASH_CAP - 1u);
+-	while (slots->hash[index] != NULL)
++// Forgets the slots that start inside the range, which must begin in the arena.
++static void NativeCheckpointSlots_Forget(struct NativeCheckpointSlotMap *map, const void *start, u32 size)
++{
++	const uintptr_t offset = (uintptr_t)start - (uintptr_t)map->base;
++	if (offset >= map->size || size == 0)
+ 	{
+-		if (slots->hash[index] == slot)
+-		{
+-			return;
+-		}
+-		index = (index + 1u) & (NATIVE_CHECKPOINT_SLOT_HASH_CAP - 1u);
++		return;
++	}
++	const u32 available = map->size - (u32)offset;
++	const u32 first = ((u32)offset + 3u) / 4u;
++	const u32 end = ((u32)offset + (size < available ? size : available) + 3u) / 4u;
++	if (first >= end)
++	{
++		return;
+ 	}
+-	slots->hash[index] = slot;
+-	slots->ordered[slots->count++] = slot;
++	const u32 firstWord = first / 32u;
++	const u32 lastWord = (end - 1u) / 32u;
++	const u32 headMask = ~0u << (first % 32u);
++	const u32 tailMask = ~0u >> (31u - (end - 1u) % 32u);
++	if (firstWord == lastWord)
++	{
++		map->bits[firstWord] &= ~(headMask & tailMask);
++		return;
++	}
++	map->bits[firstWord] &= ~headMask;
++	memset(&map->bits[firstWord + 1u], 0, (lastWord - firstWord - 1u) * sizeof(*map->bits));
++	map->bits[lastWord] &= ~tailMask;
+ }
+ 
+-static void NativeCheckpointSlots_Forget(struct NativeCheckpointSlots *slots, const void *start, u32 size)
++// Writes every slot of the maps. False when they exceed both tables, in which
++// case the checkpoint must be refused: a missing slot would keep a stale pointer.
++// Unlisted marks memory restored from an incomplete checkpoint, whose missing slots are still unknown.
++static bool NativeCheckpointSlots_Capture(const struct NativeCheckpointSlotMap *maps, u32 mapCount, bool unlisted,
++                                          struct NativeCheckpointPointerSlotState *state, struct NativeCheckpointExtraPointerSlots *extra)
+ {
+-	u32 count = slots->count;
+-	u32 kept = 0;
+-	for (u32 i = 0; i < count; i++)
++	memset(state, 0, sizeof(*state));
++	state->incomplete = unlisted;
++	extra->count = 0;
++	for (u32 m = 0; m < mapCount; m++)
+ 	{
+-		if ((uintptr_t)slots->ordered[i] - (uintptr_t)start >= size)
++		const u32 words = NATIVE_CHECKPOINT_SLOT_BIT_WORDS(maps[m].size);
++		for (u32 word = 0; word < words; word++)
+ 		{
+-			slots->ordered[kept++] = slots->ordered[i];
++			u32 bits = maps[m].bits[word];
++			for (u32 bit = 0; bits != 0; bit++, bits >>= 1)
++			{
++				if ((bits & 1u) == 0)
++				{
++					continue;
++				}
++				const struct NativeCheckpointPointerSlotRecord record = {maps[m].region, (word * 32u + bit) * 4u};
++				if (state->count < NATIVE_CHECKPOINT_POINTER_SLOT_CAP)
++				{
++					state->records[state->count++] = record;
++				}
++				else if (extra->count < NATIVE_CHECKPOINT_EXTRA_POINTER_SLOT_CAP)
++				{
++					extra->records[extra->count++] = record;
++				}
++				else
++				{
++					return false;
++				}
++			}
+ 		}
+ 	}
+-	memset(slots->hash, 0, sizeof(slots->hash));
+-	slots->count = 0;
+-	for (u32 i = 0; i < kept; i++)
+-	{
+-		NativeCheckpointSlots_Insert(slots, slots->ordered[i]);
+-	}
++	return true;
++}
++
++// Whether slots may be missing. Earlier builds stopped at a full table, and
++// the oldest of them did not say so.
++static bool NativeCheckpointSlots_IsIncomplete(const struct NativeCheckpointPointerSlotState *state, const struct NativeCheckpointExtraPointerSlots *extra)
++{
++	return state->incomplete != 0 || (extra == NULL && state->count >= NATIVE_CHECKPOINT_POINTER_SLOT_CAP);
+ }
+ 
+ #endif
 diff --git a/platform/native_credits.c b/platform/native_credits.c
-index 19cfacb8f4bbd6eb91ed53264b091989c28c9045..a7ad29501d64024d70b39174e9521a84ef75c374 100644
+index 19cfacb8f4..a7ad29501d 100644
 --- a/platform/native_credits.c
 +++ b/platform/native_credits.c
 @@ -42,8 +42,9 @@ void NativeCredits_Release(void)
@@ -293,7 +938,7 @@ index 19cfacb8f4bbd6eb91ed53264b091989c28c9045..a7ad29501d64024d70b39174e9521a84
  	return &s_credits;
  }
 diff --git a/platform/native_gpu.c b/platform/native_gpu.c
-index fc9cbfa78a93175a7ff0443496d1ec80370350cc..f2101aabb828a1a525991ae55c91f05635d46b02 100644
+index 1c3771b9e2..e71361299b 100644
 --- a/platform/native_gpu.c
 +++ b/platform/native_gpu.c
 @@ -12,6 +12,7 @@
@@ -304,7 +949,7 @@ index fc9cbfa78a93175a7ff0443496d1ec80370350cc..f2101aabb828a1a525991ae55c91f056
  #include <platform/graphics/native_projected_quad.h>
  #include "platform/native_gpu.h"
  
-@@ -548,6 +549,9 @@ void MakeTexcoordQuad(GrVertex *vertex, const u8 *uv0, const u8 *uv1, const u8 *
+@@ -526,6 +527,9 @@ void MakeTexcoordQuad(GrVertex *vertex, const u8 *uv0, const u8 *uv1, const u8 *
  	assert(uv2);
  	assert(uv3);
  
@@ -314,7 +959,7 @@ index fc9cbfa78a93175a7ff0443496d1ec80370350cc..f2101aabb828a1a525991ae55c91f056
  	const u8 bright = 2;
  	const short texPage = GetTPageBase(page);
  
-@@ -601,6 +605,9 @@ void MakeTexcoordTriangle(GrVertex *vertex, const u8 *uv0, const u8 *uv1, const
+@@ -579,6 +583,9 @@ void MakeTexcoordTriangle(GrVertex *vertex, const u8 *uv0, const u8 *uv1, const
  	assert(uv1);
  	assert(uv2);
  
@@ -324,7 +969,7 @@ index fc9cbfa78a93175a7ff0443496d1ec80370350cc..f2101aabb828a1a525991ae55c91f056
  	const u8 bright = 2;
  	const short texPage = GetTPageBase(page);
  
-@@ -931,6 +938,11 @@ internal bool NativeGpu_RectOverlaps(int ax, int ay, int aw, int ah, int bx, int
+@@ -909,6 +916,11 @@ internal bool NativeGpu_RectOverlaps(int ax, int ay, int aw, int ah, int bx, int
  internal bool NativeGpu_TPageOverlapsActiveDrawPage(int tpage)
  {
  	if (s_gpu.overrideTexture != 0) { return false; }
@@ -337,7 +982,7 @@ index fc9cbfa78a93175a7ff0443496d1ec80370350cc..f2101aabb828a1a525991ae55c91f056
  	const int pageY = (tpage & 0x10) ? 0x100 : 0;
  	const int pageW = 0x100;
 diff --git a/platform/native_input.c b/platform/native_input.c
-index 38215bc046011fd2cf3eb7ac9786df6c81e22b44..6517d4844222ebdbf0dc70fef55776e009009695 100644
+index 38215bc046..ca7015e633 100644
 --- a/platform/native_input.c
 +++ b/platform/native_input.c
 @@ -1,4 +1,7 @@
@@ -348,20 +993,36 @@ index 38215bc046011fd2cf3eb7ac9786df6c81e22b44..6517d4844222ebdbf0dc70fef55776e0
  
  #include <macros.h>
  
-@@ -418,6 +421,11 @@ internal u16 NativeInput_ReadKeyboard(int device)
+@@ -418,10 +421,27 @@ internal u16 NativeInput_ReadKeyboard(int device)
  // up to the caller.
  internal s32 NativeInput_KeyboardSuppressed(void)
  {
 +#ifdef CTR_EXPANDED_AP
 +	// SDL text owns the keyboard during entry. Leave a physical pad live for
 +	// accepting or cancelling without interpreting typed keys as buttons.
-+	if (NativeTextEdit_Result() != NATIVE_TEXT_EDIT_IDLE) { return 1; }
++	static s32 s_closingKey;
++	if (NativeTextEdit_Result() != NATIVE_TEXT_EDIT_IDLE)
++	{
++		s_closingKey = 1;
++		return 1;
++	}
 +#endif
  	if (s_keyboardState == NULL)
  	{
  		return 0;
+ 	}
++#ifdef CTR_EXPANDED_AP
++	// Enter and Escape end the entry while still held. Enter is also Start, which
++	// would leave the page and drop what was typed.
++	s_closingKey = s_closingKey && (s_keyboardState[SDL_SCANCODE_RETURN] || s_keyboardState[SDL_SCANCODE_KP_ENTER] ||
++	                                s_keyboardState[SDL_SCANCODE_ESCAPE]);
++	if (s_closingKey) { return 1; }
++#endif
+ 
+ 	return s_keyboardState[SDL_SCANCODE_RALT] || s_keyboardState[SDL_SCANCODE_LALT];
+ }
 diff --git a/platform/native_log.c b/platform/native_log.c
-index 8c44cb5f7187bce04267b6df6f7e438404e52320..86745715e7c78951a8c546107d8da3cfdc1ba48d 100644
+index 8c44cb5f71..86745715e7 100644
 --- a/platform/native_log.c
 +++ b/platform/native_log.c
 @@ -75,6 +75,7 @@ const char *Platform_LogGetPath(void)
@@ -398,10 +1059,10 @@ index 8c44cb5f7187bce04267b6df6f7e438404e52320..86745715e7c78951a8c546107d8da3cf
  	if (s_logStream == NULL)
  	{
 diff --git a/platform/native_platform.c b/platform/native_platform.c
-index 4819e6189c8e4a0edd89863d333e796cdecc08e3..6670bb51aa0b70f3721b9415ea47d1446f01156d 100644
+index 04765cc2e5..2b0f5f72d6 100644
 --- a/platform/native_platform.c
 +++ b/platform/native_platform.c
-@@ -14,6 +14,12 @@
+@@ -14,6 +14,13 @@
  #include "platform/native_input.h"
  #include "platform/config/native_config.h"
  #include "platform/native_log.h"
@@ -409,12 +1070,13 @@ index 4819e6189c8e4a0edd89863d333e796cdecc08e3..6670bb51aa0b70f3721b9415ea47d144
 +#include <game/adventure-rules/ArchipelagoSession.h>
 +#include <platform/archipelago_card.h>
 +#include <platform/archipelago_solo.h>
++#include <platform/custom-content/ap_seed_import.h>
 +#include "native_build_info.h"
 +#endif
  #include "platform/native_perf.h"
  #include "platform/native_tick_trace.h"
  #include "platform/native_renderer.h"
-@@ -209,7 +215,9 @@ global_variable int s_platformInitialized = 0;
+@@ -209,7 +216,9 @@ global_variable int s_platformInitialized = 0;
  
  internal void Platform_GetWindowName(const char *appName, char *buffer, size_t bufferSize)
  {
@@ -425,7 +1087,36 @@ index 4819e6189c8e4a0edd89863d333e796cdecc08e3..6670bb51aa0b70f3721b9415ea47d144
  	snprintf(buffer, bufferSize, "%s | Internal", appName);
  #else
  	snprintf(buffer, bufferSize, "%s", appName);
-@@ -357,6 +365,9 @@ void Platform_Init(const char *title, int width, int height)
+@@ -241,6 +250,7 @@ internal void Platform_UpdateCursorVisibility(void)
+ }
+ 
+ #include "graphics/native_fullscreen.c"
++#include "native_window_mute.c"
+ 
+ internal void Platform_UpdateHostAltKeyState(const s32 key, const s8 down)
+ {
+@@ -352,44 +362,80 @@ internal void Platform_HandleKey(int key, char down)
+ #endif
+ }
+ 
+-void Platform_Init(const char *title, int width, int height)
++// Before the GL entry points load, normal shutdown cannot delete renderer objects.
++static void Platform_AbortStartup(void)
++{
++	NativeAudio_Shutdown();
++	SDL_GLContext context = SDL_GL_GetCurrentContext();
++	if (context != NULL) { SDL_GL_DestroyContext(context); }
++	if (g_window != NULL)
++	{
++		SDL_DestroyWindow(g_window);
++		g_window = NULL;
++	}
++	SDL_Quit();
++	Platform_LogShutdown();
++}
++
++bool Platform_Init(const char *title, int width, int height)
+ {
  	char windowName[128];
  
  	Platform_LogInit(title);
@@ -435,10 +1126,47 @@ index 4819e6189c8e4a0edd89863d333e796cdecc08e3..6670bb51aa0b70f3721b9415ea47d144
  	Platform_GetWindowName(title, windowName, sizeof(windowName));
  
  	Platform_Log(NATIVE_LOG_PREFIX "Initialising platform\n");
-@@ -391,6 +402,22 @@ void Platform_Init(const char *title, int width, int height)
- 	Platform_InputInit();
- }
  
+ 	if (SDL_Init(SDL_INIT_VIDEO) == 0)
+ 	{
+-		Platform_LogError(NATIVE_LOG_PREFIX "Failed to initialise SDL\n");
+-		Platform_LogShutdown();
+-		return;
++		Platform_LogError(NATIVE_LOG_PREFIX "Failed to initialise SDL: %s\n", SDL_GetError());
++		Platform_AbortStartup();
++		return false;
+ 	}
+ 
+-	s_platformInitialized = 1;
+ 	NativeSTR_Init();
+ 
+ 	if (!NativeRenderer_InitialiseRender(windowName, width, height, g_config.fullscreen))
+ 	{
+-		Platform_LogError(NATIVE_LOG_PREFIX "Failed to initialise window\n");
+-		Platform_Shutdown();
+-		return;
++		Platform_LogError(NATIVE_LOG_PREFIX "Failed to initialise window: %s\n", SDL_GetError());
++		NativeSTR_Shutdown();
++		Platform_AbortStartup();
++		return false;
+ 	}
+ 
++	s_platformInitialized = 1;
+ 	if (!NativeRenderer_InitialisePSX())
+ 	{
+ 		Platform_LogError(NATIVE_LOG_PREFIX "Failed to initialise PSX renderer state\n");
+ 		Platform_Shutdown();
+-		return;
++		return false;
+ 	}
+ 
+ 	Platform_InitFullscreen();
+ 	atexit(Platform_Shutdown);
+ 	Platform_UpdateCursorVisibility();
+ 	Platform_InputInit();
++	return true;
++}
++
 +#if defined(CTR_EXPANDED_AP)
 +// The transport's log sink (ap_net.cpp declares it extern "C"). Each message
 +// carries its own newline. The transport calls it only on the game thread.
@@ -452,13 +1180,12 @@ index 4819e6189c8e4a0edd89863d333e796cdecc08e3..6670bb51aa0b70f3721b9415ea47d144
 +		}
 +		else { Platform_Log("%s", msg); }
 +	}
-+}
+ }
 +#endif
-+
+ 
  void Platform_Shutdown(void)
  {
- 	if (s_platformInitialized == 0)
-@@ -399,6 +426,11 @@ void Platform_Shutdown(void)
+@@ -399,6 +445,12 @@ void Platform_Shutdown(void)
  	}
  
  	s_platformInitialized = 0;
@@ -466,12 +1193,22 @@ index 4819e6189c8e4a0edd89863d333e796cdecc08e3..6670bb51aa0b70f3721b9415ea47d144
 +	ArchipelagoSession_Close();
 +	ArchipelagoSolo_Shutdown();
 +	APCard_Close();
++	APSeedImport_Shutdown();
 +#endif
  	// A preview helper must not outlive the game, or hold the review folder open.
  	NativeTrackPreview_CancelCapture();
  	NativeSTR_Shutdown();
+@@ -604,6 +656,8 @@ void Platform_PollHostEvents(void)
+ 		}
+ 		}
+ 	}
++	// Also follows a change of the option itself.
++	Platform_SyncWindowMute();
+ }
+ 
+ int Platform_PollInput(void)
 diff --git a/platform/native_renderer.c b/platform/native_renderer.c
-index 497d280d7687939d6a4b7280d293f64287058487..4624641f1881048977ffd8173969de5acca5ff9d 100644
+index afc76471a0..47b5e48a14 100644
 --- a/platform/native_renderer.c
 +++ b/platform/native_renderer.c
 @@ -10,6 +10,7 @@
@@ -526,7 +1263,7 @@ index 497d280d7687939d6a4b7280d293f64287058487..4624641f1881048977ffd8173969de5a
  	    version, GLSL_HEADER_VERT,
  	    extra_vs_defines,
 diff --git a/platform/native_replay_scheduler.c b/platform/native_replay_scheduler.c
-index 222befa16b906bae2dc3a5f2aa4caef3981db30c..b6ff7f5728777db3ef97f534ff062c394dcb8c21 100644
+index 222befa16b..b6ff7f5728 100644
 --- a/platform/native_replay_scheduler.c
 +++ b/platform/native_replay_scheduler.c
 @@ -734,8 +734,17 @@ internal s32 NativeReplayScheduler_MemcardActionBlocksRootSwitch(s16 action)
@@ -561,10 +1298,10 @@ index 222befa16b906bae2dc3a5f2aa4caef3981db30c..b6ff7f5728777db3ef97f534ff062c39
  	{
  		Platform_Log("[CTR Replay] report recording is already active\n");
 diff --git a/platform/native_savestate.c b/platform/native_savestate.c
-index 071dacae7a32c1df9cbf59648f94f26a24a2d322..2d1162815d681a109ebbbb2da8f7becc32fe28c8 100644
+index a90b3953ec..95ba0d4e1b 100644
 --- a/platform/native_savestate.c
 +++ b/platform/native_savestate.c
-@@ -164,8 +164,18 @@ void NativeSaveState_RequestLoad(void)
+@@ -166,8 +166,18 @@ void NativeSaveState_RequestLoad(void)
  	}
  }
  

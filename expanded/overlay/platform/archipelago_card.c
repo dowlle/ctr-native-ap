@@ -201,7 +201,7 @@ bool APCard_StreamMode(void)
 	return hidden;
 }
 
-static bool WriteStreamMode(FILE *file, const void *context)
+static bool WriteToggle(FILE *file, const void *context)
 {
 	return fprintf(file, "%d\n", *(const bool *)context ? 1 : 0) > 0;
 }
@@ -210,7 +210,27 @@ bool APCard_SetStreamMode(bool hidden)
 {
 	char path[AP_CARD_PATH];
 	return APCard_Active() && NativeMemcard_BuildPathFromDeviceName(path, AP_CARD_PATH, "bu00:ap-streamer", true) &&
-	       NativeIni_Save(path, WriteStreamMode, &hidden);
+	       NativeIni_Save(path, WriteToggle, &hidden);
+}
+
+// Alpha5 rejects the entire AP1 record if it has trailing fields. Store the
+// sound switch separately so switching back preserves all existing choices.
+static bool CueMuted(void)
+{
+	char path[AP_CARD_PATH];
+	if (!NativeMemcard_BuildPathFromDeviceName(path, AP_CARD_PATH, "bu00:ap-mute-cue", false)) { return false; }
+	FILE *file = fopen(path, "rb");
+	if (!file) { return false; }
+	const bool muted = fgetc(file) == '1';
+	fclose(file);
+	return muted;
+}
+
+bool APCard_SetCueMuted(bool muted)
+{
+	char path[AP_CARD_PATH];
+	return APCard_Active() && NativeMemcard_BuildPathFromDeviceName(path, AP_CARD_PATH, "bu00:ap-mute-cue", true) &&
+	       NativeIni_Save(path, WriteToggle, &muted);
 }
 
 struct APOptions APCard_Options(void)
@@ -218,6 +238,7 @@ struct APOptions APCard_Options(void)
 	struct APOptions p = {0};
 	char path[AP_CARD_PATH];
 	if (!APCard_Active() || !NativeMemcard_BuildPathFromDeviceName(path, AP_CARD_PATH, "bu00:ap-options", false)) { return p; }
+	p.muteCue = CueMuted();
 	FILE *file = fopen(path, "rb");
 	if (!file) { return p; }
 	char extra;
@@ -227,7 +248,7 @@ struct APOptions APCard_Options(void)
 	                         &p.trackMusic, &p.steadyMap, &p.plainBoxes, &p.boxNumbers, &p.pickupNumbers, &p.partialPads, &p.difficulty);
 	valid = valid && (added == EOF || added == 1 || added == 5 || added == 12) && fscanf(file, " %c", &extra) == EOF;
 	fclose(file);
-	return valid && APOptions_Valid(p) ? p : (struct APOptions){0};
+	return valid && APOptions_Valid(p) ? p : (struct APOptions){.muteCue = p.muteCue};
 }
 
 static bool WriteAPOptions(FILE *file, const void *context)

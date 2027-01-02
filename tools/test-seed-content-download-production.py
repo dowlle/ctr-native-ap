@@ -125,6 +125,7 @@ extern "C" int mkdirat(int dir, const char *name, mode_t mode)
 	return real(dir, name, mode);
 }
 #include "ap_track_consent.h"
+#include "ap_track_jobs.h"
 #include "ap_track_registry.h"
 
 static std::atomic<bool> withdrawn{false};

@@ -234,7 +234,7 @@ static void TestTeamStats(void)
 
 	char text[80];
 	const long own = AP_CUSTOM_RACER_ITEM_BASE + AP_CUSTOM_RACER_ITEM_COMBINED;
-	static const char *const gains[] = {"One UNLOCKED", "One GAINED BOOST", "One GAINED USF"};
+	static const char *const gains[] = {"One UNLOCKED", "One GETS BOOST", "One GETS USF"};
 	for (int copy = 0; copy < 3; ++copy)
 	{
 		ArchipelagoKart_Receive(own);
@@ -368,8 +368,8 @@ static void TestBoostTree(void)
 	player.reserves = player.fireSpeedCap = 0;
 
 	// Everything in the line of one item, and its messages.
-	static const char *const gains[] = {"UNLOCKED", "GAINED BOOST", "GAINED SLIDE BOOST 2", "GAINED USF", "GAINED SLIDE BOOST 3",
-	                                    "GAINED SLIDE BOOST 4", "GAINED USF BLUE FIRE", "GAINED BLUE FIRE", "GAINED BLUE FIRE"};
+	static const char *const gains[] = {"POLAR UNLOCKED", "POLAR GETS BOOST", "POLAR GETS SLIDE BOOST 2", "POLAR GETS USF", "POLAR GETS SLIDE BOOST 3",
+	                                    "POLAR GETS SLIDE BOOST 4", "POLAR GETS SUPER PAD FIRE", "POLAR GETS ALL PAD FIRE", "POLAR GETS ALL PAD FIRE"};
 	static const int slides[] = {0, 1, 2, 2, 3, 4, 4, 4, 4}, tiers[] = {0, 1, 1, 2, 2, 2, 3, 4, 4};
 	NewRoom();
 	s_kart.live = true;
@@ -385,7 +385,15 @@ static void TestBoostTree(void)
 		CTR_TEST_CHECK_EQ(ArchipelagoKart_Boost(0), tiers[copy], "tier");
 		CTR_TEST_CHECK_EQ(ArchipelagoKart_SlideLimit(&player), slides[copy], "slide boosts");
 		CTR_TEST_CHECK(ArchipelagoKart_CombinedText(AP_COMBINED_RACER_ITEM_FIRST + polar, text, sizeof(text)) &&
-		               strlen(text) > strlen(gains[copy]) && !strcmp(text + strlen(text) - strlen(gains[copy]), gains[copy]), gains[copy]);
+		               !strcmp(text, gains[copy]), gains[copy]);
+		// The feed knows every message, so none loses its gain beside a sender.
+		for (int room = 14; room <= 21; ++room)
+		{
+			char fit[64];
+			snprintf(fit, sizeof(fit), "%s", text);
+			AP_ItemAliasFit(fit, room);
+			CTR_TEST_CHECK((int)strlen(fit) <= room && !strncmp(fit, "POL", 3) && fit[strlen(fit) - 1] == text[strlen(text) - 1], "the gain fits");
+		}
 	}
 	CTR_TEST_CHECK(ArchipelagoKart_TreeRow(0, name, sizeof(name), text, sizeof(text), &held) && !strcmp(text, "4 OF 4") &&
 	               !ArchipelagoKart_TreeRow(1, name, sizeof(name), text, sizeof(text), &held), "one row, for the slides");
@@ -399,6 +407,65 @@ static void TestBoostTree(void)
 	CTR_TEST_CHECK_EQ(ArchipelagoKart_SlideLimit(&player), 1, "one at most");
 	CTR_TEST_CHECK_EQ(ArchipelagoKart_Boost(0), 2, "USF for everybody");
 	s_kart.tree = (AP_BoostTree){0};
+}
+
+// What each Blue Fire setting pays on the two kinds of pad, with the engine's own
+// grants. Cold is without a flame, burning has reserves above Sacred speed, and
+// out is what a wall leaves behind: the speed cap stays, the reserves are gone.
+static void TestFirePads(void)
+{
+	enum { COLD, BURNING, OUT };
+	const unsigned pad = TURBO_PAD | FREEZE_RESERVES_ON_TURBO_PAD;
+	static const struct { bool fire; int tree; const char *names[3]; } rooms[] = {
+		{false, 0, {"USF", "USF", "USF"}},
+		{true, AP_BT_SUPER_PADS, {"USF", "SUPER PAD FIRE", "SUPER PAD FIRE"}},
+		{true, 0, {"USF", "BLUE FIRE", "BLUE FIRE"}},
+		{true, AP_BT_STAGES, {"USF", "SUPER PAD FIRE", "ALL PAD FIRE"}},
+	};
+	for (int i = 0; i < (int)len(rooms); ++i)
+	{
+		NewRoom();
+		s_kart.live = true;
+		s_kart.racer = CRASH_BANDICOOT;
+		s_kart.boostMode = AP_CAP_MODE_SHARED_GLOBAL;
+		s_kart.blueFire = rooms[i].fire;
+		s_kart.tree = (AP_BoostTree){.blue_fire = rooms[i].tree};
+		player.const_SacredFireSpeed = 0x1000;
+		player.turbo_outsideTimer = 0;
+		Receive(AP_CAPABILITY_ITEM_FIRST_INDEX + AP_CAP_CHAIN_BOOST, 1);
+		for (int copies = 2; copies <= 4; ++copies)
+		{
+			Receive(AP_CAPABILITY_ITEM_FIRST_INDEX + AP_CAP_CHAIN_BOOST, 1);
+			const bool fire = rooms[i].fire && copies > 2;
+			const bool every = fire && (!rooms[i].tree || (rooms[i].tree == AP_BT_STAGES && copies == 4));
+			CTR_TEST_CHECK(!strcmp(ArchipelagoKart_BoostName(ArchipelagoKart_Boost(0)), rooms[i].names[copies - 2]), rooms[i].names[copies - 2]);
+			for (int state = COLD; state <= OUT; ++state)
+			{
+				player.fireSpeedCap = state == COLD ? 0x1000 : 0x4800;
+				player.reserves = state == BURNING ? 400 : 0;
+				CTR_TEST_CHECK_EQ(ArchipelagoKart_KeepsFireCap(&player), fire && state != COLD, "a slide boost keeps the speed");
+
+				int reserves = VEH_PHYS_FORCE_TURBO_PAD_RESERVES, level = VEH_PHYS_FORCE_TURBO_PAD_FIRE_LEVEL;
+				const bool blue = every || (fire && state == BURNING);
+				player.stepFlagSet = COLL_STEP_TRIGGER_TURBO_PAD;
+				CTR_TEST_CHECK(ArchipelagoKart_FireGrant(&player, &reserves, pad, &level), "a normal pad pays");
+				CTR_TEST_CHECK_EQ(reserves, 960, "normal pad reserves");
+				CTR_TEST_CHECK_EQ(level, blue ? 0x800 : 0x100, "normal pad fire");
+
+				reserves = VEH_PHYS_FORCE_SUPER_TURBO_PAD_RESERVES;
+				level = VEH_PHYS_FORCE_SUPER_TURBO_PAD_FIRE_LEVEL;
+				player.stepFlagSet = COLL_STEP_TRIGGER_SUPER_TURBO_PAD;
+				CTR_TEST_CHECK(ArchipelagoKart_FireGrant(&player, &reserves, pad, &level), "a super pad pays");
+				CTR_TEST_CHECK_EQ(reserves, fire ? 960 : 120, "super pad reserves");
+				CTR_TEST_CHECK_EQ(level, 0x800, "super pad fire");
+			}
+		}
+	}
+	s_kart.boostMode = AP_CAP_MODE_OFF;
+	s_kart.blueFire = false;
+	s_kart.tree = (AP_BoostTree){0};
+	player.stepFlagSet = 0;
+	player.reserves = player.fireSpeedCap = 0;
 }
 
 int main(void)
@@ -438,5 +505,6 @@ int main(void)
 	TestTeamStats();
 	TestBlueFire();
 	TestBoostTree();
+	TestFirePads();
 	return CtrTest_Summary();
 }

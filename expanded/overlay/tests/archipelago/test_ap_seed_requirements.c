@@ -113,6 +113,17 @@ int main(int argc, char **argv)
 	int level;
 	if (!NativeTrackRegistry_Add(registry, &track, &level)) { CtrTest_Bail("bad fixture"); }
 	CTR_TEST_CHECK_EQ(APSeedRequirements_Check(&seed, true, source), AP_SEED_EDITION, "same title but wrong VRM");
+	// The Relic half of the same course is not a wrong edition. Without a live room there is no such list.
+	s_pending[0] = seed;
+	s_pending[1] = seed;
+	s_pending[1].relic = true;
+	s_pending[1].vrmBytes = seed.levBytes;
+	strcpy(s_pending[1].vrm, seed.lev);
+	s_pendingCount = 2;
+	CTR_TEST_CHECK_EQ(APSeedRequirements_Check(&seed, true, source), AP_SEED_MISSING, "the other half of a split track is installed");
+	++s_pending[1].course;
+	CTR_TEST_CHECK_EQ(APSeedRequirements_Check(&seed, true, source), AP_SEED_EDITION, "another course never explains a wrong edition");
+	APSeedRequirements_Reset();
 	track.identity = "exact";
 	track.title = "Renamed";
 	track.vrmPath = argv[2];

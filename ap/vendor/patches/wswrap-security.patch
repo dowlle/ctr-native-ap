@@ -1,33 +1,76 @@
 --- a/include/wswrap_websocketpp.hpp
 +++ b/include/wswrap_websocketpp.hpp
-@@ -105,7 +105,7 @@
- 
+@@ -36,9 +36,7 @@
+ #ifdef _WIN32
+ #include <wincrypt.h>
+ #endif
+-#ifdef WSWRAP_ASYNC_CLEANUP
+ #include <thread>
+-#endif
+
+
+ namespace wswrap {
+@@ -105,7 +103,7 @@
+
              bool is_init;
              if (_secure)
 -                is_init = init_wss(!is_localhost, cert_store);
 +                is_init = init_wss(!is_localhost, cert_store, uri.get_host());
              else
                  is_init = init_ws();
- 
-@@ -296,7 +296,7 @@
+
+@@ -201,9 +199,21 @@
+                 return false;
+             }
+             #endif
+-            _polling = true;
+-            auto res = _service->poll();
+-            _polling = false;
++            // A game calls this once per frame. Run what is ready in order, but
++            // leave the rest of a burst of slow messages for the next call. One
++            // message is never split. Clear the flag if a handler throws, or the
++            // destructor would believe it runs inside a callback.
++            struct Polling {
++                bool& flag;
++                explicit Polling(bool& f) : flag(f) { flag = true; }
++                ~Polling() { flag = false; }
++            } polling(_polling);
++            const auto start = std::chrono::steady_clock::now();
++            bool res = false;
++            while (_service->poll_one()) {
++                res = true;
++                if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(4)) break;
++            }
+             return res;
+         }
+
+@@ -247,6 +257,7 @@
+             });
+             client.set_open_handler([this] (websocketpp::connection_hdl) {
+                 T* impl = (T*)_impl;
++                _opened = true;
+                 if (impl->second && _hopen) _hopen();
+                 _ping_timer.reset(new asio::high_resolution_timer(*_service));
+                 _ping_timer->expires_from_now(std::chrono::milliseconds(_ping_interval));
+@@ -296,7 +307,7 @@
              return true;
          }
- 
+
 -        bool init_wss(bool validate_cert, const std::string& cert_store)
 +        bool init_wss(bool validate_cert, const std::string& cert_store, const std::string& host)
          {
              #ifdef WSWRAP_WITH_SSL
              auto* impl = init<WSS_IMPL>();
-@@ -305,7 +305,7 @@
+@@ -305,7 +316,7 @@
              auto& client = impl->first;
- 
+
              std::string store_path = cert_store; // make a copy for capture
 -            client.set_tls_init_handler([this, validate_cert, store_path] (std::weak_ptr<void>) -> SSLContextPtr {
 +            client.set_tls_init_handler([this, validate_cert, store_path, host] (std::weak_ptr<void>) -> SSLContextPtr {
                  SSLContextPtr ctx = std::make_shared<SSLContext>(SSLContext::sslv23);
                  asio::error_code ec;
                  ctx->set_options(SSLContext::default_workarounds |
-@@ -351,7 +351,10 @@
+@@ -351,7 +362,10 @@
  #endif
                      }
                      ctx->set_verify_mode(asio::ssl::verify_peer, ec);
@@ -39,3 +82,40 @@
                  }
                  return ctx;
              });
+@@ -425,6 +439,28 @@
+             client.set_open_handler(nullptr);
+             client.set_close_handler(nullptr);
+             client.set_fail_handler([this](...){ ((T*)_impl)->second = nullptr; });
++            if (!_opened && !_polling) {
++                // There is no session to close, but deleting the service joins
++                // asio's resolver thread, which may sit in getaddrinfo for many
++                // seconds without a network. That also holds after the open
++                // timeout has failed the connection. Nothing calls back once the
++                // service is stopped, so let that thread outlive this object.
++                conn = nullptr;
++                client.stop();
++                auto service = _service;
++                try {
++                    std::thread([impl, service]() {
++                        delete impl;
++                        delete service;
++                    }).detach();
++                } catch (const std::exception&) { // no thread: wait here, as before
++                    delete impl;
++                    delete service;
++                }
++                _impl = nullptr;
++                _service = nullptr;
++                return;
++            }
+             try {
+                 if (conn) {
+                     conn->close(websocketpp::close::status::normal, "");
+@@ -534,6 +570,7 @@
+         SERVICE *_service;
+         bool _secure;
+         bool _polling = false;
++        bool _opened = false;
+         std::unique_ptr<asio::high_resolution_timer> _ping_timer;
+         int _ping_interval = 25000;
+         onopen_handler _hopen;

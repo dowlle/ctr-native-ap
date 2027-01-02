@@ -71,10 +71,11 @@ jobs:
           update: true
           cache: true
           install: >-
-            git python
+            git python curl
             mingw-w64-i686-gcc mingw-w64-i686-cmake
-            mingw-w64-i686-ninja mingw-w64-i686-openssl
-            mingw-w64-i686-zlib
+            mingw-w64-i686-ninja mingw-w64-i686-zlib
+      - name: Install 32-bit OpenSSL
+        run: bash tools/ci/install-mingw-openssl.sh
       - name: Build and verify both configurations
         env:
           CTR_BUILD_JOBS: 4

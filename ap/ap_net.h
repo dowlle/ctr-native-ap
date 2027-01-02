@@ -329,6 +329,7 @@ int  ap_net_deathlink_take_dropped(void); // deaths a full inbox discarded since
 void ap_net_shutdown(void);
 // Hidden Mode (ap_discovery.h): whether a hidden place was found, and finding one.
 int ap_net_discovered(int id);
+int ap_net_discoveries_ready(void); // the stored places arrived on this connection, or the room hides none
 void ap_net_discover(int id);
 int ap_net_doors_ready(void);
 unsigned ap_net_doors_history(void);

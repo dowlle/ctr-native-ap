@@ -199,6 +199,12 @@ int APHub_HitRoute(int hub, int physical, int index, int route, char *line, int 
 	return TrackerRoute(APHub_Family(code) == AP_HUB_HIT ? code : 0, APHub_Node(hub, physical), route, line, size);
 }
 
+int APHub_CheckRoute(int hub, int physical, int index, int route, char *line, int size)
+{
+	const int64_t code = TrackerNodeCode(hub, physical, index);
+	return TrackerRoute(APHub_Family(code) == AP_HUB_LOCAL ? code : 0, APHub_Node(hub, physical), route, line, size);
+}
+
 int APHub_Route(int page, int index, int route, char *line, int size, enum APHubCheckState *state)
 {
 	line[0] = 0;
@@ -240,9 +246,10 @@ static int TrackerRoute(int64_t code, int node, int route, char *line, int size)
 	const ctr_tracker_route *routes = code > 0 ? ap_content_plan_routes(code, &count) : NULL;
 	if (!routes || count <= 0) { return 0; }
 	const ctr_tracker_route *r = &routes[TrackerRouteIndex(routes, count, node, route)];
-	if (HostHiddenNode(r->node) || HostHiddenLeg(r->node, r->leg))
+	// On the page of a hidden pad the other ways to a check would name the pad's track.
+	if (HostHiddenNode(r->node) || HostHiddenLeg(r->node, r->leg) || (node >= 0 && APHidden_Check(node, code)))
 	{
-		snprintf(line, size, "ROUTE NOT DISCOVERED YET");
+		snprintf(line, size, "HIDDEN");
 		return count;
 	}
 	const bool garage = r->node >= AP_CONTENT_GARAGE_CUP_PAD;
@@ -423,7 +430,7 @@ bool APHub_GuideRow(const struct APHubGuide *guide, int index, char *label, int 
 	}
 	const ctr_content_pad *pad = ap_content_plan_pad(id);
 	if (!pad) { return false; }
-	const char *entrance = APHub_Entrance(id);
+	const char *entrance = APHub_Where(id);
 	const bool hidden = HostHiddenNode(id);
 	snprintf(label, ls, "%s", hidden ? entrance : pad->room_title[0] ? pad->room_title : pad->display_name);
 	if (guide->kind == AP_GUIDE_LETTERS)
@@ -433,7 +440,7 @@ bool APHub_GuideRow(const struct APHubGuide *guide, int index, char *label, int 
 		const bool won = pad->ctr_location > 0 && HostChecked(pad->ctr_location);
 		for (int i = 0; i < 3; ++i)
 		{
-			glyph[i] = !hidden && pad->letter_glyphs[i] ? pad->letter_glyphs[i] : "CTR"[i];
+			glyph[i] = hidden ? "123"[i] : ap_content_letter_glyph(pad, i);
 			const int64_t code = pad->letter_locations[i];
 			const int mode = ap_content_plan_checks()->lettersanity;
 			const int state = code > 0 ? (HostChecked(code) ? 2 : 1) : 0;
@@ -472,6 +479,6 @@ void APHub_RacerDetail(int racer, char *line, int size)
 		const ctr_content_pad *p = ap_content_plan_pad(pad);
 		if (!p || !p->occupied || p->racer_lock != racer) { continue; }
 		used += snprintf(line + used, size - used, "%s%s", listed++ ? ", " : used ? "  NEEDED AT " : "NEEDED AT ",
-		                 HostHiddenNode(pad) ? APHub_Entrance(pad) : p->room_title[0] ? p->room_title : p->display_name);
+		                 HostHiddenNode(pad) ? APHub_Where(pad) : p->room_title[0] ? p->room_title : p->display_name);
 	}
 }

@@ -65,6 +65,25 @@ static void Solo_AddLine(const char *text, int length)
 	if (s_solo230.lineCount < SOLO_LINES) { snprintf(s_solo230.lines[s_solo230.lineCount++], SOLO_LINE, "%.*s", length, text); }
 }
 
+enum { SOLO_WIDTH = FULLSCREEN_MENU_CONTENT_W - 2 * FULLSCREEN_MENU_ROW_PADDING };
+
+// How much of the line fits on the page, up to a space when there is one.
+static int Solo_FitWords(const char *line)
+{
+	char part[SOLO_LINE], safe[SOLO_LINE];
+	int fit = 0, cut = 0;
+	for (int n = 1; line[n - 1] && n < SOLO_LINE; n++)
+	{
+		if (((unsigned char)line[n] & 0xc0) == 0x80) { continue; } // never inside a character
+		snprintf(part, sizeof(part), "%.*s", n, line);
+		ContentText_Copy(safe, sizeof(safe), part);
+		if (DecalFont_GetLineWidth(safe, FONT_SMALL) > SOLO_WIDTH) { break; }
+		fit = n;
+		if (!line[n] || line[n] == ' ') { cut = n; }
+	}
+	return cut ? cut : fit ? fit : (int)strlen(line);
+}
+
 // Breaks at spaces to the width of the page, and at the line ends in the text.
 static void Solo_Wrap(const char *source)
 {
@@ -72,7 +91,6 @@ static void Solo_Wrap(const char *source)
 	size_t used = 0;
 	for (const char *p = source; *p && used + 1 < sizeof(text); p++) { text[used++] = *p == '\t' || *p == '\r' ? ' ' : *p; }
 	text[used] = 0;
-	const int width = FULLSCREEN_MENU_CONTENT_W - 2 * FULLSCREEN_MENU_ROW_PADDING;
 	for (char *line = text; *line;)
 	{
 		char *end = line + strcspn(line, "\n");
@@ -80,18 +98,7 @@ static void Solo_Wrap(const char *source)
 		*end = 0;
 		do
 		{
-			char part[SOLO_LINE], safe[SOLO_LINE];
-			int fit = 0, cut = 0;
-			for (int n = 1; line[n - 1] && n < SOLO_LINE; n++)
-			{
-				if (((unsigned char)line[n] & 0xc0) == 0x80) { continue; } // never inside a character
-				snprintf(part, sizeof(part), "%.*s", n, line);
-				ContentText_Copy(safe, sizeof(safe), part);
-				if (DecalFont_GetLineWidth(safe, FONT_SMALL) > width) { break; }
-				fit = n;
-				if (!line[n] || line[n] == ' ') { cut = n; }
-			}
-			if (!cut) { cut = fit ? fit : (int)strlen(line); }
+			const int cut = Solo_FitWords(line);
 			Solo_AddLine(line, cut);
 			line += cut;
 			while (*line == ' ') { line++; }
@@ -419,7 +426,7 @@ static void Solo_FilesPage(void)
 	const int state = AP_Solo_PreviewPoll(&preview);
 	if (!state) { return; }
 	if (state < 0) { Solo_Text("ROOM TRACKS", "The tracks of this room could not be checked.", SOLO_ROOM); return; }
-	Solo_Text("ROOM TRACKS", preview.count ? "" : "This room lists no custom tracks.", SOLO_ROOM);
+	Solo_Text("ROOM TRACKS", preview.count ? "" : "No custom tracks listed. This Seed checks the final room.", SOLO_ROOM);
 	for (int i = 0; i < preview.count; i++)
 	{
 		char line[AP_SOLO_TEXT + 24];
@@ -741,7 +748,7 @@ static void Solo_RowText(int row, struct SoloRow *r)
 static void Solo_DrawRow(const void *context, int row, int y, bool selected, u32 *ot)
 {
 	(void)context;
-	enum { GAP = 12, INNER = FULLSCREEN_MENU_CONTENT_W - 2 * FULLSCREEN_MENU_ROW_PADDING };
+	enum { GAP = 12, INNER = SOLO_WIDTH };
 	struct SoloRow r = {.enabled = true, .color = WHITE};
 	char label[160], value[160];
 	Solo_RowText(row, &r);
@@ -756,9 +763,11 @@ static void Solo_DrawRow(const void *context, int row, int y, bool selected, u32
 	if (editing) { FullScreenMenu_DrawEditableValue(value, INNER / 2, y, ot); }
 	else if (*value)
 	{
-		// The label keeps at least half the row. A long value of the selected row scrolls.
-		if (selected) { ContentText_Scroll(value, INNER / 2, FONT_SMALL, sdata->frameCounter); }
-		else { ContentText_Trim(value, INNER / 2, FONT_SMALL); }
+		// The value gets half the row, or all that a short label leaves. A long value of the selected row scrolls.
+		const int beside = INNER - GAP - DecalFont_GetLineWidth(label, FONT_SMALL);
+		const int space = beside > INNER / 2 ? beside : INNER / 2;
+		if (selected) { ContentText_Scroll(value, space, FONT_SMALL, sdata->frameCounter); }
+		else { ContentText_Trim(value, space, FONT_SMALL); }
 		FullScreenMenu_DrawValueTextColored(value, y, JUSTIFY_RIGHT | r.color, ot);
 	}
 	const int room = *value ? INNER - GAP - DecalFont_GetLineWidth(value, FONT_SMALL) : INNER;
@@ -1141,47 +1150,81 @@ static enum SoloResult Solo_Input(u32 tapped, u32 held)
 	return SOLO_STAY;
 }
 
+enum { SOLO_PRESET_LINES = FULLSCREEN_MENU_MAX_VISIBLE_ROWS };
+
+// Adds the text to a preset page, on as many lines as the page width needs.
+static int Solo_PresetText(char lines[][SOLO_LINE], int count, int limit, const char *text)
+{
+	while (*text && count < limit)
+	{
+		const int cut = Solo_FitWords(text);
+		snprintf(lines[count++], SOLO_LINE, "%.*s", cut, text);
+		text += cut;
+		while (*text == ' ') { text++; }
+	}
+	return count;
+}
+
 // Descriptions stay above the cursor. Only actions participate in navigation.
 static void Solo_DrawPreset(int rows, u32 *ot)
 {
 	const struct APSoloStartInfo *start = &s_solo230.start;
 	const bool shortage = s_solo230.page == SOLO_SPACE;
 	const int selected = s_solo230.row[s_solo230.page];
-	const int notes = shortage ? 3 : s_solo230.detailCount;
-	const int lines = rows + notes + 2;
-	const int width = FULLSCREEN_MENU_CONTENT_W - 2 * FULLSCREEN_MENU_ROW_PADDING;
-	char heading[160], text[160];
+	const int limit = SOLO_PRESET_LINES - rows;
+	char page[SOLO_PRESET_LINES][SOLO_LINE], heading[160], text[160];
+	int headings = 0, count;
 	if (shortage)
 	{
+		static const char *const tips[] = {"THIS SAMPLE HAS MORE ITEMS THAN LOCATIONS.",
+		                                  "REMOVE SKINS OR RACERS, OR ADD CHECKS.",
+		                                  "SHARED UPGRADES CAN ALSO SAVE SPACE."};
 		snprintf(heading, sizeof(heading), "PLAYER %d NEEDS %d MORE CHECK%s", s_solo230.shortagePlayer,
 		         s_solo230.shortage, s_solo230.shortage == 1 ? "" : "S");
+		count = headings = Solo_PresetText(page, 0, limit, heading);
+		for (unsigned i = 0; i < len(tips); ++i) { count = Solo_PresetText(page, count, limit, tips[i]); }
 	}
 	else
 	{
-		snprintf(heading, sizeof(heading), "%s    LENGTH %s    CHALLENGE %s",
-		         *start->category ? start->category : "PRESET", *start->length ? start->length : "VARIABLE",
-		         *start->difficulty ? start->difficulty : "VARIABLE");
+		char kind[160], challenge[80];
+		snprintf(kind, sizeof(kind), "%s    LENGTH %s", *start->category ? start->category : "PRESET",
+		         *start->length ? start->length : "VARIABLE");
+		snprintf(challenge, sizeof(challenge), "CHALLENGE %s", *start->difficulty ? start->difficulty : "VARIABLE");
+		snprintf(heading, sizeof(heading), "%s    %s", kind, challenge);
+		// The challenge moves to its own line when the heading is wider than the page.
+		if (Solo_FitWords(heading) == (int)strlen(heading)) { snprintf(page[headings++], SOLO_LINE, "%s", heading); }
+		else
+		{
+			headings = Solo_PresetText(page, 0, limit, kind);
+			headings = Solo_PresetText(page, headings, limit, challenge);
+		}
+		count = headings;
+		for (int i = 0; i < s_solo230.detailCount && count < limit; ++i)
+		{
+			snprintf(page[count++], SOLO_LINE, "%s", s_solo230.details[i]);
+		}
 	}
-	ContentText_Fit(text, sizeof(text), heading, width, FONT_SMALL);
-	DecalFont_DrawLineOT(text, FULLSCREEN_MENU_TITLE_X, FullScreenMenu_RowY(0, lines), FONT_SMALL,
-	                     JUSTIFY_CENTER | (shortage ? ORANGE : Solo_CategoryColor(start->category)), ot);
-	static const char *const tips[] = {"THIS SAMPLE HAS MORE ITEMS THAN LOCATIONS.",
-	                                  "REMOVE SKINS OR RACERS, OR ADD CHECKS.",
-	                                  "SHARED UPGRADES CAN ALSO SAVE SPACE."};
-	for (int i = 0; i < notes; ++i)
+	// The empty line above the actions goes first when the page is full.
+	const int first = count < limit ? count + 1 : count;
+	const int lines = first + rows;
+	// A full page moves up half a row, so its frame stays clear of the help below.
+	if (lines == SOLO_PRESET_LINES) { FullScreenMenu_SetCenterY(FULLSCREEN_MENU_CENTER_Y - FULLSCREEN_MENU_ROW_SPACING / 2); }
+	for (int i = 0; i < count; ++i)
 	{
-		ContentText_Fit(text, sizeof(text), shortage ? tips[i] : s_solo230.details[i], width, FONT_SMALL);
-		DecalFont_DrawLineOT(text, FULLSCREEN_MENU_TITLE_X, FullScreenMenu_RowY(1 + i, lines), FONT_SMALL, JUSTIFY_CENTER | WHITE, ot);
+		const int color = i >= headings ? WHITE : shortage ? ORANGE : Solo_CategoryColor(start->category);
+		ContentText_Fit(text, sizeof(text), page[i], SOLO_WIDTH, FONT_SMALL);
+		DecalFont_DrawLineOT(text, FULLSCREEN_MENU_TITLE_X, FullScreenMenu_RowY(i, lines), FONT_SMALL, JUSTIFY_CENTER | color, ot);
 	}
 	FullScreenMenu_BeginRowDraw(selected);
 	for (int i = 0; i < rows; ++i)
 	{
-		const int y = FullScreenMenu_RowY(2 + notes + i, lines);
+		const int y = FullScreenMenu_RowY(first + i, lines);
 		FullScreenMenu_CallDrawRow(Solo_DrawRow, NULL, i, y, i == selected, ot);
 		if (i == selected) { FullScreenMenu_DrawRowHighlight(GAME_TRACKER, ot, y, 1); }
 	}
 	FullScreenMenu_DrawTitle(Solo_Title(), lines, 0, ot);
 	FullScreenMenu_DrawFrame(lines);
+	FullScreenMenu_SetCenterY(FULLSCREEN_MENU_CENTER_Y);
 }
 
 static enum SoloResult Solo_Update(u32 tapped, u32 held, u32 *ot)

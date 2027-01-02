@@ -4,9 +4,42 @@
 #include <ap_logic_reports.h>
 #include <ap_lap_upload.h>
 #include <platform/archipelago_laps.h>
+#include <platform/archipelago_card.h>
+#include <platform/native_external_file.h>
 
 // The consent and queue files belong to one program at a time.
 static bool s_reports;
+static bool s_offerDismissed;
+static const char s_offerFile[] = "ctr-sharing-prompt-seen.dat";
+
+// This marker only suppresses the invitation. The two signed consent
+// records remain the only source of permission to send new data.
+bool ArchipelagoReports_ShouldOffer(void)
+{
+	return s_reports && !s_offerDismissed && !apShareAI && !apShareRelics &&
+	       NativeExternalFile_Inspect(s_offerFile) == NATIVE_PATH_MISSING;
+}
+
+void ArchipelagoReports_DismissOffer(void)
+{
+	if (!s_reports || s_offerDismissed) { return; }
+	s_offerDismissed = true;
+	FILE *file = NativeExternalFile_CreateExclusive(s_offerFile);
+	if (file) { fclose(file); }
+}
+
+void ArchipelagoReports_Review(enum APShare share)
+{
+	if (!s_reports) { return; }
+	if (share != AP_SHARE_AI && share != AP_SHARE_RELICS) { return; }
+	if (share == AP_SHARE_AI ? apShareAI : apShareRelics)
+	{
+		ArchipelagoReports_Change(share);
+		return;
+	}
+	AP_ContributionReview(share == AP_SHARE_RELICS);
+	if (share == AP_SHARE_AI && apShareAI) { APLaps_Restart(); }
+}
 
 void ArchipelagoReports_Init(bool first)
 {
@@ -32,7 +65,7 @@ void ArchipelagoReports_Change(enum APShare share)
 	if (!s_reports) { return; }
 	if (share == AP_SAVE_AI) { APLaps_ToggleSave(); return; }
 	if (share == AP_SHARE_AI) { APLaps_ChangeSharing(); return; }
-	if (share == AP_UPLOAD_AI) { AP_LapUpload_Pick(); return; }
+	if (share == AP_UPLOAD_AI) { AP_LapUpload_PickWithPrivacy(APCard_StreamMode()); return; }
 	if (share == AP_SHARE_RELICS)
 	{
 		apShareRelics = !apShareRelics;
@@ -48,7 +81,7 @@ const char *ArchipelagoReports_Value(enum APShare share)
 {
 	if (share == AP_SHARE_RESET_LOGIC || share == AP_UPLOAD_AI) { return ""; }
 	if (share == AP_SAVE_AI) { return APLaps_Saving() ? "ON" : "OFF"; }
-	if (share == AP_SHARE_AI) { return apShareAI ? "ON" : "OFF"; }
+	if (share == AP_SHARE_AI) { return APLaps_SharingValue(); }
 	return (share == AP_SHARE_RELICS ? apShareRelics : apShareLogic) ? "ON" : "OFF";
 }
 
@@ -56,7 +89,7 @@ const char *ArchipelagoReports_Status(enum APShare share)
 {
 	if (!s_reports) { return "Only the first open game window can share."; }
 	if (share == AP_SAVE_AI) { return APLaps_Status(); }
-	if (share == AP_SHARE_AI) { return AP_ContributionStatus(0); }
+	if (share == AP_SHARE_AI) { return APLaps_SharingStatus(); }
 	if (share == AP_UPLOAD_AI) { return AP_LapUpload_Status(); }
 	return share == AP_SHARE_RELICS ? AP_ContributionStatus(1) : AP_LogicStatus();
 }
@@ -113,7 +146,7 @@ void AP_LogicRuntime(struct APLogicEvidence *out)
 static void HostPickup(int64_t code)
 {
 	if (apShareLogic && !HostChecked(code)) { AP_LogicPickup((int)code); }
-	ap_net_send_location(code);
+	HostSendCheck(code);
 }
 
 // The check a player reports as wrong logic. Its code belongs to this room

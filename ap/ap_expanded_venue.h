@@ -56,6 +56,12 @@ int ap_xvenue_pin_of(int source, ap_xvenue_pin *pin);
 const int16_t (*ap_xvenue_letter_anchors(const ctr_content_pad *pad))[4];
 /* The track's name in the room. */
 const char *ap_xvenue_title(int source);
+/* The original race track (0..17) whose bank and song a source plays without a
+ * song of its own, or -1. The same for every race and retry of one room.
+ * oxide_final: N. Oxide's Final Challenge, where Cortex Vortex keeps its pin. */
+int ap_xvenue_fallback_music(int source, int oxide_final);
+/* The same outside a room, from a key that names the installed track. */
+int ap_xvenue_offline_music(const char *key);
 /* Reads both files, compares both hashes and measures the package's claims. */
 int ap_xvenue_check_files(const ap_xvenue_pin *pin, const char *lev, const char *vrm, char *why, size_t size);
 /* The bytes about to be handed to the loader, without sector padding. */

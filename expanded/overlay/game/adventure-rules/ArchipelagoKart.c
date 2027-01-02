@@ -9,6 +9,7 @@
 #include <game/Vehicle/VehCommon.h>
 #include <platform/archipelago_card.h>
 #include <ap_capability.h>
+#include <ap_item_aliases.h>
 #include <ap_race_stats_logic.h>
 #include <ap_charstatrow.h>
 #include <ap_stat_ladder.h>
@@ -152,7 +153,8 @@ bool ArchipelagoKart_CombinedText(long long item, char *text, int size)
 	{
 		if (item == ctr_cfg.custom_racer_item[i] + AP_CUSTOM_RACER_ITEM_COMBINED) { racer = AP_CUSTOM_RACER_FIRST + i; }
 	}
-	const char *name = racer >= 0 ? ArchipelagoKart_RacerName(racer) : NULL;
+	// The same short names as the other upgrades, so what it brought still fits the line.
+	const char *name = racer < 0 ? NULL : racer < AP_CUSTOM_RACER_FIRST ? AP_ALIAS_RACER[slot] : ArchipelagoKart_RacerName(racer);
 	if (!name) { return false; }
 	int *copies = &s_kart.limits[1 + racer].received[AP_CAP_CHAIN_BOOST];
 	const AP_BoostState now = KartOwnedBoost(racer);
@@ -161,8 +163,8 @@ bool ArchipelagoKart_CombinedText(long long item, char *text, int size)
 	const AP_BoostState before = KartOwnedBoost(racer);
 	*copies += !first;
 	if (first) { snprintf(text, size, "%s UNLOCKED", name); }
-	else if (now.slides > before.slides && now.level == before.level) { snprintf(text, size, "%s GAINED SLIDE BOOST %d", name, now.slides); }
-	else { snprintf(text, size, "%s GAINED %s", name, AP_BoostTierName(&s_kart.tree, AP_BoostStateTier(now))); }
+	else if (now.slides > before.slides && now.level == before.level) { snprintf(text, size, "%s GETS SLIDE BOOST %d", name, now.slides); }
+	else { snprintf(text, size, "%s GETS %s", name, AP_BoostTierName(&s_kart.tree, AP_BoostStateTier(now))); }
 	return true;
 }
 

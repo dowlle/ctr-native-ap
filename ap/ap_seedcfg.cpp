@@ -26,6 +26,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -46,6 +47,22 @@ extern "C"
 // slot_data is inactive. s_ready guards the pre-boot-call window defensively;
 // in practice ap_hooks.c seeds this on frame 1, long before a connect (and
 // therefore a parse) is possible.
+// The last slot_data a parse accepted, with every value it produced. A server
+// sends the same block on each reconnect, and reading it takes about two frames
+// of time. The values are copied rather than left in place because play writes
+// into them: a replayed time crate upgrade counts up from this state again.
+struct AcceptedSlot
+{
+	nlohmann::json slot_data;
+	ctr_seed_config cfg;
+	AP_CrystalChecks crystal_checks;
+	AP_CupSweepConfig cup_sweeps;
+	AP_WumpaShopConfig wumpa_shop;
+	AP_TrapIdentityTable trap_identities;
+	AP_BossEncounters boss_encounters;
+};
+static std::unique_ptr<AcceptedSlot> s_accepted;
+
 static int s_vanilla_cup_legs[5][4];
 static int s_vanilla_cup_legs_ready = 0;
 
@@ -55,6 +72,7 @@ extern "C" void ctr_cfg_set_vanilla_cup_legs(const int *legs)
 		for (int l = 0; l < 4; l++)
 			s_vanilla_cup_legs[c][l] = legs[c * 4 + l];
 	s_vanilla_cup_legs_ready = 1;
+	s_accepted.reset(); // the parse starts from this table
 }
 
 extern "C" void AP_LogLine(const char *msg);
@@ -1475,9 +1493,44 @@ extern "C" const char *ctr_cfg_custom_track_title_ascii(void)
 
 #include "ap_cup_sweep_parser.hpp"
 
+// nlohmann's == lets 1 equal 1.0, which the parser tells apart.
+static bool same_json(const nlohmann::json &a, const nlohmann::json &b)
+{
+	if (a.type() != b.type() || a.size() != b.size())
+		return false;
+	if (!a.is_structured())
+		return a == b;
+	for (auto x = a.begin(), y = b.begin(); x != a.end(); ++x, ++y)
+		if ((a.is_object() && x.key() != y.key()) || !same_json(*x, *y))
+			return false;
+	return true;
+}
+
+// Leaves exactly what parsing `j` again would: unbound, with nothing received.
+static bool reuse_accepted_slot(const nlohmann::json &j)
+{
+	if (!s_accepted || !ap_content_plan_present() || !same_json(s_accepted->slot_data, j))
+		return false;
+	ctr_cfg = s_accepted->cfg;
+	ctr_crystal_checks = s_accepted->crystal_checks;
+	ctr_cup_sweeps = s_accepted->cup_sweeps;
+	ctr_wumpa_shop = s_accepted->wumpa_shop;
+	ctr_trap_identities = s_accepted->trap_identities;
+	ctr_boss_encounters = s_accepted->boss_encounters;
+	for (int level = 0; level < CTR_CFG_BOX_TRACK_COUNT; level++)
+		s_box_warned_count[level] = -1;
+	content_plan::state.bound = false;
+	content_plan::state.room_identity = 0;
+	ap_cfg_log("[AP CFG] slot_data is unchanged since the last connection; keeping its settings\n");
+	return true;
+}
+
 void ap_seedcfg_parse_json(const nlohmann::json &j)
 {
 	s_seedcfg_parse_revision++;
+	if (reuse_accepted_slot(j))
+		return;
+	s_accepted.reset();
     std::memset(&ctr_crystal_checks, 0, sizeof ctr_crystal_checks);
     std::memset(&ctr_cup_sweeps, 0, sizeof ctr_cup_sweeps);
     std::memset(&ctr_wumpa_shop, 0, sizeof ctr_wumpa_shop);
@@ -1819,6 +1872,9 @@ void ap_seedcfg_parse_json(const nlohmann::json &j)
 		ap_seedcfg_parse_win_logic(j);
 	if (content_result == 2 && !content_verify::markerless_finish_matches())
 		ap_seedcfg_reject_late("content_plan: markerless finish differs from the exported rules");
+	if (content_result == 2 && ap_content_plan_present())
+		s_accepted.reset(new AcceptedSlot{j, ctr_cfg, ctr_crystal_checks, ctr_cup_sweeps, ctr_wumpa_shop,
+		                                  ctr_trap_identities, ctr_boss_encounters});
 	// One generator row 12: content_result 1 is a room without a content
 	// plan. It comes from v0.2.x, whose reader was deleted with the original
 	// generator. The config stays inactive (schema_version 0) and the slot

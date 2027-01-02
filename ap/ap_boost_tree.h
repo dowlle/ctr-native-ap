@@ -124,13 +124,15 @@ static inline int AP_BoostTierEveryPad(const AP_BoostTree *t, int tier)
 	return tier >= AP_BR_FIRE && (!t->blue_fire || tier >= AP_BR_FIRE_PADS);
 }
 
-// Short enough for a row's value.
+// Short enough for a row's value. A room can give Blue Fire on super turbo pads
+// first, or only there, so those tiers name their pads.
 static inline const char *AP_BoostTierName(const AP_BoostTree *t, int tier)
 {
 	static const char *const names[] = {"NONE", "BOOST", "USF"};
 	if (tier < AP_BR_NONE || tier > AP_BR_FIRE_PADS) { return "UNAVAILABLE"; }
 	if (tier < AP_BR_FIRE) { return names[tier]; }
-	return AP_BoostTierEveryPad(t, tier) ? "BLUE FIRE" : "USF BLUE FIRE";
+	if (!t->blue_fire) { return "BLUE FIRE"; }
+	return AP_BoostTierEveryPad(t, tier) ? "ALL PAD FIRE" : "SUPER PAD FIRE";
 }
 
 #endif

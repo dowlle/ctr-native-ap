@@ -4,7 +4,7 @@ set -euo pipefail
 
 src=$(cd "$(dirname "$0")" && pwd)
 upstream=https://github.com/thecodingbob/ctr-expanded.git
-pin=8f66c98ea8dded0dfb82c6d3064255315c7ce840
+pin=760320c3b516123c2eea42e2f0c6295d26d88100
 if [[ $# != 1 ]]; then
     echo "Usage: bash expanded/prepare-engine.sh NEW_DIRECTORY" >&2
     exit 2

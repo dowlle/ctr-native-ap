@@ -279,7 +279,7 @@ int Confirm(bool relic, const std::string &alias) {
     if (!relic) {
         text += "\n\nThis setting and credit apply to all slots in this installation.";
         text += named ? "\nShare anonymously or get public credit as " + alias + "." :
-                        "\nShare anonymously now, or enable from your AP slot for credit.";
+                        "\nFor public credit, enable sharing in a slot with room details visible.";
     }
 #else
     if (!relic) text += named ? "\n\nShare anonymously or get public credit as " + alias + "." :
@@ -451,11 +451,12 @@ void AP_ContributionInit(void) {
     apShareLogic = reports.automatic;
 }
 
-void AP_ContributionChange(bool *option, const char *alias) {
+static void ChangeSharing(bool *option, bool enable, const char *alias) {
     auto &c = channels[option == &apShareRelics];
-    if (*option == c.enabled) return;
+    *option = c.enabled;
+    if (enable == c.enabled) return;
     try {
-        if (!*option) c.disable();
+        if (!enable) c.disable();
         else {
             char name[AP_NAVREC_NAME_CHARS+1] = {};
             AP_NavRecFormat_SanitizeName(alias, name, sizeof name);
@@ -478,6 +479,15 @@ void AP_ContributionChange(bool *option, const char *alias) {
     *option = c.enabled;
 }
 
+void AP_ContributionChange(bool *option, const char *alias) {
+    ChangeSharing(option, *option, alias);
+}
+
+void AP_ContributionReview(bool relic) {
+    // At first entry no slot is selected. Never show a saved alias here.
+    ChangeSharing(relic ? &apShareRelics : &apShareAI, true, "");
+}
+
 void AP_ContributionTick(int idle) {
     if (idle && reports.enabled) {
         try {
@@ -495,6 +505,22 @@ void AP_ContributionTick(int idle) {
 }
 
 const char *AP_ContributionStatus(int relic) { return channels[!!relic].status; }
+
+// Only the consent dialog sets a credit, so a changed name is reported here and
+// never adopted. Anonymous stays anonymous whatever name is set later.
+enum APLapCredit AP_ContributionCredit(const char *alias) {
+    const auto &c = channels[0];
+    if (!c.enabled) return AP_LAP_CREDIT_OFF;
+    if (c.credit == "Anonymous") return AP_LAP_CREDIT_ANONYMOUS;
+    return !*alias || c.credit == alias ? AP_LAP_CREDIT_NAMED : AP_LAP_CREDIT_OLD;
+}
+
+const char *AP_ContributionLapStatus(const char *alias) {
+    const auto &c = channels[0];
+    if (c.status != failure && AP_ContributionCredit(alias) == AP_LAP_CREDIT_OLD)
+        return "Turn off and on to change.";
+    return c.status;
+}
 
 void AP_ContributeLap(const unsigned char *data, size_t size) {
     auto &c = channels[0];
